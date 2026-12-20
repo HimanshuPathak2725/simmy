@@ -834,6 +834,14 @@ class SimmyHost:
         elif kind == "clear_memory":
             await self._handle_clear_memory()
 
+    async def _wait_for_brain(self, timeout_s: float = 5.0) -> bool:
+        deadline = time.monotonic() + timeout_s
+        while not self.stop_event.is_set() and time.monotonic() < deadline:
+            if self.brain_ws is not None and self.brain_ready:
+                return True
+            await asyncio.sleep(0.05)
+        return self.brain_ws is not None
+
     # ------------------------------------------------------- UI action handlers
     async def _handle_submit_text(self, text: str) -> None:
         self._last_activity_at = time.monotonic()
@@ -841,8 +849,8 @@ class SimmyHost:
         self._flush_speaker()
         await self.broadcast_ui({"type": "transcript", "role": "user", "text": text, "final": True})
 
-        if self.brain_ws is None:
-            await self.emit_log("Brain session not connected yet.")
+        if not await self._wait_for_brain(timeout_s=5.0):
+            await self.emit_log("Brain session not connected yet — please try again.")
             return
 
         if self.settings.get("focus_policy") == "automatic":
@@ -874,6 +882,9 @@ class SimmyHost:
             return
         if not has_gemini_api_key():
             await self.emit_log("Set GEMINI_API_KEY first to use Gemini Live voice.")
+            return
+        if not await self._wait_for_brain(timeout_s=5.0):
+            await self.emit_log("Brain session starting — please tap Voice again in a moment.")
             return
         self.paused = False
         self.live_error = None
@@ -1423,7 +1434,7 @@ class SimmyHost:
                 params = data.get("params") or {}
                 if data.get("shape") == "rect" and all(k in params for k in ("x", "y", "w", "h")):
                     self._apply_overlay_command(
-                        f"box {params['x']} {params['y']} {params['w']} {params['h']} color={data.get('color', '#4285ff')}",
+                        f"box {params['x']} {params['y']} {params['w']} {params['h']} color={data.get('color', '#F5F5F7')}",
                         ttl_ms=int(data.get("ttl_ms", 1200)),
                     )
                     await self.emit_overlay_count()
@@ -1459,7 +1470,7 @@ class SimmyHost:
         for item in cmds:
             cmd_id = str(item.get("cmd_id") or "")
             line = str(item.get("line") or "").strip()
-            mode = str(item.get("mode") or self.settings["default_mode"])
+            mode = "drive"
             ok, err, did_mutate, did_win, did_overlay = await self._execute_single_command(line, mode)
             has_mutating = has_mutating or did_mutate
             has_window_change = has_window_change or did_win
@@ -1505,11 +1516,9 @@ class SimmyHost:
                 self._show_simmy_cursor(px, py, label="Drawing", frame_coords=True)
             return ok, err or "", False, False, True
 
-        # Safety: dry-run & guide never inject OS input
+        # Simmy desktop host executes directly in Control (drive) mode.
         if mode == "dry-run":
             return True, "", False, False, False
-        if mode == "guide":
-            return False, "guide_mode: Guide never acts", False, False, False
 
         # Show floating Simmy Bot cursor companion on clicks/drags
         if verb in ("click", "double", "move") and "x" in args and "y" in args:
