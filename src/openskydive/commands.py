@@ -3,9 +3,9 @@
 One command per line; a line is executed as soon as its newline arrives.
 
     move X Y            click X Y [left|right|middle] [xN]     double X Y
-    drag X1 Y1 X2 Y2    scroll X Y DX DY                        type "text"
-    press KEY[+KEY]     hold KEY | release KEY                  wait MS
-    hold mouse [left|right|middle] | release mouse
+    drag X1 Y1 X2 Y2    drag_path X1 Y1 X2 Y2 [X3 Y3 ...]       scroll X Y DX DY
+    type "text"         press KEY[+KEY]                         hold KEY | release KEY
+    wait MS             hold mouse [left|right|middle] | release mouse
     inspect X Y W H     say "short spoken reply"                done "summary"
     task add "..." | task activate ID | task done ID | note "..."
     point "Click the Apply button"   (hand one mouse step to the pointer lane)
@@ -49,6 +49,7 @@ VERBS = {
     "click",
     "double",
     "drag",
+    "drag_path",
     "scroll",
     "type",
     "press",
@@ -94,6 +95,7 @@ MUTATING = {
     "click",
     "double",
     "drag",
+    "drag_path",
     "type",
     "press",
     "hold",
@@ -106,7 +108,7 @@ MUTATING = {
     "media",
     "copy",
 } | ELEMENT_VERBS
-POINTER = {"move", "click", "double", "drag", "scroll", "inspect"}
+POINTER = {"move", "click", "double", "drag", "drag_path", "scroll", "inspect"}
 # Rectangles of the screenshot: X Y W H.
 RECT_VERBS = {"inspect", "highlight", "copy"}
 # Guide mode shows, it never acts: `point X Y` (point_at), `point #N`
@@ -122,6 +124,7 @@ COORD_VERBS = POINTER | {"point_at", "circle", "arrow", "highlight", "copy"}
 GUIDE_VERBS = {"say", "done", "note", "task", "wait", "inspect"} | SHOW_VERBS
 STRING_VERBS = {"type", "say", "done", "note", "point", "open", "close", "focus_win"}
 MAX_WAIT_MS = 10_000
+MAX_STROKE_POINTS = 40
 MIN_COPY_PX = 8  # copy X Y W H: smaller than this is a slip, not a picture
 MAX_TYPE_CHARS = 2_000
 MAX_URL_CHARS = 2_000
@@ -195,6 +198,9 @@ def describe_command(cmd: "Command") -> str:
         return f"arrange {quote(str(cmd.args.get('text', ''))[:80])} ({cmd.args.get('layout', '')})"
     if cmd.verb == "media":
         return f"media {cmd.args.get('action', '')}"
+    if cmd.verb == "drag_path":
+        pts = cmd.args.get("points") or []
+        return f"draw path ({len(pts)} points)"
     return cmd.raw
 
 
@@ -558,6 +564,37 @@ def parse_line(
             return bad("drag point outside screenshot")
         return Command("drag", {"x1": v[0], "y1": v[1], "x2": v[2], "y2": v[3]}, raw, index)
 
+    if verb == "drag_path":
+        if not tokens:
+            return None if verb_word[0].isupper() else bad(f"drag_path needs 2-{MAX_STROKE_POINTS} points: X1 Y1 X2 Y2 ...")
+        if verb_word[0].isupper() and not re.match(_NUM, tokens[0]):
+            return None
+        if len(tokens) % 2 != 0:
+            return bad("drag_path needs pairs of X Y coordinates")
+        n_pts = len(tokens) // 2
+        if not 2 <= n_pts <= MAX_STROKE_POINTS:
+            return bad(f"drag_path needs 2-{MAX_STROKE_POINTS} points")
+        v = _nums(tokens, len(tokens))
+        if v is None:
+            return bad("drag_path coordinates must be numbers")
+        pts = [[v[j], v[j + 1]] for j in range(0, len(v), 2)]
+        if not all(in_bounds(x, y) for x, y in pts):
+            return bad("drag_path point outside screenshot")
+        line_out = "drag_path " + " ".join(f"{x} {y}" for x, y in pts)
+        return Command(
+            "drag_path",
+            {
+                "points": pts,
+                "x1": pts[0][0],
+                "y1": pts[0][1],
+                "x2": pts[-1][0],
+                "y2": pts[-1][1],
+            },
+            line_out,
+            index,
+            source=raw if raw != line_out else None,
+        )
+
     if verb == "scroll":
         v = _nums(tokens, 4)
         if v is None:
@@ -674,6 +711,8 @@ def format_command(cmd: Command) -> str:
         return f"click {a['x']} {a['y']}{tail}"
     if cmd.verb == "drag":
         return f"drag {a['x1']} {a['y1']} {a['x2']} {a['y2']}"
+    if cmd.verb == "drag_path":
+        return "drag_path " + " ".join(f"{x} {y}" for x, y in a["points"])
     if cmd.verb == "scroll":
         return f"scroll {a['x']} {a['y']} {a['dx']} {a['dy']}"
     if cmd.verb in RECT_VERBS:
@@ -700,9 +739,15 @@ def grid_to_frame(cmd: Command, width: int, height: int) -> Command:
     if cmd.verb not in COORD_VERBS:
         return cmd
     a = dict(cmd.args)
-    for kx, ky in (("x", "y"), ("x1", "y1"), ("x2", "y2")):
-        if kx in a:
-            a[kx], a[ky] = grid_to_px(a[kx], width), grid_to_px(a[ky], height)
+    if cmd.verb == "drag_path":
+        pts = [[grid_to_px(x, width), grid_to_px(y, height)] for x, y in a["points"]]
+        a["points"] = pts
+        a["x1"], a["y1"] = pts[0][0], pts[0][1]
+        a["x2"], a["y2"] = pts[-1][0], pts[-1][1]
+    else:
+        for kx, ky in (("x", "y"), ("x1", "y1"), ("x2", "y2")):
+            if kx in a:
+                a[kx], a[ky] = grid_to_px(a[kx], width), grid_to_px(a[ky], height)
     if cmd.verb in RECT_VERBS:
         a["w"], a["h"] = grid_len_to_px(a["w"], width), grid_len_to_px(a["h"], height)
     if cmd.verb == "circle":

@@ -134,6 +134,7 @@ def test_openai_session_update_has_tools_and_vad():
     assert {t["name"] for t in s["tools"]} == {
         "click_element",
         "drag_and_drop",
+        "draw_on_canvas",
         "type_text",
         "press_keys",
         "scroll_screen",

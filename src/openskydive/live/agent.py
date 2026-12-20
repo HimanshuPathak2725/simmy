@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import re
 import sys
 import time
@@ -31,6 +32,7 @@ from ..commands import (
     ARRANGE_LAYOUTS,
     GUIDE_VERBS,
     MAX_OPEN_CHARS,
+    MAX_STROKE_POINTS,
     MEDIA_ACTIONS,
     MUTATING,
     POINTER,
@@ -62,6 +64,7 @@ Screen grounding & multi-step execution:
   - Use `search_files` + `read_text_file` to locate and inspect local user files directly and answer questions about them instantly.
   - Use `system_info` to check live local time, battery level, RAM usage, and top RAM-consuming processes when diagnosing lag or battery questions.
   - Use `media_control` (`play_pause`, `next`, `prev`, `vol_up`, `vol_down`, `mute`) for instant music playback and volume control.
+  - Use `draw_on_canvas(strokes=[...])` whenever the user asks you to draw anything (a house, tree, star, flowchart, diagram, signature, or sketch) inside MS Paint, Whiteboard, Excalidraw, Figma, or any drawing app — you CAN genuinely draw with real mouse-down brush strokes, so NEVER refuse saying "I cannot draw due to design limitations"!
 - Prefer fast, reliable keyboard shortcuts when appropriate (`{_MOD}+l` browser address/search bar, `{_MOD}+t` new tab, `{_MOD}+w` close tab, `{_MOD}+f` find on page, `{_MOD}+s` save, `alt+tab` switch window).
 - Use `read_screen_elements` whenever a window has small/dense UI or you need exact control labels, tabs, or field text before clicking or answering.
 - After every tool call, inspect the updated screen frame, `active_window`, and `app_state` before choosing the next step or confirming completion.
@@ -69,6 +72,7 @@ Screen grounding & multi-step execution:
 Preferred typed desktop tools (every call is safety-checked locally):
 - click_element(target, button="left", double_click=false): click a visible button, link, tab, checkbox, or control by its visible name (e.g. "Press me", "Search Now", "File").
 - drag_and_drop(from_target, to_target="", dx=0, dy=0): perform continuous hold-and-drag gestures — drag and drop files/tabs/cards onto a destination (`to_target`), select ranges of text or spreadsheet cells by dragging across them, or adjust sliders/panes (`from_target` + `dx`/`dy` pixel offset).
+- draw_on_canvas(strokes, target=""): draw real freehand polylines/shapes onto the active drawing canvas (MS Paint, Whiteboard, Excalidraw, Figma, etc.) using smooth continuous mouse-down strokes on a 0..1000 normalized canvas grid. Pass multiple polylines for multi-part drawings (e.g., house roof + walls + door + windows). Open MS Paint first if no drawing app is open, and never refuse drawing requests.
 - type_text(text, target="", press_enter=false): type text into a named field (e.g. target="Name" or target="Search Query") or into the currently focused editor if target is omitted.
 - press_keys(keys): press a key or shortcut (e.g. "enter", "tab", "{_MOD}+l", "{_MOD}+t", "{_MOD}+w", "{_MOD}+f", "{_MOD}+s", "alt+tab").
 - scroll_screen(direction, amount=400, target=""): scroll "up", "down", "left", or "right".
@@ -136,6 +140,36 @@ TOOLS = [
                 },
             },
             "required": ["from_target"],
+        },
+    ),
+    ToolSpec(
+        "draw_on_canvas",
+        "Draw real freehand polylines, shapes, or diagrams onto the active drawing canvas (MS Paint, Whiteboard, Excalidraw, Figma, etc.) using smooth continuous left-mouse-down strokes.",
+        {
+            "type": "object",
+            "properties": {
+                "strokes": {
+                    "type": "array",
+                    "description": "List of polylines to draw. Each stroke is a list of [x, y] points on a 0..1000 normalized canvas grid ([0,0]=top-left of canvas, [1000,1000]=bottom-right). Example house roof: [[[200,450],[500,180],[800,450],[200,450]]].",
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "type": "array",
+                            "items": {"type": "number"},
+                        },
+                    },
+                },
+                "target": {
+                    "type": "string",
+                    "description": "Optional area description: 'screen' for full-screen freehand coordinates, or a drawing area/app region (default: auto-detect active window / canvas).",
+                },
+                "region": {
+                    "type": "array",
+                    "description": "Optional [x, y, w, h] sub-region on the 0..1000 full-screen grid to draw freehand anywhere on screen or in any app (e.g. [150, 200, 700, 600]).",
+                    "items": {"type": "number"},
+                },
+            },
+            "required": ["strokes"],
         },
     ),
     ToolSpec(
@@ -451,6 +485,7 @@ MAX_CUSTOM_INSTRUCTIONS_CHARS = 2000
 MUTATING_LIVE_TOOLS = frozenset({
     "click_element",
     "drag_and_drop",
+    "draw_on_canvas",
     "type_text",
     "press_keys",
     "scroll_screen",
@@ -1094,6 +1129,7 @@ class LiveAgent:
         handler = {
             "click_element": self.tool_click_element,
             "drag_and_drop": self.tool_drag_and_drop,
+            "draw_on_canvas": self.tool_draw_on_canvas,
             "type_text": self.tool_type_text,
             "press_keys": self.tool_press_keys,
             "scroll_screen": self.tool_scroll_screen,
@@ -1424,6 +1460,143 @@ class LiveAgent:
             x2 = max(1, min(max_x, start.x + ox))
             y2 = max(1, min(max_y, start.y + oy))
         return await self._run_validated_lines([f"drag {start.x} {start.y} {x2} {y2}"])
+
+    async def tool_draw_on_canvas(self, strokes=None, target: str = "", region=None) -> dict:
+        if blocked := self._guide_mode_block():
+            return blocked
+        if not isinstance(strokes, (list, tuple)) or not strokes:
+            return {"ok": False, "error": "draw_on_canvas requires a non-empty list of strokes"}
+        if len(strokes) > 24:
+            return {"ok": False, "error": "draw_on_canvas accepts at most 24 strokes per call"}
+
+        normalized_strokes: list[list[tuple[float, float]]] = []
+        for s_idx, stroke in enumerate(strokes):
+            if not isinstance(stroke, (list, tuple)) or not (2 <= len(stroke) <= MAX_STROKE_POINTS):
+                return {
+                    "ok": False,
+                    "error": f"stroke #{s_idx + 1} must contain 2-{MAX_STROKE_POINTS} [x, y] points",
+                }
+            pts: list[tuple[float, float]] = []
+            for pt in stroke:
+                if not isinstance(pt, (list, tuple)) or len(pt) != 2:
+                    return {"ok": False, "error": f"stroke #{s_idx + 1} points must be [x, y] pairs"}
+                rx, ry = pt[0], pt[1]
+                if (
+                    isinstance(rx, bool)
+                    or isinstance(ry, bool)
+                    or not isinstance(rx, (int, float))
+                    or not isinstance(ry, (int, float))
+                    or not math.isfinite(rx)
+                    or not math.isfinite(ry)
+                ):
+                    return {"ok": False, "error": f"stroke #{s_idx + 1} coordinates must be finite numbers"}
+                pts.append((max(0.0, min(1000.0, float(rx))), max(0.0, min(1000.0, float(ry)))))
+            normalized_strokes.append(pts)
+
+        frame = self.s.ring.newest() if getattr(self.s, "ring", None) is not None else None
+        fw = frame.width if frame and frame.width > 4 else 1280
+        fh = frame.height if frame and frame.height > 4 else 720
+
+        # Explicit freehand region ([x, y, w, h] on 0..1000 full-screen grid) or target="screen"
+        # lets Simmy freehand-draw anywhere on screen or in any app without requiring a canvas widget.
+        explicit_box: tuple[float, float, float, float] | None = None
+        if isinstance(region, (list, tuple)) and len(region) == 4 and all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in region
+        ):
+            rx0 = max(0.0, min(980.0, float(region[0])))
+            ry0 = max(0.0, min(980.0, float(region[1])))
+            rw0 = max(20.0, min(1000.0 - rx0, float(region[2])))
+            rh0 = max(20.0, min(1000.0 - ry0, float(region[3])))
+            explicit_box = (
+                (rx0 / 1000.0) * fw,
+                (ry0 / 1000.0) * fh,
+                (rw0 / 1000.0) * fw,
+                (rh0 / 1000.0) * fh,
+            )
+        elif (target or "").strip().lower() in {"screen", "full", "fullscreen", "full screen", "anywhere"}:
+            explicit_box = (fw * 0.04, fh * 0.04, fw * 0.92, fh * 0.92)
+
+        best_rect: tuple[float, float, float, float] | None = explicit_box
+        # Detect active canvas bounding box via accessibility elements when no explicit region is given.
+        raw_elements: list[dict[str, Any]] = []
+        if best_rect is None:
+            elements_store = getattr(self.s, "elements", None)
+            table = None
+            if elements_store is not None:
+                table = elements_store.for_frame(fw, fh) if frame is not None else elements_store.latest
+                if table is None:
+                    table = elements_store.latest
+            if table is not None and table.elements:
+                raw_elements = list(table.elements.values())
+            else:
+                resolver = getattr(self, "resolver", None)
+                ax_fn = getattr(resolver, "ax_query", None)
+                if ax_fn is None and "ax.query" in getattr(self.s, "capabilities", ()):
+                    ax_fn = getattr(self.s, "ax_query", None)
+                if callable(ax_fn):
+                    try:
+                        queried = await asyncio.wait_for(ax_fn(), timeout=1.0)
+                        if isinstance(queried, list):
+                            raw_elements = [el for el in queried if isinstance(el, dict)]
+                    except Exception:
+                        pass
+
+        canvas_roles = {"image", "field", "group", "aximage", "axgroup"}
+        canvas_words = ("canvas", "image", "drawing", "document")
+        best_area = 0.0
+        for el in raw_elements if best_rect is None else ():
+            if not all(k in el for k in ("x", "y", "w", "h")):
+                continue
+            try:
+                ex, ey, ew, eh = (float(el[k]) for k in ("x", "y", "w", "h"))
+            except (TypeError, ValueError):
+                continue
+            role_low = str(el.get("role") or "").strip().lower()
+            hay = " ".join(str(el.get(k) or "") for k in ("title", "label", "placeholder", "id")).lower()
+            if role_low not in canvas_roles and not any(word in hay for word in canvas_words):
+                continue
+            x0 = max(0.0, ex)
+            y0 = max(0.0, ey)
+            x1 = min(float(fw), ex + ew)
+            y1 = min(float(fh), ey + eh)
+            cw_cand = x1 - x0
+            ch_cand = y1 - y0
+            if cw_cand < fw * 0.30 or ch_cand < fh * 0.25:
+                continue
+            area = cw_cand * ch_cand
+            if area > best_area:
+                best_area = area
+                best_rect = (x0, y0, cw_cand, ch_cand)
+
+        if best_rect is not None:
+            bx, by, bw, bh = best_rect
+            pad_x = int(round(bw * 0.08))
+            pad_y = int(round(bh * 0.08))
+            cx = max(1, int(round(bx)) + pad_x)
+            cy = max(1, int(round(by)) + pad_y)
+            cw = max(16, min(fw - 2 - cx, int(round(bw)) - 2 * pad_x))
+            ch = max(16, min(fh - 2 - cy, int(round(bh)) - 2 * pad_y))
+        else:
+            cx = int(fw * 0.18)
+            cy = int(fh * 0.24)
+            cw = int(fw * 0.64)
+            ch = int(fh * 0.60)
+
+        lines: list[str] = []
+        for pts in normalized_strokes:
+            coords: list[str] = []
+            for nx, ny in pts:
+                px = max(1, min(fw - 2, int(round(cx + (nx / 1000.0) * cw))))
+                py = max(1, min(fh - 2, int(round(cy + (ny / 1000.0) * ch))))
+                coords.append(f"{px} {py}")
+            lines.append("drag_path " + " ".join(coords))
+
+        res = await self._run_validated_lines(lines)
+        res["strokes_drawn"] = len(lines)
+        res["canvas_box"] = [cx, cy, cw, ch]
+        if target and target.strip():
+            res["target"] = target.strip()
+        return res
 
     async def tool_type_text(self, text: str = "", target: str = "", press_enter: bool = False) -> dict:
         if blocked := self._guide_mode_block():

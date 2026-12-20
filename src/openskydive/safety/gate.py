@@ -119,7 +119,7 @@ WINDOWS_SAFE_COMBOS = [{"control", key} for key in ("l", "t", "f", "c", "a", "z"
     {"control", "shift", "tab"},
     {"control", "shift", "t"},
 ]
-CHECK_VERBS = {"click", "double", "drag", "type", "press", "el_press", "el_type", "open", "close"}
+CHECK_VERBS = {"click", "double", "drag", "drag_path", "type", "press", "el_press", "el_type", "open", "close"}
 # Harmless OS window-management / media controls allowed by the deterministic
 # local gate (still gated when confirm_every_action is enabled via MUTATING).
 HARMLESS_OS_VERBS = {"focus_win", "arrange", "media"}
@@ -226,6 +226,8 @@ class SafetyGate:
 
     def needs_risk_check(self, cmd: Command) -> bool:
         if cmd.verb in HARMLESS_OS_VERBS or cmd.verb == "url":
+            return False
+        if cmd.verb == "drag_path" and (self.decider is None or getattr(self.decider, "name", "") == "local"):
             return False
         if self.mode != "off" and cmd.verb == "hold" and cmd.args.get("key") == "mouse":
             return True  # a button press, same risk as a click

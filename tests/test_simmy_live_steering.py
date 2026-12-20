@@ -2188,3 +2188,190 @@ def test_live_agent_beyond_skydive_os_workspace_clipboard_file_and_media_tools(m
             await s.close()
 
     asyncio.run(run())
+
+
+# ---------------------------------------------------------------------------
+# Freehand canvas drawing: drag_path polyline verb, SafetyGate & draw_on_canvas
+# ---------------------------------------------------------------------------
+
+
+def test_drag_path_stroke_parsing_grid_conversion_and_safety_gate():
+    from openskydive.commands import (
+        COORD_VERBS,
+        GUIDE_VERBS,
+        MAX_STROKE_POINTS,
+        MUTATING,
+        NORM1000,
+        POINTER,
+        VERBS,
+        LineParser,
+        Rejected,
+        describe_command,
+    )
+    from openskydive.safety.gate import CHECK_VERBS, SafetyGate
+    from openskydive.server.dispatch import target as dispatch_target
+
+    assert "drag_path" in VERBS
+    assert "drag_path" in MUTATING
+    assert "drag_path" in POINTER
+    assert "drag_path" in COORD_VERBS
+    assert "drag_path" not in GUIDE_VERBS
+    assert "drag_path" in CHECK_VERBS
+
+    # Valid multi-point polyline stores points + x1/y1/x2/y2 for dispatch.target() & stale().
+    roof_line = "drag_path 200 450 500 180 800 450 200 450"
+    cmd = parse_line(roof_line, width=1280, height=720)
+    assert isinstance(cmd, Command)
+    assert cmd.verb == "drag_path"
+    assert cmd.args == {
+        "points": [[200, 450], [500, 180], [800, 450], [200, 450]],
+        "x1": 200,
+        "y1": 450,
+        "x2": 200,
+        "y2": 450,
+    }
+    assert cmd.raw == roof_line
+    assert "4 points" in describe_command(cmd)
+
+    frame = Frame(_jpeg(1280, 720), 1280, 720, 1.0, meta={"display": 1})
+    assert dispatch_target(cmd, frame) == {"x": 200, "y": 450, "display": 1}
+
+    # Maximum 40 points accepted.
+    max_coords = " ".join(f"{10 + i * 5} {20 + i * 4}" for i in range(MAX_STROKE_POINTS))
+    cmd_max = parse_line(f"drag_path {max_coords}", width=1280, height=720)
+    assert isinstance(cmd_max, Command)
+    assert len(cmd_max.args["points"]) == MAX_STROKE_POINTS
+
+    # norm1000 grid conversion scales all points and updates x1/y1/x2/y2 + raw.
+    lp = LineParser(width=1000, height=500, space=NORM1000)
+    (scaled,) = lp.feed("drag_path 100 200 500 500 900 200\n")
+    assert isinstance(scaled, Command)
+    assert scaled.args["points"] == [[100, 100], [500, 250], [900, 100]]
+    assert (scaled.args["x1"], scaled.args["y1"]) == (100, 100)
+    assert (scaled.args["x2"], scaled.args["y2"]) == (900, 100)
+    assert scaled.raw == "drag_path 100 100 500 250 900 100"
+
+    # Rejects invalid counts, non-numbers, and out-of-bounds points.
+    too_many = " ".join(f"{10 + i} {10 + i}" for i in range(MAX_STROKE_POINTS + 1))
+    for bad in (
+        "drag_path",
+        "drag_path 100 200",
+        "drag_path 100 200 300",
+        "drag_path 100 200 abc 300",
+        "drag_path 100 200 1500 200",
+        f"drag_path {too_many}",
+    ):
+        assert isinstance(parse_line(bad, width=1280, height=720), Rejected), bad
+
+    # SafetyGate allows harmless canvas strokes in local gate (even with risky words in context),
+    # while confirm_every_action=True still gates them.
+    local_gate = SafetyGate(decider=LocalDecider(), platform="windows")
+    v_allow = asyncio.run(local_gate.check(cmd, context="erase the old doodle and draw a house"))
+    assert v_allow.action == "allow"
+
+    none_gate = SafetyGate(decider=None, platform="windows")
+    assert asyncio.run(none_gate.check(cmd)).action == "allow"
+
+    strict_gate = SafetyGate(decider=LocalDecider(), confirm_every_action=True, platform="windows")
+    v_strict = asyncio.run(strict_gate.check(cmd))
+    assert v_strict.action == "confirm"
+
+
+def test_live_agent_draw_on_canvas_draws_house_and_blocks_guide_mode():
+    from openskydive.live.agent import MUTATING_LIVE_TOOLS
+
+    assert "draw_on_canvas" in MUTATING_LIVE_TOOLS
+    assert "draw_on_canvas(" in LIVE_PROMPT
+
+    async def run():
+        s, _ = _make_ws_session()
+        s.ring.push(Frame(_jpeg(1280, 720, "white"), 1280, 720, s.clock.now() + 0.1), seq=2)
+        await s.create(
+            {
+                "mode": "drive",
+                "drive_consent": True,
+                "modes": ["dry-run", "guide", "drive"],
+                "capabilities": ["ax.query"],
+                "displays": [],
+            }
+        )
+
+        ax_elements: list[dict] = []
+
+        async def stub_ax_query():
+            return list(ax_elements)
+
+        s.ax_query = stub_ax_query  # type: ignore[method-assign]
+        await s.live_start("fake:fixture")
+        agent: LiveAgent = s.live
+        for task in agent.loops:
+            task.cancel()
+        await asyncio.gather(*agent.loops, return_exceptions=True)
+        agent.loops.clear()
+
+        dispatched: list[str] = []
+
+        async def stub_live_act(lines):
+            for line in lines:
+                parsed = parse_line(line, width=1280, height=720)
+                assert isinstance(parsed, Command), f"invalid stroke line: {line!r} -> {parsed!r}"
+                assert parsed.verb == "drag_path"
+            dispatched.extend(lines)
+            return [f"{line} (ok)" for line in lines]
+
+        s.live_act = stub_live_act  # type: ignore[method-assign]
+
+        # Multi-stroke house: roof triangle + square walls + front door.
+        house_strokes = [
+            [[200, 450], [500, 180], [800, 450], [200, 450]],  # roof
+            [[250, 450], [750, 450], [750, 880], [250, 880], [250, 450]],  # walls
+            [[440, 880], [440, 640], [560, 640], [560, 880]],  # door
+        ]
+
+        try:
+            # 1) Fallback canvas box on 1280x720 frame clears MS Paint top ribbon & bottom status bar.
+            res = await agent.tool_draw_on_canvas(strokes=house_strokes, target="MS Paint canvas")
+            assert res["ok"] is True
+            assert res["strokes_drawn"] == 3
+            cx, cy, cw, ch = res["canvas_box"]
+            assert (cx, cy, cw, ch) == (int(1280 * 0.18), int(720 * 0.24), int(1280 * 0.64), int(720 * 0.60))
+            assert len(dispatched) == 3
+
+            for line in dispatched:
+                parsed = parse_line(line, width=1280, height=720)
+                assert isinstance(parsed, Command)
+                for px, py in parsed.args["points"]:
+                    assert 1 <= px <= 1278
+                    assert 1 <= py <= 718
+                    assert cx <= px <= cx + cw
+                    assert cy <= py <= cy + ch
+
+            # 2) Detected large AX canvas element is inset by 8% padding.
+            dispatched.clear()
+            ax_elements.append(
+                {"role": "image", "title": "Paint Canvas", "x": 100, "y": 120, "w": 1000, "h": 500}
+            )
+            res_ax = await agent.tool_draw_on_canvas(strokes=[[[0, 0], [1000, 1000]]])
+            assert res_ax["ok"] is True
+            assert res_ax["canvas_box"] == [180, 160, 840, 420]
+            assert dispatched == ["drag_path 180 160 1020 580"]
+
+            # 3) Input validation rejects empty, >24 strokes, 1-point stroke, >40-point stroke, and non-numeric coords.
+            dispatched.clear()
+            assert (await agent.tool_draw_on_canvas(strokes=[]))["ok"] is False
+            assert (await agent.tool_draw_on_canvas(strokes=[[[0, 0], [10, 10]]] * 25))["ok"] is False
+            assert (await agent.tool_draw_on_canvas(strokes=[[[100, 100]]]))["ok"] is False
+            assert (await agent.tool_draw_on_canvas(strokes=[[[i, i] for i in range(41)]]))["ok"] is False
+            assert (await agent.tool_draw_on_canvas(strokes=[[[True, 10], [20, 30]]]))["ok"] is False
+            assert dispatched == []
+
+            # 4) Guide mode blocks draw_on_canvas cleanly without invoking live_act.
+            s.mode = "guide"
+            blocked = await agent.tool_draw_on_canvas(strokes=house_strokes)
+            assert blocked["ok"] is False
+            assert blocked["mode"] == "guide"
+            assert dispatched == []
+        finally:
+            await s.close()
+
+    asyncio.run(run())
