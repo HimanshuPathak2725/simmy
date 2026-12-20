@@ -1,10 +1,14 @@
-# Simmy
+<p align="center">
+  <img src="assets/simmy-icon-256.png" width="88" height="88" alt="Simmy" />
+</p>
 
-**An open-source, strictly ₹0, Gemini-only Windows desktop AI assistant built on [Open Skydive](LICENSE).**
+<h1 align="center">Simmy</h1>
 
-Simmy lives as a lightweight, always-on-top floating command bar and Windows system tray companion. Its primary real-time audiovisual conversational & computer-use engine is **Google Gemini 3.8 Live (`gemini-3.8-live`)**, watching your screen (or one app window you choose) at 1 FPS, talking and listening live over native Win32 audio, and driving Windows via typed UI Automation tools — with **`gemini:gemini-3.5-flash-lite`** retained strictly for visual pixel grounding when Windows UIA misses and as a zero-cost Gemini-only fallback planner. Simmy draws native transparent click-through guidance overlays across multi-monitor DPI setups, validates every action through a deterministic local safety gate, and executes safely on Windows using native Win32/WinRT and UI Automation APIs.
+<p align="center">
+  <strong>Open-source, strictly ₹0, real-time Windows 11 desktop AI assistant powered by Google Gemini 3.8 Live.</strong>
+</p>
 
-> **Upstream attribution & license:** Simmy is built on **Open Skydive** (MIT License), which grew from **Freefall** (`https://github.com/walidboulanouar/freefall`). Both upstream copyright notices are preserved verbatim in [LICENSE](LICENSE).
+Simmy is a lightweight, luxury monochrome floating command bar and Windows system tray companion. Its primary real-time audiovisual conversational & computer-use engine is **Google Gemini 3.8 Live (`gemini-3.8-live`)**, watching your screen (or a single private app window) at 1 FPS in high clarity, talking and listening live over native Win32 audio with adaptive speaker barge-in, and driving Windows via typed UI Automation + native OS tools — with **`gemini:gemini-3.5-flash-lite`** retained strictly for visual pixel grounding when Windows UIA misses and as a zero-cost Gemini-only fallback. Simmy draws native transparent click-through guidance overlays across multi-monitor DPI setups, validates every action through a deterministic local safety gate, and executes natively on Windows using Win32/WinRT and UI Automation APIs.
 
 ---
 
