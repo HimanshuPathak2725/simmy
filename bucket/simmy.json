@@ -6,7 +6,7 @@
   "architecture": {
     "64bit": {
       "url": "https://github.com/HimanshuPathak2725/simmy/releases/download/v0.2.0/Simmy-0.2.0-x64-portable.zip",
-      "hash": "0000000000000000000000000000000000000000000000000000000000000000"
+      "hash": "281fcd1140e938f1aac51b8f2086fb7af9c4fab217d1e70883d9e3f25835417b"
     }
   },
   "bin": "bin\\simmy.cmd",
