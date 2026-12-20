@@ -1,13 +1,16 @@
 //! The real Windows backends. Compiled on Windows only; every decision they
 //! make lives in the OS-neutral modules next to this one, tested on any OS.
 
+pub mod audio;
 pub mod ax;
 pub mod capture;
 pub mod input;
 pub mod jpeg;
 pub mod launcher;
 pub mod monitor;
+pub mod overlay;
 pub mod probe;
+pub mod shell;
 
 use openskydive_client_core::backend::Backends;
 use openskydive_client_core::privacy::TargetBinding;
@@ -35,6 +38,28 @@ pub fn init() -> Result<(), String> {
 /// window whose executable is NAME.exe.
 pub fn find_target(name: &str) -> Result<TargetBinding, String> {
     winlist::find_target(&probe::windows(), name, &probe::image_path)
+}
+
+/// Sorted, deduplicated executable stems of visible on-screen Windows apps
+/// (used by Simmy's desktop UI app picker for Private / Background mode).
+pub fn visible_app_names() -> Vec<String> {
+    let mut names = std::collections::BTreeSet::new();
+    for (_, w) in probe::windows() {
+        if !w.on_screen {
+            continue;
+        }
+        if let Some(path) = probe::image_path(w.owner.pid) {
+            let file = path.rsplit(['\\', '/']).next().unwrap_or(&path);
+            let stem = file
+                .strip_suffix(".exe")
+                .or_else(|| file.strip_suffix(".EXE"))
+                .unwrap_or(file);
+            if !stem.is_empty() {
+                names.insert(stem.to_string());
+            }
+        }
+    }
+    names.into_iter().collect()
 }
 
 /// Capture, UI Automation, input and the process probe. `target` is the

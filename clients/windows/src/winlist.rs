@@ -76,11 +76,29 @@ pub fn owner(w: &RawWindow) -> (u32, isize) {
     (w.pid, w.hwnd)
 }
 
+/// Shell desktop/taskbar & Simmy helper window classes that are never normal
+/// user application windows (prevents `--private explorer` from capturing the
+/// desktop wallpaper `Progman`/`WorkerW` or taskbar instead of folder windows).
+pub const IGNORED_SHELL_CLASSES: [&str; 6] = [
+    "Progman",
+    "WorkerW",
+    "Shell_TrayWnd",
+    "Shell_SecondaryTrayWnd",
+    "SimmyDesktopOverlayWindow",
+    "SimmyTrayHostWindow",
+];
+
 impl RawWindow {
+    pub fn is_shell_background(&self) -> bool {
+        IGNORED_SHELL_CLASSES
+            .iter()
+            .any(|c| self.class.eq_ignore_ascii_case(c))
+    }
     pub fn on_screen(&self) -> bool {
         self.visible
             && !self.cloaked
             && !self.iconic
+            && !self.is_shell_background()
             && self.bounds[2] > self.bounds[0]
             && self.bounds[3] > self.bounds[1]
     }
@@ -95,7 +113,7 @@ impl RawWindow {
 /// (they can never match a binding). Order kept: topmost first.
 pub fn window_infos(raws: &[RawWindow], start_time: &dyn Fn(u32) -> Option<u64>) -> Vec<(isize, WindowInfo)> {
     raws.iter()
-        .filter(|w| w.visible)
+        .filter(|w| w.visible && !w.is_shell_background())
         .filter_map(|w| {
             let (pid, _) = owner(w);
             let start_time = start_time(pid)?;
@@ -343,5 +361,20 @@ mod tests {
         };
         assert_eq!(find_target(&list, "notepad", &image).unwrap(), a);
         assert!(find_target(&list, "word", &image).is_err());
+    }
+
+    #[test]
+    fn explorer_desktop_wallpaper_and_taskbar_are_excluded() {
+        let mut wallpaper = raw(1, 50, [0, 0, 1920, 1080]);
+        wallpaper.class = "Progman".into();
+        let mut worker = raw(2, 50, [0, 0, 1920, 1080]);
+        worker.class = "WorkerW".into();
+        let mut taskbar = raw(3, 50, [0, 1040, 1920, 1080]);
+        taskbar.class = "Shell_TrayWnd".into();
+        let mut folder = raw(4, 50, [100, 100, 900, 700]);
+        folder.class = "CabinetWClass".into();
+        let list = window_infos(&[wallpaper, worker, taskbar, folder], &|pid| Some(pid as u64));
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].0, 4, "only the real File Explorer folder window survives");
     }
 }

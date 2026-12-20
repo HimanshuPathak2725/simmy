@@ -86,7 +86,12 @@ pub enum Line {
     Open {
         target: String,
     },
-    /// say, done, note, task, inspect, point: nothing is posted.
+    /// Overlay drawing command (box, arrow, circle, step, label, card, answer,
+    /// point, pen, marker, erase, clear). Never posts OS input.
+    Draw {
+        raw: String,
+    },
+    /// say, done, note, task, inspect: nothing is posted.
     NoInput {
         verb: String,
     },
@@ -114,7 +119,7 @@ impl Line {
         }
     }
     pub fn posts_input(&self) -> bool {
-        !matches!(self, Line::NoInput { .. } | Line::Wait { .. })
+        !matches!(self, Line::NoInput { .. } | Line::Wait { .. } | Line::Draw { .. })
     }
 }
 
@@ -335,7 +340,8 @@ pub fn parse(line: &str) -> Result<Line, String> {
             }
             Line::Open { target }
         }
-        "inspect" | "say" | "done" | "note" | "task" | "point" => Line::NoInput { verb: verb.into() },
+        "inspect" | "say" | "done" | "note" | "task" => Line::NoInput { verb: verb.into() },
+        other if crate::draw::is_draw_verb(other) => Line::Draw { raw: line.to_string() },
         "" => return Err("empty line".into()),
         other => return Err(format!("unknown verb {other}")),
     })

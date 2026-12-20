@@ -11,9 +11,9 @@ pub struct Bgra {
     pub data: Vec<u8>,
 }
 
-/// Frames wider than this are scaled down before encoding (the brain refuses
-/// frames over 16 MP, and models see less detail than this anyway).
-pub const MAX_WIDTH: u32 = 1920;
+/// Frames wider than this are scaled down before encoding (matches brain
+/// max_edge=1280 for low RAM, fast WIC JPEG encode, and minimal Gemini tokens).
+pub const MAX_WIDTH: u32 = 1280;
 
 impl Bgra {
     pub fn black(width: u32, height: u32) -> Bgra {

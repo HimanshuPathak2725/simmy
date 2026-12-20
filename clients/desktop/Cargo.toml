@@ -1,6 +1,6 @@
 [package]
 name = "openskydive-desktop"
-description = "OpenSkydive desktop task window for Windows and Linux"
+description = "Simmy — floating Windows & Linux desktop AI assistant built on OpenSkydive"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,3 +13,9 @@ path = "src/main.rs"
 
 [dependencies]
 eframe.workspace = true
+openskydive-client-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+openskydive-windows = { path = "../windows" }

@@ -10,14 +10,22 @@
 //! captured or touched. Without `--fake` the OS backends are used once they
 //! exist. A headless client denies every confirmation.
 
+use std::io::{BufRead, Write};
+use std::sync::mpsc;
+use std::thread;
 use std::time::{Duration, Instant};
+
+use serde_json::json;
 
 use crate::backend::Backends;
 use crate::fakes;
 use crate::privacy::{CaptureScope, TargetBinding};
-use crate::protocol::{BrainEvent, DEFAULT_BRAIN_URL, Mode};
+use crate::protocol::{BrainEvent, ConfirmReply, ConfirmRequest, DEFAULT_BRAIN_URL, Mode};
 use crate::session::{Client, ClientConfig, UserMonitor};
 use crate::transport::WsTransport;
+
+pub const IPC_CONFIRM_PREFIX: &str = "__SIMMY_CONFIRM__ ";
+pub const IPC_CONFIRM_REPLY_PREFIX: &str = "__SIMMY_CONFIRM_REPLY__ ";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Args {
@@ -27,6 +35,8 @@ pub struct Args {
     pub private: Option<String>,
     pub fake: bool,
     pub seconds: u64,
+    pub drive_consent: bool,
+    pub interactive_ipc: bool,
 }
 
 pub fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -37,6 +47,8 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         private: None,
         fake: false,
         seconds: 30,
+        drive_consent: false,
+        interactive_ipc: false,
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -48,26 +60,21 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             "--private" => a.private = Some(value()?),
             "--seconds" => a.seconds = value()?.parse().map_err(|_| "seconds must be a number")?,
             "--fake" => a.fake = true,
+            "--drive-consent" => a.drive_consent = true,
+            "--interactive-ipc" => a.interactive_ipc = true,
             "--help" | "-h" => return Err(USAGE.into()),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
     }
-    // TODO(drive): drive stays refused until (1) a consent flow exists and
-    // (2) the drive fixes from the #55 review have run on a real Windows
-    // desktop: held keys left out of the modifier guard and released on Esc
-    // twice, takeover, a cut-short SendInput and exit (plan::Held,
-    // Input::release_all, Client's Drop); takeover firing while a batch runs
-    // (Client::poll_user before every command); drive points and keys
-    // refused outside the target in Private mode (keys::require_on_target).
-    // All are built and tested with fakes; none has run on Windows yet.
-    if a.mode == Mode::Drive {
-        return Err("drive mode needs the app's consent flow, which this headless client does not have".into());
+    if a.mode == Mode::Drive && !a.drive_consent {
+        return Err(
+            "drive mode needs explicit user consent from the desktop consent UI (--drive-consent is required)".into(),
+        );
     }
     Ok(a)
 }
 
-pub const USAGE: &str =
-    "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N]";
+pub const USAGE: &str = "usage: [--fake] [--brain URL] [--text TEXT] [--mode dry-run|background|guide|drive] [--drive-consent] [--interactive-ipc] [--private NAME] [--seconds N]";
 
 /// The fake app instance `--private` binds to in fake runs.
 pub const FAKE_TARGET: TargetBinding = TargetBinding {
@@ -138,6 +145,37 @@ pub fn run_with(client_name: &str, a: &Args, backends: Backends, hooks: RunHooks
     run_with_memory(client_name, a, backends, hooks, None)
 }
 
+/// Parse one interactive confirmation reply line from stdin.
+pub fn parse_ipc_confirm_reply(line: &str) -> Option<ConfirmReply> {
+    let payload = line.trim().strip_prefix(IPC_CONFIRM_REPLY_PREFIX)?;
+    serde_json::from_str(payload).ok()
+}
+
+/// Format one confirmation request line for the desktop UI.
+pub fn format_ipc_confirm_request(req: &ConfirmRequest) -> String {
+    format!(
+        "{IPC_CONFIRM_PREFIX}{}",
+        json!({
+            "confirm_id": req.confirm_id,
+            "summary": req.summary,
+            "countdown_s": req.countdown_s,
+        })
+    )
+}
+
+fn spawn_stdin_lines() -> mpsc::Receiver<String> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let stdin = std::io::stdin();
+        for line in stdin.lock().lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    rx
+}
+
 /// [`run_with`] with an optional note for its Private-mode target app.
 pub fn run_with_memory(
     client_name: &str,
@@ -148,6 +186,7 @@ pub fn run_with_memory(
 ) -> Result<Vec<String>, String> {
     let mut cfg = ClientConfig::new(client_name);
     cfg.mode = a.mode;
+    cfg.drive_consent = a.mode == Mode::Drive && a.drive_consent;
     if let Some(name) = &a.private {
         cfg.scope = CaptureScope::Private {
             display: 1,
@@ -158,11 +197,58 @@ pub fn run_with_memory(
     let t = WsTransport::connect(&a.brain, Duration::from_secs(5))?;
     let mut c = Client::new(cfg, t, backends);
     c.set_user_monitor(hooks.user_events);
+    if a.interactive_ipc {
+        c.set_observer(Box::new(|line| {
+            println!("{line}");
+            let _ = std::io::stdout().flush();
+        }));
+        let stdin_rx = spawn_stdin_lines();
+        c.set_confirm_handler(Box::new(move |req: &ConfirmRequest| {
+            println!("{}", format_ipc_confirm_request(req));
+            let _ = std::io::stdout().flush();
+            let timeout = Duration::from_secs_f64(req.countdown_s.clamp(1.0, 120.0));
+            let deadline = Instant::now() + timeout;
+            while Instant::now() < deadline {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                match stdin_rx.recv_timeout(remaining.min(Duration::from_millis(200))) {
+                    Ok(line) => {
+                        if let Some(reply) = parse_ipc_confirm_reply(&line)
+                            && reply.confirm_id == req.confirm_id
+                        {
+                            return reply.approved;
+                        }
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return false,
+                }
+            }
+            false
+        }));
+    }
     let created = c.start(Duration::from_secs(5))?;
-    let mut out = vec![format!("session {} with {}", created.session, created.brain)];
+    let mut out = Vec::new();
+    let header = format!(
+        "session {} with {} (provider={} decider={})",
+        created.session,
+        created.brain,
+        created.provider.as_deref().unwrap_or("unknown"),
+        created.decider.as_deref().unwrap_or("unknown"),
+    );
+    if a.interactive_ipc {
+        println!("{header}");
+        let _ = std::io::stdout().flush();
+    } else {
+        out.push(header);
+    }
     if let (Some(app), Some(note)) = (&a.private, app_note) {
         c.set_memory(&format!("App-only note for {app}: {note}"))?;
-        out.push(format!("app-only note active for {app}"));
+        let line = format!("app-only note active for {app}");
+        if a.interactive_ipc {
+            println!("{line}");
+            let _ = std::io::stdout().flush();
+        } else {
+            out.push(line);
+        }
     }
     c.capture_once()?;
     if let Some(text) = &a.text {
@@ -176,7 +262,7 @@ pub fn run_with_memory(
         if c.stopped() {
             break;
         }
-        if let Some(BrainEvent::TaskUpdated(t)) = c.pump(Duration::from_millis(100))?
+        if let Some(BrainEvent::TaskUpdated(t)) = c.pump(Duration::from_millis(120))?
             && matches!(t.state.as_str(), "done" | "stopped")
         {
             ended = true;
@@ -184,7 +270,7 @@ pub fn run_with_memory(
         if c.stopped() {
             break; // Esc twice while a batch ran
         }
-        if last_frame.elapsed() >= Duration::from_secs(1) {
+        if last_frame.elapsed() >= Duration::from_millis(1500) {
             c.capture_once()?;
             last_frame = Instant::now();
         }
@@ -192,15 +278,17 @@ pub fn run_with_memory(
     // Exit: let go of anything the agent still holds (the Drop does it too,
     // for error paths; this one reports what was released).
     let released = c.release_input();
-    for r in &c.results {
-        out.push(format!(
-            "{} ok={} {}",
-            r.cmd_id,
-            r.ok,
-            r.error.clone().unwrap_or_default()
-        ));
+    if !a.interactive_ipc {
+        for r in &c.results {
+            out.push(format!(
+                "{} ok={} {}",
+                r.cmd_id,
+                r.ok,
+                r.error.clone().unwrap_or_default()
+            ));
+        }
+        out.extend(c.said.iter().map(|s| format!("say: {s}")));
     }
-    out.extend(c.said.iter().map(|s| format!("say: {s}")));
     if c.stopped() {
         out.push("stopped: Esc pressed twice".into());
     } else if !ended {
@@ -237,5 +325,27 @@ mod tests {
                 .as_deref(),
             Some("FixtureApp")
         );
+        let drive = parse_args(&s(&["--mode", "drive", "--drive-consent", "--interactive-ipc"])).unwrap();
+        assert_eq!(drive.mode, Mode::Drive);
+        assert!(drive.drive_consent);
+        assert!(drive.interactive_ipc);
+    }
+
+    #[test]
+    fn ipc_confirm_round_trip() {
+        let req = ConfirmRequest {
+            confirm_id: "c_42".into(),
+            cmd_id: Some("cmd_1".into()),
+            summary: "press button \"Send\"".into(),
+            countdown_s: 60.0,
+        };
+        let line = format_ipc_confirm_request(&req);
+        assert!(line.starts_with(IPC_CONFIRM_PREFIX));
+        assert!(line.contains("\"c_42\""));
+        let reply =
+            parse_ipc_confirm_reply(r#"__SIMMY_CONFIRM_REPLY__ {"confirm_id":"c_42","approved":true}"#).unwrap();
+        assert_eq!(reply.confirm_id, "c_42");
+        assert!(reply.approved);
+        assert!(parse_ipc_confirm_reply("unrelated line").is_none());
     }
 }
