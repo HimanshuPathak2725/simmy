@@ -705,6 +705,21 @@ impl<T: Transport> Client<T> {
                             }));
                         }
                     }
+                    Line::Stroke { points } => {
+                        if let Some(&(sx, sy)) = points.first()
+                            && let Ok((gx0, gy0)) = mapping.to_global(sx, sy)
+                        {
+                            let _ = handler(OverlayOp::Add(OverlayItem {
+                                id: Some("_simmy_action".into()),
+                                shape: OverlayShape::Point { x: gx0, y: gy0 },
+                                color: [245, 245, 247, 235],
+                                width: 2.5,
+                                label: Some("Drawing".into()),
+                                keep: false,
+                                ttl_ms: 900,
+                            }));
+                        }
+                    }
                     Line::Click { .. } => {
                         let _ = handler(OverlayOp::Add(OverlayItem {
                             id: Some("_simmy_action".into()),
@@ -1336,5 +1351,56 @@ mod tests {
         assert_eq!(dbl_item.id.as_deref(), Some("_simmy_action"));
         assert_eq!(dbl_item.label.as_deref(), Some("Double-click"));
         assert_eq!(dbl_item.ttl_ms, 850);
+    }
+
+    #[test]
+    fn runs_drag_path_stroke_in_dry_run_and_drive_with_drawing_overlay() {
+        // 1. DryRun plans drag_path without posting OS input or emitting overlay.
+        let (client_end, _brain_end) = mem_pair();
+        let (backends, handles) = fakes::backends(None);
+        let mut dry = Client::new(ClientConfig::new("openskydive-windows/0.1"), client_end, backends);
+        dry.capture_once().unwrap();
+        let mut dry_cmd = wire_cmd("drag_path 100 100 250 50 400 100", Mode::DryRun);
+        dry_cmd.frame_seq = Some(1);
+        let dry_res = dry.run(&dry_cmd).unwrap();
+        assert_eq!(dry_res["via"], "dry-run");
+        let planned = dry_res["planned"].as_array().unwrap();
+        assert_eq!(planned.len(), 5);
+        assert!(planned[1].as_str().unwrap() == "mouse_down left");
+        assert!(planned[4].as_str().unwrap() == "mouse_up left");
+        assert!(handles.posted.borrow().is_empty());
+
+        // 2. Drive mode with consent posts continuous brush-down events and emits monochrome "Drawing" point at start.
+        let (client_end, _brain_end) = mem_pair();
+        let (backends, handles) = fakes::backends(None);
+        let mut cfg = ClientConfig::new("openskydive-windows/0.1");
+        cfg.mode = Mode::Drive;
+        cfg.drive_consent = true;
+        let mut drive = Client::new(cfg, client_end, backends);
+        drive.capture_once().unwrap();
+
+        let emitted = std::rc::Rc::new(std::cell::RefCell::new(Vec::<OverlayOp>::new()));
+        let sink = emitted.clone();
+        drive.set_overlay_handler(Box::new(move |op| {
+            sink.borrow_mut().push(op);
+            Ok(())
+        }));
+
+        let mut stroke_cmd = wire_cmd("drag_path 100 200 300 100 500 200 100 200", Mode::Drive);
+        stroke_cmd.frame_seq = Some(1);
+        let drive_res = drive.run(&stroke_cmd).unwrap();
+        assert_eq!(drive_res["via"], "hid-events");
+        assert!(!handles.posted.borrow().is_empty());
+
+        let ops = emitted.borrow();
+        assert_eq!(ops.len(), 1);
+        let OverlayOp::Add(item) = &ops[0] else {
+            panic!("expected drawing overlay point");
+        };
+        assert_eq!(item.id.as_deref(), Some("_simmy_action"));
+        assert_eq!(item.label.as_deref(), Some("Drawing"));
+        assert_eq!(item.ttl_ms, 900);
+        assert_eq!(item.color, [245, 245, 247, 235]);
+        assert!(matches!(item.shape, OverlayShape::Point { .. }));
     }
 }

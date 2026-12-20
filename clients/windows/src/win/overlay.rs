@@ -594,6 +594,61 @@ fn is_light_color(rgba: [u8; 4]) -> bool {
     luma >= 165
 }
 
+/// Draw the sleek 24×24 px matte obsidian monochrome Simmy Bot cursor companion badge.
+fn draw_simmy_bot_badge(canvas: &mut Canvas, cx: f64, cy: f64, size: f64, working: bool) {
+    let half = size * 0.5;
+    let margin = half + 4.0;
+    let min_x = canvas.ox as f64 + margin;
+    let max_x = (canvas.ox + canvas.w) as f64 - margin;
+    let min_y = canvas.oy as f64 + margin;
+    let max_y = (canvas.oy + canvas.h) as f64 - margin;
+    let cx = if min_x <= max_x { cx.clamp(min_x, max_x) } else { cx };
+    let cy = if min_y <= max_y { cy.clamp(min_y, max_y) } else { cy };
+
+    let x = cx - half;
+    let y = cy - half;
+    let cr = (size * 0.30).clamp(4.0, 10.0);
+
+    // Subtle soft ambient drop shadow so the badge floats cleanly on both light & dark apps
+    canvas.fill_rounded_rect([x - 1.5, y - 1.0, size + 3.0, size + 3.0], cr + 1.5, [0, 0, 0, 82]);
+
+    // Matte obsidian squircle body + crisp 1px white rim
+    canvas.fill_rounded_rect([x, y, size, size], cr, [16, 16, 18, 240]);
+    canvas.stroke_rounded_rect(
+        [x + 0.5, y + 0.5, size - 1.0, size - 1.0],
+        (cr - 0.5).max(1.0),
+        1.0,
+        [245, 245, 247, 200],
+    );
+
+    // Pure-white minimalist geometric eyes + subtle smile
+    let eye_col = [248, 248, 250, 255];
+    let eye_dx = size * 0.195;
+    let eye_y = cy - size * 0.05;
+    let ew = size * 0.145;
+    let eh = if working { size * 0.21 } else { size * 0.26 };
+    let er = ew * 0.5;
+
+    canvas.fill_rounded_rect([cx - eye_dx - ew * 0.5, eye_y - eh * 0.5, ew, eh], er, eye_col);
+    canvas.fill_rounded_rect([cx + eye_dx - ew * 0.5, eye_y - eh * 0.5, ew, eh], er, eye_col);
+
+    if working {
+        let brow_col = [248, 248, 250, 210];
+        let bh = size * 0.095;
+        let by_out = eye_y - size * 0.175;
+        let by_in = eye_y - size * 0.135;
+        canvas.draw_segment(cx - eye_dx - bh, by_out, cx - eye_dx + bh, by_in, 1.1, brow_col);
+        canvas.draw_segment(cx + eye_dx - bh, by_in, cx + eye_dx + bh, by_out, 1.1, brow_col);
+    }
+
+    let my = cy + size * 0.21;
+    let mw = if working { size * 0.115 } else { size * 0.13 };
+    let dip = if working { 0.8 } else { 1.0 };
+    let smile_col = [248, 248, 250, if working { 215 } else { 230 }];
+    canvas.draw_segment(cx - mw, my - 0.6, cx, my + dip, 1.15, smile_col);
+    canvas.draw_segment(cx, my + dip, cx + mw, my - 0.6, 1.15, smile_col);
+}
+
 fn draw_pill(
     canvas: &mut Canvas,
     text_draws: &mut Vec<TextDraw>,
@@ -723,6 +778,9 @@ fn render_overlay(hwnd: HWND, state: &mut OverlayState) {
                     } => {
                         canvas.draw_arrow(*x1, *y1, *x2, *y2, *straight, w + 2.2, OBSIDIAN_OUTLINE);
                         canvas.draw_arrow(*x1, *y1, *x2, *y2, *straight, w, col);
+                        if it.id.as_deref() == Some("_simmy_drag") {
+                            draw_simmy_bot_badge(&mut canvas, *x2 + 22.0, *y2 - 22.0, 24.0, true);
+                        }
                         if let Some(lbl) = &it.label {
                             draw_pill(&mut canvas, &mut text_draws, vrect, *x1, *y1 - 30.0, col, lbl);
                         }
@@ -760,8 +818,13 @@ fn render_overlay(hwnd: HWND, state: &mut OverlayState) {
                         canvas.stroke_circle(*x, *y, 16.0, 2.4, col);
                         canvas.fill_circle(*x, *y, 5.5, OBSIDIAN_OUTLINE);
                         canvas.fill_circle(*x, *y, 4.0, col);
+                        let is_action = it.id.as_deref() == Some("_simmy_action");
+                        if is_action {
+                            draw_simmy_bot_badge(&mut canvas, *x + 22.0, *y - 22.0, 24.0, true);
+                        }
                         if let Some(lbl) = &it.label {
-                            draw_pill(&mut canvas, &mut text_draws, vrect, *x + 22.0, *y - 14.0, col, lbl);
+                            let lbl_x = if is_action { *x + 40.0 } else { *x + 22.0 };
+                            draw_pill(&mut canvas, &mut text_draws, vrect, lbl_x, *y - 14.0, col, lbl);
                         }
                     }
                     OverlayShape::Label { x, y, text } => {

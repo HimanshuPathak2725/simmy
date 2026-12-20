@@ -45,9 +45,9 @@ mod windows_app {
         self, FocusPolicy, PERMITTED_LIVE_MODELS, PERMITTED_PLANNER_MODELS, SimmySettings, ThemeMode,
     };
     use crate::ui_kit::{
-        Palette, action_status_pill, apply_luxury_theme, cooldown_pill, ghost_pill_button, hairline, icon_button,
-        inset_card, install_luxury_fonts, mac_segmented, mac_toggle, paint_chat_icon, paint_close_icon,
-        paint_mic_icon, paint_minus_icon, paint_simmy_mark, paint_sliders_icon, paint_stop_icon, paint_waveform,
+        BotMood, Palette, action_status_pill, apply_luxury_theme, cooldown_pill, ghost_pill_button, hairline,
+        icon_button, inset_card, install_luxury_fonts, mac_segmented, mac_toggle, paint_chat_icon, paint_close_icon,
+        paint_mic_icon, paint_minus_icon, paint_simmy_bot, paint_sliders_icon, paint_stop_icon, paint_waveform,
         palette_command_row, primary_pill_button, semibold, setting_row, simmy_viewport_icon,
     };
     use crate::worker::{
@@ -268,6 +268,7 @@ mod windows_app {
 
         mode: Mode,
         agent_state: AgentState,
+        happy_until: Option<Instant>,
         live_on: bool,
         mic_on: bool,
         live_error: Option<String>,
@@ -366,6 +367,7 @@ mod windows_app {
                 settings_status: String::new(),
                 mode,
                 agent_state: AgentState::Disconnected,
+                happy_until: None,
                 live_on: false,
                 mic_on: false,
                 live_error: None,
@@ -802,10 +804,14 @@ mod windows_app {
                         self.live_on = false;
                         self.mic_on = false;
                         self.action_status.clear();
+                        self.happy_until = None;
                         self.push_log(format!("Disconnected: {why}"));
                     }
                     WorkerEvent::State(st) => {
                         self.agent_state = st;
+                        if st == AgentState::Completed {
+                            self.happy_until = Some(Instant::now() + Duration::from_secs(3));
+                        }
                     }
                     WorkerEvent::LiveState {
                         on,
@@ -849,6 +855,7 @@ mod windows_app {
                         } else if is_final {
                             self.live_agent_partial.clear();
                             self.push_chat("Simmy", text);
+                            self.happy_until = Some(Instant::now() + Duration::from_secs(3));
                         } else {
                             self.live_agent_partial = text;
                         }
@@ -880,6 +887,7 @@ mod windows_app {
                         self.pending_confirm = None;
                         self.live_agent_partial.clear();
                         self.action_status.clear();
+                        self.happy_until = None;
                         self.push_log("Stopped.");
                     }
                     WorkerEvent::ActionStatus(s) => {
@@ -899,6 +907,10 @@ mod windows_app {
                 && Instant::now() >= *deadline
             {
                 self.cooldown_until = None;
+            }
+
+            if self.happy_until.is_some_and(|t| Instant::now() >= t) {
+                self.happy_until = None;
             }
 
             if !self.is_busy()
@@ -927,6 +939,30 @@ mod windows_app {
                     self.agent_state,
                     AgentState::Listening | AgentState::Thinking | AgentState::Executing
                 )
+        }
+
+        fn current_bot_mood(&self) -> BotMood {
+            if self.cooldown_until.is_some()
+                || matches!(self.agent_state, AgentState::Error | AgentState::Disconnected)
+            {
+                BotMood::Error
+            } else if self.pending_confirm.is_some() || self.agent_state == AgentState::WaitingApproval {
+                BotMood::Approval
+            } else if self.agent_state == AgentState::Paused {
+                BotMood::Paused
+            } else if self.mic_on || self.agent_state == AgentState::Listening {
+                BotMood::Listening
+            } else if self.agent_state == AgentState::Executing || !self.action_status.is_empty() {
+                BotMood::Working
+            } else if self.agent_state == AgentState::Thinking {
+                BotMood::Thinking
+            } else if self.happy_until.is_some_and(|t| Instant::now() < t)
+                || self.agent_state == AgentState::Completed
+            {
+                BotMood::Happy
+            } else {
+                BotMood::Idle
+            }
         }
 
         fn active_cooldown(&self) -> Option<(u64, &str)> {
@@ -1082,9 +1118,15 @@ mod windows_app {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
 
-                // 1. Sculpted monochrome Simmy squircle emblem (drag handle!)
-                let (badge_rect, badge_resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::drag());
-                paint_simmy_mark(ui.painter(), badge_rect, p, busy, now);
+                // 1. Living monochrome Simmy Bot face emblem (drag handle!)
+                let mood = self.current_bot_mood();
+                let mic_level = if self.mic_on {
+                    self.worker.as_ref().map(|w| w.mic_level()).unwrap_or(0.0)
+                } else {
+                    0.0
+                };
+                let (badge_rect, badge_resp) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::drag());
+                paint_simmy_bot(ui.painter(), badge_rect, p, mood, mic_level, now);
                 if badge_resp.drag_started() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
@@ -1093,7 +1135,7 @@ mod windows_app {
                 ui.add_space(4.0);
 
                 // 2. Seamless borderless Spotlight-style command input
-                let input_w = if busy { 292.0 } else { 354.0 };
+                let input_w = if busy { 290.0 } else { 352.0 };
                 let input_resp = ui.add(
                     egui::TextEdit::singleline(&mut self.draft)
                         .frame(false)
@@ -1499,8 +1541,8 @@ mod windows_app {
             });
 
             ui.vertical_centered(|ui| {
-                let (rect, _) = ui.allocate_exact_size(vec2(54.0, 54.0), Sense::hover());
-                paint_simmy_mark(ui.painter(), rect, p, false, now);
+                let (rect, _) = ui.allocate_exact_size(vec2(58.0, 58.0), Sense::hover());
+                paint_simmy_bot(ui.painter(), rect, p, BotMood::Happy, 0.0, now);
                 ui.add_space(10.0);
                 ui.label(egui::RichText::new("Simmy").font(semibold(22.0)).color(p.fg));
                 ui.label(
@@ -2137,16 +2179,25 @@ mod windows_app {
             self.sync_window_size(ctx);
 
             if self.visible {
+                let now = ctx.input(|i| i.time);
+                let mood = self.current_bot_mood();
+                let blink_phase = now.rem_euclid(4.2);
+                let in_blink_window = mood == BotMood::Idle && blink_phase > 3.95;
                 let repaint = if self.mic_on {
                     Duration::from_millis(50)
                 } else if self.is_busy() || !self.action_status.is_empty() || self.pending_confirm.is_some() {
                     Duration::from_millis(100)
+                } else if in_blink_window || matches!(mood, BotMood::Thinking | BotMood::Happy) {
+                    Duration::from_millis(120)
                 } else if self.cooldown_until.is_some() {
                     Duration::from_millis(250)
                 } else if !self.brain_connected {
                     Duration::from_secs(1)
+                } else if mood == BotMood::Idle {
+                    // Ultra-low idle CPU (~1.5s), waking smoothly right as the blink window starts.
+                    Duration::from_secs_f64((3.96 - blink_phase).clamp(0.05, 1.5))
                 } else {
-                    Duration::from_secs(2)
+                    Duration::from_millis(1500)
                 };
                 ctx.request_repaint_after(repaint);
             }

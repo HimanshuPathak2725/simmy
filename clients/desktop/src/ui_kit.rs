@@ -195,54 +195,317 @@ pub fn simmy_viewport_icon() -> egui::IconData {
     }
 }
 
-/// Paint the sculpted monochrome Simmy squircle mark (used in bar & onboarding).
-pub fn paint_simmy_mark(painter: &egui::Painter, rect: Rect, p: Palette, active: bool, time: f64) {
-    let r = rect.width().min(rect.height());
-    let cr = (r * 0.28).round().clamp(4.0, 14.0) as u8;
+/// Expressive live emotional/operational states for Simmy Bot's minimalist face.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum BotMood {
+    Idle,
+    Listening,
+    Thinking,
+    Working,
+    Happy,
+    Approval,
+    Paused,
+    Error,
+}
 
-    // Subtle breathing monochrome halo when actively thinking/listening
-    if active {
-        let pulse = 0.5 + 0.5 * (time as f32 * 3.4).sin();
-        let halo_alpha = (22.0 + 36.0 * pulse) as u8;
+/// Paint the living monochrome Simmy Bot face (sleek matte obsidian squircle,
+/// razor-thin top-lit silver inner rim, and luminous pure-white geometric eyes & mouth).
+pub fn paint_simmy_bot(
+    painter: &egui::Painter,
+    rect: Rect,
+    p: Palette,
+    mood: BotMood,
+    mic_level: f32,
+    time: f64,
+) {
+    let r = rect.width().min(rect.height());
+    let cr = (r * 0.30_f32).round().clamp(5.0_f32, 17.0_f32) as u8;
+
+    // Subtle breathing monochrome outer halo when actively engaged
+    if matches!(mood, BotMood::Listening | BotMood::Thinking | BotMood::Working) {
+        let pulse = 0.5_f32 + 0.5_f32 * (time as f32 * 3.4_f32).sin();
+        let voice_boost = if mood == BotMood::Listening {
+            (mic_level * 3.5_f32).clamp(0.0_f32, 0.45_f32)
+        } else {
+            0.0_f32
+        };
+        let halo_alpha = (20.0_f32 + 38.0_f32 * (pulse + voice_boost).min(1.0_f32)) as u8;
         let halo = Color32::from_rgba_unmultiplied(p.fg.r(), p.fg.g(), p.fg.b(), halo_alpha);
         painter.rect_stroke(
-            rect.expand(2.5),
+            rect.expand(2.2_f32),
             CornerRadius::same(cr.saturating_add(2)),
-            Stroke::new(1.5_f32, halo),
+            Stroke::new(1.25_f32, halo),
             StrokeKind::Outside,
         );
     }
 
-    // Obsidian squircle body with crisp specular rim
+    // Pure matte obsidian squircle body (#16161A Dark, #121215 Light)
     let badge_fill = if p.dark {
-        Color32::from_rgb(24, 24, 28)
+        Color32::from_rgb(22, 22, 26)
     } else {
         Color32::from_rgb(18, 18, 21)
     };
-    let rim = Color32::from_rgba_unmultiplied(255, 255, 255, if p.dark { 46 } else { 32 });
+    let rim = Color32::from_rgba_unmultiplied(255, 255, 255, 51);
     painter.rect_filled(rect, CornerRadius::same(cr), badge_fill);
-    painter.rect_stroke(rect, CornerRadius::same(cr), Stroke::new(1.0_f32, rim), StrokeKind::Inside);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(cr),
+        Stroke::new(1.0_f32, rim),
+        StrokeKind::Inside,
+    );
 
-    // Sculpted continuous geometric "S" twin-arc ribbon inside the badge
+    // Subtle top-lit anodized specular glint along the upper rim
+    let top_inset = (cr as f32).max(4.0_f32);
+    if rect.width() > top_inset * 2.0_f32 + 2.0_f32 {
+        painter.line_segment(
+            [
+                Pos2::new(rect.left() + top_inset, rect.top() + 1.0_f32),
+                Pos2::new(rect.right() - top_inset, rect.top() + 1.0_f32),
+            ],
+            Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 74)),
+        );
+    }
+
+    // Minimalist luminous pure-white geometric eyes & micro-mouth
     let c = rect.center();
-    let rm = r * 0.145;
-    let sw = (r * 0.095).max(1.8);
-    let stroke = Stroke::new(sw, Color32::from_rgb(248, 248, 250));
+    let white = Color32::from_rgb(248, 248, 250);
+    let soft_white = Color32::from_rgba_unmultiplied(248, 248, 250, 212);
+    let eye_dx = r * 0.195_f32;
+    let eye_y = c.y - r * 0.045_f32;
+    let mouth_y = c.y + r * 0.215_f32;
+    let line_w = (r * 0.052_f32).max(1.35_f32);
+    let brow_w = (r * 0.044_f32).max(1.2_f32);
+    let mouth_w = (r * 0.045_f32).max(1.25_f32);
 
-    let arc_pts = |ac: Pos2, a0: f32, a1: f32| -> Vec<Pos2> {
-        let steps = 18;
-        (0..=steps)
-            .map(|i| {
-                let a = a0 + (a1 - a0) * (i as f32 / steps as f32);
-                Pos2::new(ac.x + rm * a.cos(), ac.y + rm * a.sin())
-            })
-            .collect()
+    let draw_pill = |center: Pos2, w: f32, h: f32, col: Color32| {
+        let er = Rect::from_center_size(center, vec2(w, h));
+        let rad = (w.min(h) * 0.5_f32).ceil().clamp(1.0_f32, 16.0_f32) as u8;
+        painter.rect_filled(er, CornerRadius::same(rad), col);
     };
 
-    let upper = arc_pts(Pos2::new(c.x, c.y - rm), 0.50 * PI, 1.76 * PI);
-    let lower = arc_pts(Pos2::new(c.x, c.y + rm), -0.50 * PI, 0.76 * PI);
-    painter.add(egui::Shape::line(upper, stroke));
-    painter.add(egui::Shape::line(lower, stroke));
+    let draw_quad = |p0: Pos2, p1: Pos2, p2: Pos2, sw: f32, col: Color32| {
+        let steps = 12usize;
+        let pts: Vec<Pos2> = (0..=steps)
+            .map(|i| {
+                let t = i as f32 / steps as f32;
+                let u = 1.0_f32 - t;
+                Pos2::new(
+                    u * u * p0.x + 2.0_f32 * u * t * p1.x + t * t * p2.x,
+                    u * u * p0.y + 2.0_f32 * u * t * p1.y + t * t * p2.y,
+                )
+            })
+            .collect();
+        painter.add(egui::Shape::line(pts, Stroke::new(sw, col)));
+    };
+
+    match mood {
+        BotMood::Idle => {
+            // Natural smooth blink every ~4.2 seconds (closing cleanly for ~140 ms)
+            let cycle = time.rem_euclid(4.2);
+            let open = if cycle > 4.01 && cycle < 4.16 {
+                let phase = ((cycle - 4.01) / 0.15) as f32;
+                (1.0_f32 - (phase * PI).sin()).max(0.14_f32)
+            } else {
+                1.0_f32
+            };
+            let ew = r * 0.135_f32;
+            let eh = (r * 0.255_f32 * open).max(1.4_f32);
+            draw_pill(Pos2::new(c.x - eye_dx, eye_y), ew, eh, white);
+            draw_pill(Pos2::new(c.x + eye_dx, eye_y), ew, eh, white);
+
+            // Whisper-subtle gentle curved smile
+            let mw = r * 0.12_f32;
+            draw_quad(
+                Pos2::new(c.x - mw, mouth_y - r * 0.012_f32),
+                Pos2::new(c.x, mouth_y + r * 0.058_f32),
+                Pos2::new(c.x + mw, mouth_y - r * 0.012_f32),
+                mouth_w,
+                soft_white,
+            );
+        }
+        BotMood::Listening => {
+            // Bright wide attentive pill eyes
+            let amp = (mic_level * 5.2_f32).clamp(0.0_f32, 1.0_f32);
+            let ew = r * 0.155_f32;
+            let eh = r * (0.28_f32 + 0.04_f32 * amp);
+            let ey = eye_y - r * 0.015_f32;
+            draw_pill(Pos2::new(c.x - eye_dx, ey), ew, eh, white);
+            draw_pill(Pos2::new(c.x + eye_dx, ey), ew, eh, white);
+
+            // Live voice-reactive monochrome micro-mouth capsule responding to mic_level
+            let mod_wave = 0.84_f32 + 0.16_f32 * (time as f32 * 10.5_f32).sin().abs();
+            let lvl = (amp * mod_wave).clamp(0.0_f32, 1.0_f32);
+            let mw = r * (0.14_f32 + 0.12_f32 * lvl);
+            let mh = (r * (0.055_f32 + 0.13_f32 * lvl)).max(1.8_f32);
+            draw_pill(Pos2::new(c.x, mouth_y + r * 0.01_f32), mw, mh, white);
+        }
+        BotMood::Thinking => {
+            // Eyes gently glancing left/right and slightly upward
+            let t = time as f32;
+            let gx = (t * 2.2_f32).sin() * r * 0.075_f32;
+            let gy = -r * 0.045_f32 - (t * 1.1_f32).cos().abs() * r * 0.025_f32;
+            let ew = r * 0.135_f32;
+            let eh = r * 0.225_f32;
+            draw_pill(Pos2::new(c.x - eye_dx + gx, eye_y + gy), ew, eh, white);
+            draw_pill(Pos2::new(c.x + eye_dx + gx, eye_y + gy), ew, eh, white);
+
+            // Subtle 3-dot thoughtful micro-mouth
+            let dot_r = (r * 0.028_f32).max(1.0_f32);
+            let dot_gap = r * 0.095_f32;
+            for idx in 0..3 {
+                let x = c.x + (idx as f32 - 1.0_f32) * dot_gap;
+                let wave = 0.45_f32 + 0.55_f32 * ((t * 4.5_f32 - idx as f32 * 0.9_f32).sin() * 0.5_f32 + 0.5_f32);
+                let col = Color32::from_rgba_unmultiplied(248, 248, 250, (240.0_f32 * wave) as u8);
+                painter.circle_filled(Pos2::new(x, mouth_y + r * 0.01_f32), dot_r, col);
+            }
+        }
+        BotMood::Working => {
+            // Focused slightly narrowed eyes with subtle confident inward-angled brows
+            let ew = r * 0.145_f32;
+            let eh = r * 0.195_f32;
+            let ey = eye_y + r * 0.018_f32;
+            draw_pill(Pos2::new(c.x - eye_dx, ey), ew, eh, white);
+            draw_pill(Pos2::new(c.x + eye_dx, ey), ew, eh, white);
+
+            let brow_y_out = ey - r * 0.185_f32;
+            let brow_y_in = ey - r * 0.14_f32;
+            let brow_half = r * 0.095_f32;
+            let brow_stroke = Stroke::new(brow_w, soft_white);
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - eye_dx - brow_half, brow_y_out),
+                    Pos2::new(c.x - eye_dx + brow_half, brow_y_in),
+                ],
+                brow_stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + eye_dx - brow_half, brow_y_in),
+                    Pos2::new(c.x + eye_dx + brow_half, brow_y_out),
+                ],
+                brow_stroke,
+            );
+
+            // Composed focused micro-mouth
+            let mw = r * 0.10_f32;
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - mw, mouth_y + r * 0.015_f32),
+                    Pos2::new(c.x + mw, mouth_y + r * 0.015_f32),
+                ],
+                Stroke::new(mouth_w, soft_white),
+            );
+        }
+        BotMood::Happy => {
+            // Minimalist upward-curved ^ ^ smiling eye arcs
+            let arc_w = r * 0.105_f32;
+            let arc_h = r * 0.135_f32;
+            let ey = eye_y + r * 0.035_f32;
+            for sign in [-1.0_f32, 1.0_f32] {
+                let ex = c.x + sign * eye_dx;
+                draw_quad(
+                    Pos2::new(ex - arc_w, ey + r * 0.02_f32),
+                    Pos2::new(ex, ey - arc_h),
+                    Pos2::new(ex + arc_w, ey + r * 0.02_f32),
+                    line_w,
+                    white,
+                );
+            }
+
+            // Happy curved grin
+            let mw = r * 0.155_f32;
+            draw_quad(
+                Pos2::new(c.x - mw, mouth_y - r * 0.025_f32),
+                Pos2::new(c.x, mouth_y + r * 0.095_f32),
+                Pos2::new(c.x + mw, mouth_y - r * 0.025_f32),
+                mouth_w,
+                white,
+            );
+        }
+        BotMood::Approval => {
+            // Attentive round eyes with one subtly raised inquisitive brow
+            let er = (r * 0.085_f32).max(2.3_f32);
+            let ey = eye_y + r * 0.02_f32;
+            painter.circle_filled(Pos2::new(c.x - eye_dx, ey), er, white);
+            painter.circle_filled(Pos2::new(c.x + eye_dx, ey), er, white);
+
+            let bx = c.x + eye_dx;
+            let bw = r * 0.095_f32;
+            draw_quad(
+                Pos2::new(bx - bw, ey - r * 0.145_f32),
+                Pos2::new(bx, ey - r * 0.215_f32),
+                Pos2::new(bx + bw, ey - r * 0.155_f32),
+                brow_w,
+                soft_white,
+            );
+
+            let mw = r * 0.085_f32;
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - mw, mouth_y + r * 0.015_f32),
+                    Pos2::new(c.x + mw, mouth_y + r * 0.005_f32),
+                ],
+                Stroke::new(mouth_w, soft_white),
+            );
+        }
+        BotMood::Paused => {
+            // Relaxed closed - - resting horizontal eye lines
+            let hw = r * 0.105_f32;
+            let eye_stroke = Stroke::new(line_w, soft_white);
+            for sign in [-1.0_f32, 1.0_f32] {
+                let ex = c.x + sign * eye_dx;
+                painter.line_segment(
+                    [
+                        Pos2::new(ex - hw, eye_y + r * 0.02_f32),
+                        Pos2::new(ex + hw, eye_y + r * 0.02_f32),
+                    ],
+                    eye_stroke,
+                );
+            }
+            let mw = r * 0.075_f32;
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - mw, mouth_y + r * 0.015_f32),
+                    Pos2::new(c.x + mw, mouth_y + r * 0.015_f32),
+                ],
+                Stroke::new(mouth_w, Color32::from_rgba_unmultiplied(248, 248, 250, 145)),
+            );
+        }
+        BotMood::Error => {
+            // Soft sympathetic slightly slanted brows + small neutral 'o' mouth
+            let ew = r * 0.125_f32;
+            let eh = r * 0.19_f32;
+            let ey = eye_y + r * 0.03_f32;
+            draw_pill(Pos2::new(c.x - eye_dx, ey), ew, eh, soft_white);
+            draw_pill(Pos2::new(c.x + eye_dx, ey), ew, eh, soft_white);
+
+            let brow_y_in = ey - r * 0.195_f32;
+            let brow_y_out = ey - r * 0.14_f32;
+            let brow_half = r * 0.095_f32;
+            let brow_stroke = Stroke::new(brow_w, soft_white);
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - eye_dx - brow_half, brow_y_out),
+                    Pos2::new(c.x - eye_dx + brow_half, brow_y_in),
+                ],
+                brow_stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + eye_dx - brow_half, brow_y_in),
+                    Pos2::new(c.x + eye_dx + brow_half, brow_y_out),
+                ],
+                brow_stroke,
+            );
+
+            let mr = (r * 0.055_f32).max(1.8_f32);
+            painter.circle_stroke(
+                Pos2::new(c.x, mouth_y + r * 0.02_f32),
+                mr,
+                Stroke::new(mouth_w, soft_white),
+            );
+        }
+    }
 }
 
 /// Crisp SF-Symbols-style capsule microphone vector icon.

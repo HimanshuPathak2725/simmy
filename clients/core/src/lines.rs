@@ -3,12 +3,12 @@
 //!
 //! ```text
 //! move X Y            click X Y [left|right|middle] [xN]    double X Y
-//! drag X1 Y1 X2 Y2    scroll X Y DX DY                       type "text"
-//! press KEY[+KEY]     hold KEY | release KEY                 wait MS
-//! press #N            type #N "text"                         focus #N
-//! open "App or folder"  close "App"                          url "https://..."
-//! focus_win "target"    arrange "target" <layout>            media <action>
-//! inspect/say/done/note/task/point ...   (no input: acknowledged as noop)
+//! drag X1 Y1 X2 Y2    drag_path X1 Y1 X2 Y2 [X3 Y3 ...]     scroll X Y DX DY
+//! type "text"         press KEY[+KEY]                       hold KEY | release KEY
+//! wait MS             press #N                              type #N "text"
+//! focus #N            open "App or folder"                  close "App"
+//! url "https://..."   focus_win "target"                    arrange "target" <layout>
+//! media <action>      inspect/say/done/note/task/point ...  (no input: acknowledged as noop)
 //! ```
 //!
 //! The brain strips bullets, backticks and `click(...)` brackets, then sends
@@ -50,6 +50,11 @@ pub enum Line {
         y1: i64,
         x2: i64,
         y2: i64,
+    },
+    /// Continuous single-brush-down polyline drag across 2..=40 frame-pixel points
+    /// (real mouse input for MS Paint, Whiteboard, Excalidraw, Figma, etc.).
+    Stroke {
+        points: Vec<(i64, i64)>,
     },
     Scroll {
         x: i64,
@@ -124,6 +129,7 @@ pub const MAX_TYPE_CHARS: usize = 2_000;
 pub const MAX_WAIT_MS: u64 = 10_000;
 pub const MAX_OPEN_CHARS: usize = 200;
 pub const MAX_URL_CHARS: usize = 2_000;
+pub const MAX_STROKE_POINTS: usize = 40;
 
 pub const ARRANGE_LAYOUTS: &[&str] = &[
     "left",
@@ -149,13 +155,15 @@ impl Line {
             Line::PressElement { .. } | Line::TypeElement { .. } | Line::FocusElement { .. }
         )
     }
-    /// The frame-pixel point a pointer line acts on (first point for drag).
+    /// The frame-pixel point a pointer line acts on (first point for drag/stroke).
     pub fn point(&self) -> Option<(i64, i64)> {
-        match *self {
-            Line::Move { x, y } | Line::Click { x, y, .. } | Line::Double { x, y } | Line::Scroll { x, y, .. } => {
-                Some((x, y))
-            }
-            Line::Drag { x1, y1, .. } => Some((x1, y1)),
+        match self {
+            Line::Move { x, y }
+            | Line::Click { x, y, .. }
+            | Line::Double { x, y }
+            | Line::Scroll { x, y, .. } => Some((*x, *y)),
+            Line::Drag { x1, y1, .. } => Some((*x1, *y1)),
+            Line::Stroke { points } => points.first().copied(),
             _ => None,
         }
     }
@@ -338,6 +346,7 @@ pub fn parse(line: &str) -> Result<Line, String> {
             x2: int(toks.next())?,
             y2: int(toks.next())?,
         },
+        "drag_path" => parse_stroke_path(toks)?,
         "scroll" => Line::Scroll {
             x: int(toks.next())?,
             y: int(toks.next())?,
@@ -418,6 +427,22 @@ pub fn parse(line: &str) -> Result<Line, String> {
         "" => return Err("empty line".into()),
         other => return Err(format!("unknown verb {other}")),
     })
+}
+
+fn parse_stroke_path<'a>(toks: impl Iterator<Item = &'a str>) -> Result<Line, String> {
+    let mut nums = Vec::new();
+    for t in toks {
+        nums.push(int(Some(t))?);
+    }
+    if nums.len() % 2 != 0 {
+        return Err("drag_path needs pairs of X Y coordinates".into());
+    }
+    let n_pts = nums.len() / 2;
+    if !(2..=MAX_STROKE_POINTS).contains(&n_pts) {
+        return Err(format!("drag_path needs 2-{MAX_STROKE_POINTS} points"));
+    }
+    let points = nums.chunks_exact(2).map(|c| (c[0], c[1])).collect();
+    Ok(Line::Stroke { points })
 }
 
 fn take_quoted_prefix(s: &str) -> Result<(String, &str), String> {
@@ -785,5 +810,55 @@ mod tests {
         for bad_media in ["media", "media stop", "media play_pause next", r#"media """#] {
             assert!(parse(bad_media).is_err(), "{bad_media}");
         }
+    }
+
+    #[test]
+    fn parses_stroke_polyline() {
+        let roof = parse("drag_path 200 450 500 180 800 450 200 450").unwrap();
+        assert_eq!(
+            roof,
+            Line::Stroke {
+                points: vec![(200, 450), (500, 180), (800, 450), (200, 450)]
+            }
+        );
+        assert_eq!(roof.point(), Some((200, 450)));
+        assert!(roof.posts_input());
+
+        // Maximum 40 points accepted.
+        let max_line = format!(
+            "drag_path {}",
+            (0..MAX_STROKE_POINTS)
+                .map(|i| format!("{i} {}", i * 2))
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        let max_parsed = parse(&max_line).unwrap();
+        let Line::Stroke { points } = max_parsed else {
+            panic!("expected Line::Stroke");
+        };
+        assert_eq!(points.len(), MAX_STROKE_POINTS);
+
+        // Rejects empty, <2 points, odd coords, >40 points, and non-numeric tokens.
+        let too_many = format!(
+            "drag_path {}",
+            (0..=MAX_STROKE_POINTS)
+                .map(|i| format!("{i} {i}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        for bad in [
+            "drag_path",
+            "drag_path 10 20",
+            "drag_path 10 20 30",
+            "drag_path 10 20 foo 40",
+            too_many.as_str(),
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+
+        // Overlay `stroke` remains a non-input overlay draw command.
+        let overlay = parse("stroke 10 20 30 40 color=red").unwrap();
+        assert!(matches!(overlay, Line::Draw { .. }));
+        assert!(!overlay.posts_input());
     }
 }

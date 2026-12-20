@@ -240,6 +240,59 @@ pub fn plan_with_speed(
         return Ok(out);
     }
 
+    if let Line::Stroke { points } = line {
+        if points.len() < 2 {
+            return Err("bad_command: drag_path needs at least 2 points".into());
+        }
+        let mut global_pts = Vec::with_capacity(points.len());
+        for &(px, py) in points {
+            global_pts.push(map.to_global(px, py)?);
+        }
+        let step_ms = match speed {
+            ActionSpeed::Deliberate => 12,
+            ActionSpeed::Balanced => 7,
+            ActionSpeed::Fast => 4,
+        };
+        let mut out = Vec::with_capacity(global_pts.len() * 12 + 8);
+        let (sx, sy) = global_pts[0];
+        if let Some((px, py)) = from
+            && speed.glide_steps() > 1
+            && (sx - px).hypot(sy - py) > 24.0
+        {
+            let gs = speed.glide_steps();
+            let g_ms = (speed.step_delay_ms() / gs as u64).max(6);
+            for i in 1..gs {
+                let t = i as f64 / gs as f64;
+                out.push(PlannedEvent::MouseMove {
+                    x: px + (sx - px) * t,
+                    y: py + (sy - py) * t,
+                });
+                out.push(PlannedEvent::Sleep { ms: g_ms });
+            }
+        }
+        out.push(PlannedEvent::MouseMove { x: sx, y: sy });
+        out.push(PlannedEvent::Sleep { ms: 25 });
+        out.push(PlannedEvent::MouseDown { button: Button::Left });
+        out.push(PlannedEvent::Sleep { ms: 30 });
+        for seg in global_pts.windows(2) {
+            let (ax, ay) = seg[0];
+            let (bx, by) = seg[1];
+            let dist = (bx - ax).hypot(by - ay);
+            let segs = ((dist / 32.0).ceil() as usize).clamp(2, 10);
+            for i in 1..=segs {
+                let t = i as f64 / segs as f64;
+                out.push(PlannedEvent::MouseMove {
+                    x: ax + (bx - ax) * t,
+                    y: ay + (by - ay) * t,
+                });
+                out.push(PlannedEvent::Sleep { ms: step_ms });
+            }
+        }
+        out.push(PlannedEvent::Sleep { ms: 35 });
+        out.push(PlannedEvent::MouseUp { button: Button::Left });
+        return Ok(out);
+    }
+
     let base = plan(line, map)?;
     let delay = speed.step_delay_ms();
     let steps = speed.glide_steps();
@@ -302,6 +355,20 @@ pub fn plan(line: &Line, map: &Mapping) -> Result<Vec<PlannedEvent>, String> {
             at(*x2, *y2)?,
             MouseUp { button: Button::Left },
         ],
+        Line::Stroke { points } => {
+            if points.len() < 2 {
+                return Err("bad_command: drag_path needs at least 2 points".into());
+            }
+            let mut evs = Vec::with_capacity(points.len() + 2);
+            let (x0, y0) = points[0];
+            evs.push(at(x0, y0)?);
+            evs.push(MouseDown { button: Button::Left });
+            for &(x, y) in &points[1..] {
+                evs.push(at(x, y)?);
+            }
+            evs.push(MouseUp { button: Button::Left });
+            evs
+        }
         Line::Scroll { x, y, dx, dy } => vec![at(*x, *y)?, Scroll { dx: *dx, dy: *dy }],
         Line::Type { text } => vec![Unicode { text: text.clone() }],
         Line::Press { keys } => keys
@@ -435,5 +502,64 @@ mod tests {
                 .unwrap();
             assert!(down_idx > 0 && up_idx > down_idx + 10);
         }
+    }
+
+    #[test]
+    fn plans_continuous_stroke_polyline() {
+        let stroke = parse("drag_path 100 200 300 100 500 200 100 200").unwrap();
+        // Base plan emits MouseMove(p0), MouseDown(Left), remaining MouseMoves, MouseUp(Left).
+        let base = plan(&stroke, &MAP).unwrap();
+        assert_eq!(base.len(), 6);
+        assert!(matches!(base[0], PlannedEvent::MouseMove { .. }));
+        assert_eq!(base[1], PlannedEvent::MouseDown { button: Button::Left });
+        assert!(matches!(base[2], PlannedEvent::MouseMove { .. }));
+        assert!(matches!(base[3], PlannedEvent::MouseMove { .. }));
+        assert!(matches!(base[4], PlannedEvent::MouseMove { .. }));
+        assert_eq!(base[5], PlannedEvent::MouseUp { button: Button::Left });
+
+        // plan_with_speed keeps left button held continuously across all segments with smooth steps.
+        for (speed, expected_step_ms) in [
+            (ActionSpeed::Fast, 4_u64),
+            (ActionSpeed::Balanced, 7_u64),
+            (ActionSpeed::Deliberate, 12_u64),
+        ] {
+            let evs = plan_with_speed(&stroke, &MAP, speed, None).unwrap();
+            let downs: Vec<_> = evs
+                .iter()
+                .enumerate()
+                .filter_map(|(i, e)| matches!(e, PlannedEvent::MouseDown { button: Button::Left }).then_some(i))
+                .collect();
+            let ups: Vec<_> = evs
+                .iter()
+                .enumerate()
+                .filter_map(|(i, e)| matches!(e, PlannedEvent::MouseUp { button: Button::Left }).then_some(i))
+                .collect();
+            assert_eq!(downs.len(), 1, "brush must go down exactly once for {speed:?}");
+            assert_eq!(ups.len(), 1, "brush must lift exactly once for {speed:?}");
+            let down_idx = downs[0];
+            let up_idx = ups[0];
+            assert_eq!(evs[down_idx - 1], PlannedEvent::Sleep { ms: 25 });
+            assert_eq!(evs[down_idx + 1], PlannedEvent::Sleep { ms: 30 });
+            assert_eq!(evs[up_idx - 1], PlannedEvent::Sleep { ms: 35 });
+
+            let move_count = evs[down_idx + 1..up_idx]
+                .iter()
+                .filter(|e| matches!(e, PlannedEvent::MouseMove { .. }))
+                .count();
+            assert!(
+                move_count >= 6,
+                "expected at least 2 interpolated moves per segment (3 segments), got {move_count}"
+            );
+            assert!(
+                evs[down_idx + 2..up_idx - 1]
+                    .iter()
+                    .any(|e| *e == PlannedEvent::Sleep { ms: expected_step_ms }),
+                "expected step cadence {expected_step_ms} ms for {speed:?}"
+            );
+        }
+
+        // Out-of-frame vertex fails cleanly.
+        assert!(plan(&parse("drag_path 10 10 5000 10").unwrap(), &MAP).is_err());
+        assert!(plan_with_speed(&parse("drag_path 10 10 5000 10").unwrap(), &MAP, ActionSpeed::Fast, None).is_err());
     }
 }
