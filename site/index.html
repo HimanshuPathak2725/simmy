@@ -3,629 +3,810 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Simmy — Real-Time Windows 11 Desktop AI Assistant</title>
-  <meta name="description" content="Open-source, strictly ₹0, real-time Windows 11 desktop AI assistant powered by Google Gemini Live. Install in one command — zero admin, zero unsigned executables, zero local AI bloat.">
-  <meta property="og:title" content="Simmy — Real-Time Windows 11 Desktop AI Assistant">
-  <meta property="og:description" content="Open-source, strictly ₹0, real-time Windows 11 desktop AI assistant powered by Google Gemini 3.8 Live. 100% PSF-signed Python runtime, zero UAC elevation.">
+  <title>Simmy — Real-time Windows desktop AI assistant</title>
+  <meta name="description" content="Open-source, strictly ₹0, real-time Windows desktop AI assistant powered by Google Gemini 3.8 Live. 32.6 MB per-user MSI, 100% PSF-signed Python runtime, zero local AI bloat.">
+  <meta name="theme-color" content="#0c0d0e">
+  <meta property="og:title" content="Simmy — Real-time Windows desktop AI assistant">
+  <meta property="og:description" content="Sees your screen, talks over native Windows audio, and runs strictly on Google Gemini Free Tier. 32.6 MB · 100% PSF-signed · Zero admin.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://himanshupathak2725.github.io/simmy/">
   <meta property="og:image" content="https://himanshupathak2725.github.io/simmy/simmy-icon-256.png">
   <link rel="icon" type="image/png" href="simmy-icon-256.png">
   <style>
+    /* ========================================================================
+       Simmy — Quiet Graphite & Paper Design System
+       Restrained surface ladder, hairline inset rings, editorial two-tone type.
+       ======================================================================== */
     :root {
-      --font-sans: 'Segoe UI Variable Display', 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-      --font-mono: 'Cascadia Mono', 'Cascadia Code', ui-monospace, SFMono-Regular, Consolas, monospace;
-      --spring: cubic-bezier(0.22, 1, 0.36, 1);
-      --max-w: 1060px;
+      --font-sans: 'Segoe UI Variable Display', 'Segoe UI Variable Text', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      --font-mono: 'Cascadia Mono', 'Cascadia Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+      --container: 1040px;
+      --measure: 680px;
     }
 
     html[data-theme="dark"] {
       color-scheme: dark;
-      --bg: #0A0A0D;
-      --bg-glow: radial-gradient(ellipse 80% 50% at 50% -10%, rgba(255, 255, 255, 0.085), transparent 68%);
-      --surface: #121216;
-      --surface-2: #18181E;
-      --border: rgba(255, 255, 255, 0.11);
-      --border-strong: rgba(255, 255, 255, 0.22);
-      --rim: rgba(255, 255, 255, 0.16);
-      --text: #F5F5F7;
-      --text-2: #A0A0AC;
-      --text-3: #6E6E7A;
-      --cta-bg: #FFFFFF;
-      --cta-hover: #E9E9EE;
-      --cta-text: #0A0A0D;
-      --ghost-bg: rgba(255, 255, 255, 0.06);
-      --ghost-hover: rgba(255, 255, 255, 0.11);
-      --code-bg: #0E0E12;
-      --pill-bg: rgba(255, 255, 255, 0.065);
-      --shadow-lg: 0 28px 80px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+      --bg: #0c0d0e;
+      --surface-1: #121315;
+      --surface-2: #17181b;
+      --surface-3: #1e2024;
+      --hairline: rgba(255, 255, 255, 0.08);
+      --hairline-strong: rgba(255, 255, 255, 0.14);
+      --inset-top: inset 0 1px 0 0 rgba(255, 255, 255, 0.05);
+      --inset-ring: inset 0 0 0 1px rgba(255, 255, 255, 0.09);
+      --fg: #f5f6f7;
+      --fg-muted: #8b9098;
+      --fg-subtle: #5c6068;
+      --primary: #ffffff;
+      --primary-hover: #eceef0;
+      --primary-fg: #0c0d0e;
+      --primary-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.6), 0 1px 3px 0 rgba(0, 0, 0, 0.4);
+      --stage-glow: radial-gradient(ellipse 64% 48% at 50% 0%, rgba(255, 255, 255, 0.065), transparent 70%);
+      --app-bg: #121216;
+      --app-border: #3a3a45;
+      --app-row-active: rgba(255, 255, 255, 0.09);
+      --app-shadow: 0 28px 70px rgba(0, 0, 0, 0.65), 0 2px 8px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+      --kbd-bg: #222428;
+      --kbd-fg: #c6cad2;
     }
 
     html[data-theme="light"] {
       color-scheme: light;
-      --bg: #F6F6F9;
-      --bg-glow: radial-gradient(ellipse 80% 50% at 50% -10%, rgba(17, 17, 20, 0.055), transparent 68%);
-      --surface: #FFFFFF;
-      --surface-2: #F0F0F5;
-      --border: rgba(14, 14, 18, 0.11);
-      --border-strong: rgba(14, 14, 18, 0.24);
-      --rim: rgba(255, 255, 255, 0.95);
-      --text: #111114;
-      --text-2: #555560;
-      --text-3: #7E7E8A;
-      --cta-bg: #111114;
-      --cta-hover: #26262E;
-      --cta-text: #FFFFFF;
-      --ghost-bg: rgba(14, 14, 18, 0.045);
-      --ghost-hover: rgba(14, 14, 18, 0.09);
-      --code-bg: #F3F3F7;
-      --pill-bg: rgba(14, 14, 18, 0.055);
-      --shadow-lg: 0 24px 64px rgba(14, 14, 18, 0.12), inset 0 1px 0 rgba(255, 255, 255, 1);
+      --bg: #ffffff;
+      --surface-1: #f5f5f6;
+      --surface-2: #ededf0;
+      --surface-3: #e4e4e8;
+      --hairline: rgba(17, 17, 19, 0.09);
+      --hairline-strong: rgba(17, 17, 19, 0.16);
+      --inset-top: inset 0 1px 0 0 rgba(255, 255, 255, 0.9);
+      --inset-ring: inset 0 0 0 1px rgba(17, 17, 19, 0.08);
+      --fg: #111113;
+      --fg-muted: #6e717a;
+      --fg-subtle: #9a9da6;
+      --primary: #111113;
+      --primary-hover: #242429;
+      --primary-fg: #ffffff;
+      --primary-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+      --stage-glow: radial-gradient(ellipse 64% 48% at 50% 0%, rgba(17, 17, 19, 0.03), transparent 70%);
+      --app-bg: #121216;
+      --app-border: #3a3a45;
+      --app-row-active: rgba(255, 255, 255, 0.09);
+      --app-shadow: 0 24px 60px rgba(17, 17, 19, 0.16), 0 2px 8px rgba(17, 17, 19, 0.08);
+      --kbd-bg: #e8e9ed;
+      --kbd-fg: #3b3e45;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
-
     html { scroll-behavior: smooth; }
 
     body {
       font-family: var(--font-sans);
       background-color: var(--bg);
-      background-image: var(--bg-glow);
-      background-repeat: no-repeat;
-      color: var(--text);
+      color: var(--fg);
+      font-size: 16px;
       line-height: 1.55;
-      letter-spacing: -0.014em;
+      letter-spacing: -0.011em;
       -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
       min-height: 100vh;
-      transition: background-color 220ms var(--spring), color 220ms var(--spring);
     }
 
     a { color: inherit; text-decoration: none; }
+    button { font-family: inherit; color: inherit; }
 
     .container {
-      max-width: var(--max-w);
+      max-width: var(--container);
       margin: 0 auto;
       padding: 0 24px;
     }
 
-    /* Navigation */
-    header {
+    /* ========================================================================
+       Floating Pill Nav Island (Dial-inspired)
+       ======================================================================== */
+    .nav-wrap {
       position: sticky;
-      top: 0;
+      top: 18px;
       z-index: 50;
-      backdrop-filter: blur(18px);
-      -webkit-backdrop-filter: blur(18px);
-      background: color-mix(in srgb, var(--bg) 80%, transparent);
-      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: center;
+      padding: 0 16px;
+      pointer-events: none;
     }
 
-    .nav {
-      height: 64px;
-      display: flex;
+    .nav-island {
+      pointer-events: auto;
+      display: inline-flex;
       align-items: center;
-      justify-content: space-between;
-      gap: 16px;
+      gap: 24px;
+      background: var(--surface-2);
+      border-radius: 999px;
+      padding: 4px 4px 4px 14px;
+      box-shadow: var(--inset-ring), var(--inset-top), 0 8px 24px rgba(0, 0, 0, 0.28);
     }
 
     .brand {
       display: inline-flex;
       align-items: center;
-      gap: 11px;
-      font-weight: 650;
-      font-size: 16px;
+      gap: 9px;
+      font-size: 15px;
+      font-weight: 600;
       letter-spacing: -0.02em;
-    }
-
-    .brand-bot {
-      width: 30px;
-      height: 30px;
-      display: inline-flex;
+      padding-right: 4px;
     }
 
     .nav-links {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 4px;
     }
 
     .nav-link {
-      padding: 7px 12px;
-      border-radius: 999px;
-      font-size: 13.5px;
-      color: var(--text-2);
-      transition: background 160ms ease, color 160ms ease;
+      padding: 6px 10px;
+      font-size: 14px;
+      font-weight: 450;
+      color: var(--fg-muted);
+      transition: color 150ms ease;
     }
 
-    .nav-link:hover {
-      background: var(--ghost-bg);
-      color: var(--text);
-    }
+    .nav-link:hover { color: var(--fg); }
 
-    .icon-btn {
-      width: 34px;
-      height: 34px;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: var(--ghost-bg);
-      color: var(--text);
+    .nav-download {
       display: inline-flex;
       align-items: center;
-      justify-content: center;
-      cursor: pointer;
-      transition: background 160ms ease, border-color 160ms ease, transform 140ms ease;
+      height: 34px;
+      padding: 0 16px;
+      border-radius: 999px;
+      background: var(--primary);
+      color: var(--primary-fg);
+      font-size: 13.5px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      box-shadow: var(--primary-shadow);
+      transition: background 150ms ease, transform 150ms var(--ease);
     }
 
-    .icon-btn:hover {
-      background: var(--ghost-hover);
-      border-color: var(--border-strong);
+    .nav-download:hover {
+      background: var(--primary-hover);
     }
 
-    .icon-btn:active { transform: scale(0.95); }
-
-    /* Hero */
+    /* ========================================================================
+       Hero — Editorial Two-Tone Statement
+       ======================================================================== */
     .hero {
-      padding: 76px 0 56px;
+      padding: 84px 0 40px;
+    }
+
+    .hero-inner {
+      max-width: 760px;
+      margin: 0 auto;
       text-align: center;
     }
 
-    .hero-bot-wrap {
-      display: inline-flex;
-      justify-content: center;
+    .hero-meta-top {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--fg-subtle);
+      letter-spacing: 0.005em;
       margin-bottom: 22px;
     }
 
-    .hero-bot {
-      width: 82px;
-      height: 82px;
-      filter: drop-shadow(0 18px 34px rgba(0, 0, 0, 0.45));
-      transition: transform 260ms var(--spring);
-      cursor: pointer;
-    }
-
-    .hero-bot:hover { transform: translateY(-3px) scale(1.04); }
-
-    /* Simmy Bot face states */
-    .simmy-bot .face-group { opacity: 0; transition: opacity 180ms ease; }
-    .simmy-bot[data-bot-state="idle"] .face-idle,
-    .simmy-bot[data-bot-state="happy"] .face-happy,
-    .simmy-bot[data-bot-state="working"] .face-working,
-    .simmy-bot[data-bot-state="listening"] .face-listening { opacity: 1; }
-
-    @keyframes simmyBlink {
-      0%, 92%, 100% { transform: scaleY(1); }
-      95.5% { transform: scaleY(0.1); }
-    }
-
-    .simmy-bot[data-bot-state="idle"] .blink-eyes {
-      transform-box: fill-box;
-      transform-origin: center;
-      animation: simmyBlink 4.2s ease-in-out infinite;
-    }
-
-    .badge-row {
-      display: inline-flex;
-      flex-wrap: wrap;
-      justify-content: center;
-      gap: 8px;
-      margin-bottom: 20px;
-    }
-
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      padding: 5px 12px;
-      border-radius: 999px;
-      background: var(--pill-bg);
-      border: 1px solid var(--border);
-      font-size: 12.5px;
-      font-weight: 520;
-      color: var(--text-2);
-    }
-
-    .badge .dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: var(--text);
-      opacity: 0.85;
-    }
+    .hero-meta-top span { color: var(--fg-muted); }
 
     h1 {
-      font-size: clamp(38px, 6vw, 62px);
-      font-weight: 700;
-      line-height: 1.06;
-      letter-spacing: -0.036em;
-      max-width: 780px;
-      margin: 0 auto 18px;
+      font-size: clamp(36px, 5.2vw, 56px);
+      font-weight: 550;
+      line-height: 1.09;
+      letter-spacing: -0.03em;
+      color: var(--fg);
+      margin-bottom: 34px;
     }
 
-    .subtitle {
-      font-size: clamp(16px, 2vw, 19px);
-      color: var(--text-2);
-      max-width: 650px;
-      margin: 0 auto 34px;
-      line-height: 1.55;
+    h1 .muted {
+      color: var(--fg-muted);
+      font-weight: 450;
     }
 
-    /* Primary CTAs */
-    .cta-row {
+    /* Primary Pill-Inside-Pill CTA */
+    .cta-group {
       display: flex;
-      flex-wrap: wrap;
+      flex-direction: column;
       align-items: center;
-      justify-content: center;
-      gap: 12px;
-      margin-bottom: 14px;
+      gap: 14px;
+      margin-bottom: 34px;
     }
 
-    .btn {
+    .btn-pill {
       display: inline-flex;
       align-items: center;
-      justify-content: center;
-      gap: 9px;
-      height: 48px;
-      padding: 0 22px;
+      gap: 11px;
+      padding: 12px 12px 12px 24px;
       border-radius: 999px;
-      font-size: 14.5px;
+      background: var(--primary);
+      color: var(--primary-fg);
+      font-size: 15.5px;
       font-weight: 600;
-      letter-spacing: -0.01em;
-      cursor: pointer;
-      border: 1px solid transparent;
-      transition: transform 150ms var(--spring), background 160ms ease, border-color 160ms ease, box-shadow 180ms ease;
+      letter-spacing: -0.015em;
+      box-shadow: var(--primary-shadow);
+      transition: background 160ms ease, transform 160ms var(--ease), box-shadow 180ms ease;
     }
 
-    .btn:active { transform: scale(0.98); }
-
-    .btn-primary {
-      background: var(--cta-bg);
-      color: var(--cta-text);
-      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.25);
-    }
-
-    .btn-primary:hover {
-      background: var(--cta-hover);
+    .btn-pill:hover {
+      background: var(--primary-hover);
       transform: translateY(-1px);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.65);
     }
 
-    .btn-ghost {
-      background: var(--ghost-bg);
-      border-color: var(--border);
-      color: var(--text);
-    }
+    .btn-pill:active { transform: translateY(0); }
 
-    .btn-ghost:hover {
-      background: var(--ghost-hover);
-      border-color: var(--border-strong);
-      transform: translateY(-1px);
-    }
-
-    .release-meta {
+    .btn-pill-sub {
+      display: inline-flex;
+      align-items: center;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      color: var(--fg);
       font-size: 12.5px;
-      color: var(--text-3);
+      font-weight: 550;
+      letter-spacing: -0.005em;
+    }
+
+    html[data-theme="light"] .btn-pill-sub {
+      background: rgba(255, 255, 255, 0.16);
+      color: #ffffff;
+    }
+
+    .sub-links {
       display: flex;
       flex-wrap: wrap;
       justify-content: center;
-      gap: 8px 16px;
-      margin-bottom: 42px;
+      align-items: center;
+      gap: 6px 14px;
+      font-size: 13px;
+      color: var(--fg-subtle);
     }
 
-    .release-meta a {
+    .sub-links a {
+      color: var(--fg-muted);
+      transition: color 140ms ease;
+    }
+
+    .sub-links a:hover {
+      color: var(--fg);
       text-decoration: underline;
       text-underline-offset: 3px;
-      color: var(--text-2);
     }
 
-    .release-meta a:hover { color: var(--text); }
-
-    /* One-command install card */
-    .install-card {
-      max-width: 780px;
-      margin: 0 auto 48px;
-      background: var(--surface);
-      border: 1px solid var(--border-strong);
-      border-radius: 18px;
-      box-shadow: var(--shadow-lg);
+    /* Recessed Single-Line Install Well */
+    .install-well {
+      max-width: 680px;
+      margin: 0 auto;
+      background: var(--surface-1);
+      border-radius: 14px;
+      box-shadow: var(--inset-ring), var(--inset-top);
       overflow: hidden;
       text-align: left;
     }
 
-    .install-tabs {
+    .install-bar-top {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
-      padding: 10px 14px;
-      border-bottom: 1px solid var(--border);
-      background: var(--surface-2);
+      gap: 10px;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--hairline);
       flex-wrap: wrap;
     }
 
-    .tab-group {
+    .tabs {
       display: flex;
+      gap: 2px;
       flex-wrap: wrap;
-      gap: 4px;
     }
 
-    .tab-btn {
-      padding: 6px 12px;
-      border-radius: 9px;
-      border: 1px solid transparent;
+    .tab {
+      padding: 5px 10px;
+      border-radius: 7px;
+      border: none;
       background: transparent;
-      color: var(--text-2);
       font-size: 12.5px;
-      font-weight: 560;
+      font-weight: 520;
+      color: var(--fg-subtle);
       cursor: pointer;
-      transition: all 150ms ease;
+      transition: color 130ms ease, background 130ms ease;
     }
 
-    .tab-btn:hover { color: var(--text); }
+    .tab:hover { color: var(--fg-muted); }
 
-    .tab-btn.active {
-      background: var(--surface);
-      color: var(--text);
-      border-color: var(--border);
+    .tab.active {
+      background: var(--surface-3);
+      color: var(--fg);
     }
 
-    .tab-note {
+    .install-hint {
       font-size: 12px;
-      color: var(--text-3);
+      color: var(--fg-subtle);
     }
 
-    .cmd-row {
+    .install-cmd-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding: 18px 18px;
-      background: var(--code-bg);
+      padding: 14px 14px 14px 16px;
     }
 
-    .cmd-code {
+    .install-code {
       font-family: var(--font-mono);
-      font-size: 13.5px;
-      color: var(--text);
+      font-size: 13px;
+      color: var(--fg);
       overflow-x: auto;
       white-space: nowrap;
       user-select: all;
       scrollbar-width: thin;
-      padding-bottom: 2px;
     }
 
-    .cmd-prompt {
-      color: var(--text-3);
+    .install-code .prompt {
+      color: var(--fg-subtle);
       user-select: none;
       margin-right: 8px;
     }
 
-    .copy-btn {
+    .copy-chip {
       flex-shrink: 0;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      height: 34px;
-      padding: 0 13px;
-      border-radius: 9px;
-      border: 1px solid var(--border);
-      background: var(--ghost-bg);
-      color: var(--text);
+      height: 30px;
+      padding: 0 12px;
+      border-radius: 7px;
+      border: none;
+      background: var(--surface-2);
+      color: var(--fg-muted);
       font-size: 12.5px;
-      font-weight: 560;
+      font-weight: 540;
+      box-shadow: var(--inset-ring);
       cursor: pointer;
-      transition: all 150ms ease;
+      transition: color 130ms ease, background 130ms ease;
     }
 
-    .copy-btn:hover {
-      background: var(--ghost-hover);
-      border-color: var(--border-strong);
+    .copy-chip:hover {
+      color: var(--fg);
+      background: var(--surface-3);
     }
 
-    .copy-btn.copied {
-      background: var(--cta-bg);
-      color: var(--cta-text);
-      border-color: transparent;
+    .copy-chip.copied {
+      background: var(--primary);
+      color: var(--primary-fg);
+      box-shadow: none;
     }
 
-    /* Floating Bar Mockup */
-    .bar-preview-wrap {
-      max-width: 660px;
-      margin: 0 auto 24px;
+    /* ========================================================================
+       Genuine Product Stage — Real Simmy Floating Bar & Palette Frame
+       ======================================================================== */
+    .stage-section {
+      padding: 28px 0 0;
     }
 
-    .bar-preview {
+    .stage-frame {
+      background-color: var(--surface-1);
+      background-image: var(--stage-glow);
+      border-radius: 26px;
+      box-shadow: var(--inset-ring), var(--inset-top);
+      padding: 56px 28px 28px;
       display: flex;
+      flex-direction: column;
       align-items: center;
-      gap: 12px;
-      height: 58px;
-      padding: 0 14px;
-      background: var(--surface);
-      border: 1.5px solid var(--border-strong);
-      border-radius: 16px;
-      box-shadow: var(--shadow-lg);
-      position: relative;
-      overflow: hidden;
+      gap: 32px;
     }
 
-    .bar-preview::before {
+    /* Pixel-faithful static representation of src/simmy/ui/simmy_glass.html */
+    .app-window {
+      width: 100%;
+      max-width: 636px;
+      background: var(--app-bg);
+      border: 1.5px solid var(--app-border);
+      border-radius: 14px;
+      box-shadow: var(--app-shadow);
+      color: #f5f5f7;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .app-window::before {
       content: "";
       position: absolute;
       top: 0;
       left: 0;
       right: 0;
-      height: 1.5px;
-      background: linear-gradient(90deg, transparent, var(--border-strong), transparent);
+      height: 1px;
+      background: linear-gradient(90deg, transparent 8%, rgba(255, 255, 255, 0.28) 50%, transparent 92%);
     }
 
-    .bar-text {
+    .app-topbar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      height: 56px;
+      padding: 0 12px 0 10px;
+    }
+
+    .app-grip {
+      display: inline-flex;
+      color: #6c6c76;
+      opacity: 0.72;
+      flex-shrink: 0;
+    }
+
+    .app-cmd-field {
       flex: 1;
-      text-align: left;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 0 6px;
       font-size: 14px;
-      color: var(--text-2);
+      color: #8a8a95;
+    }
+
+    .app-cmd-field strong {
+      color: #f5f5f7;
+      font-weight: 450;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
 
-    .bar-text strong {
-      color: var(--text);
-      font-weight: 550;
-    }
-
-    .kbd {
+    .app-slash-key {
       display: inline-flex;
       align-items: center;
-      padding: 2px 7px;
+      justify-content: center;
+      width: 22px;
+      height: 22px;
       border-radius: 6px;
-      border: 1px solid var(--border);
-      background: var(--ghost-bg);
+      background: rgba(255, 255, 255, 0.075);
+      border: 1px solid rgba(255, 255, 255, 0.13);
       font-family: var(--font-mono);
       font-size: 11.5px;
-      color: var(--text-2);
+      color: #a8a8b2;
+      flex-shrink: 0;
     }
 
-    .eq-bars {
+    .app-voice-pill {
       display: inline-flex;
       align-items: center;
-      gap: 2.5px;
-      height: 18px;
-      padding: 0 4px;
-    }
-
-    .eq-bars span {
-      width: 2.5px;
-      border-radius: 2px;
-      background: var(--text);
-      animation: eqPulse 1.1s ease-in-out infinite;
-    }
-    .eq-bars span:nth-child(1) { height: 7px; animation-delay: 0s; }
-    .eq-bars span:nth-child(2) { height: 13px; animation-delay: 0.15s; }
-    .eq-bars span:nth-child(3) { height: 17px; animation-delay: 0.3s; }
-    .eq-bars span:nth-child(4) { height: 11px; animation-delay: 0.45s; }
-    .eq-bars span:nth-child(5) { height: 6px; animation-delay: 0.6s; }
-
-    @keyframes eqPulse {
-      0%, 100% { transform: scaleY(0.55); opacity: 0.55; }
-      50% { transform: scaleY(1); opacity: 1; }
-    }
-
-    /* Sections */
-    section {
-      padding: 52px 0;
-    }
-
-    .section-head {
-      text-align: center;
-      margin-bottom: 36px;
-    }
-
-    .section-eyebrow {
-      font-size: 12px;
-      font-weight: 620;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: var(--text-3);
-      margin-bottom: 8px;
-    }
-
-    h2 {
-      font-size: clamp(26px, 3.6vw, 36px);
-      font-weight: 680;
-      letter-spacing: -0.03em;
-      margin-bottom: 10px;
-    }
-
-    .section-desc {
-      color: var(--text-2);
-      max-width: 580px;
-      margin: 0 auto;
-      font-size: 15.5px;
-    }
-
-    /* Feature Grid */
-    .grid-3 {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 16px;
-    }
-
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 22px;
-      transition: border-color 180ms ease, transform 200ms var(--spring);
-    }
-
-    .card:hover {
-      border-color: var(--border-strong);
-      transform: translateY(-2px);
-    }
-
-    .card-icon {
-      width: 36px;
-      height: 36px;
-      border-radius: 10px;
-      background: var(--pill-bg);
-      border: 1px solid var(--border);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      margin-bottom: 14px;
-      color: var(--text);
-    }
-
-    .card h3 {
-      font-size: 16px;
-      font-weight: 640;
-      margin-bottom: 8px;
-      letter-spacing: -0.015em;
-    }
-
-    .card p {
-      font-size: 13.8px;
-      color: var(--text-2);
-      line-height: 1.55;
-    }
-
-    /* Steps */
-    .steps {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 16px;
-    }
-
-    .step-num {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 28px;
-      height: 28px;
+      gap: 6px;
+      height: 30px;
+      padding: 0 11px;
       border-radius: 999px;
-      background: var(--cta-bg);
-      color: var(--cta-text);
-      font-size: 13px;
-      font-weight: 700;
-      margin-bottom: 14px;
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      font-size: 12.5px;
+      font-weight: 540;
+      color: #ebebf0;
+      flex-shrink: 0;
     }
 
-    .mini-code {
-      display: block;
-      margin-top: 12px;
+    .app-divider {
+      width: 1px;
+      height: 18px;
+      background: rgba(255, 255, 255, 0.12);
+      flex-shrink: 0;
+    }
+
+    .app-chrome-icons {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      color: #9898a2;
+      flex-shrink: 0;
+    }
+
+    .app-chrome-icon {
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .app-chrome-icon.pinned {
+      background: rgba(255, 255, 255, 0.12);
+      color: #ffffff;
+    }
+
+    .app-panel {
+      border-top: 1px solid #262630;
+      padding: 8px;
+    }
+
+    .app-panel[hidden] { display: none; }
+
+    .app-pal-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 10px;
+      border-radius: 9px;
+      font-size: 13px;
+    }
+
+    .app-pal-row.active {
+      background: var(--app-row-active);
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+    }
+
+    .app-pal-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .app-pal-name {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      font-weight: 560;
+      color: #f5f5f7;
+      width: 86px;
+      flex-shrink: 0;
+    }
+
+    .app-pal-desc {
+      color: #9898a2;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .app-pal-key {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: #6c6c76;
+      flex-shrink: 0;
+    }
+
+    /* Real Architecture / CLI view inside Stage */
+    .app-cli {
+      padding: 16px 18px;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.72;
+      color: #c7cbd2;
+      overflow-x: auto;
+    }
+
+    .app-cli .dim { color: #6c6c76; }
+    .app-cli .hi { color: #ffffff; }
+
+    /* Settings view inside Stage */
+    .app-settings {
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .app-setting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
       padding: 10px 12px;
       border-radius: 10px;
-      background: var(--code-bg);
-      border: 1px solid var(--border);
+      background: #18181f;
+      border: 1px solid #282832;
+      font-size: 13px;
+    }
+
+    .app-setting-row span { color: #9898a2; font-size: 12px; display: block; margin-top: 1px; }
+    .app-setting-val {
       font-family: var(--font-mono);
       font-size: 12px;
-      color: var(--text);
-      overflow-x: auto;
+      color: #f5f5f7;
+      padding: 4px 9px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.08);
       white-space: nowrap;
     }
 
-    /* Downloads Table */
-    .downloads-box {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 18px;
+    /* Stage View Switcher */
+    .stage-switcher {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      box-shadow: var(--inset-ring);
+    }
+
+    .stage-tab {
+      padding: 6px 14px;
+      border-radius: 999px;
+      border: none;
+      background: transparent;
+      font-size: 12.5px;
+      font-weight: 530;
+      color: var(--fg-muted);
+      cursor: pointer;
+      transition: color 140ms ease, background 140ms ease;
+    }
+
+    .stage-tab:hover { color: var(--fg); }
+
+    .stage-tab.active {
+      background: var(--primary);
+      color: var(--primary-fg);
+    }
+
+    /* ========================================================================
+       Sections & Editorial Rhythm (120px vertical pacing)
+       ======================================================================== */
+    section.band {
+      padding: 112px 0 0;
+    }
+
+    .section-head {
+      max-width: var(--measure);
+      margin-bottom: 52px;
+    }
+
+    .eyebrow {
+      font-size: 13px;
+      font-weight: 520;
+      color: var(--fg-subtle);
+      margin-bottom: 12px;
+    }
+
+    h2 {
+      font-size: clamp(28px, 3.6vw, 40px);
+      font-weight: 550;
+      line-height: 1.12;
+      letter-spacing: -0.025em;
+      color: var(--fg);
+    }
+
+    h2 .muted {
+      color: var(--fg-muted);
+      font-weight: 450;
+    }
+
+    /* Borderless 3-Column Feature Cells (Atlas + Dial) */
+    .features-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 48px 40px;
+    }
+
+    .feature-cell svg {
+      width: 20px;
+      height: 20px;
+      color: var(--fg-muted);
+      margin-bottom: 14px;
+      display: block;
+    }
+
+    .feature-cell p {
+      font-size: 15.5px;
+      line-height: 1.58;
+      color: var(--fg-muted);
+      font-weight: 430;
+    }
+
+    .feature-cell p strong {
+      color: var(--fg);
+      font-weight: 560;
+    }
+
+    .feature-cell code {
+      font-family: var(--font-mono);
+      font-size: 13.5px;
+      color: var(--fg);
+    }
+
+    /* Single Raised Spec Strip (Dial 4-up stat band) */
+    .spec-band {
+      margin-top: 72px;
+      background: var(--surface-1);
+      border-radius: 24px;
+      box-shadow: var(--inset-ring), var(--inset-top);
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      overflow: hidden;
+    }
+
+    .spec-item {
+      padding: 28px 26px;
+      border-right: 1px solid var(--hairline);
+    }
+
+    .spec-item:last-child { border-right: none; }
+
+    .spec-num {
+      font-size: 28px;
+      font-weight: 580;
+      letter-spacing: -0.03em;
+      margin-bottom: 6px;
+    }
+
+    .spec-caption {
+      font-size: 13.5px;
+      color: var(--fg-muted);
+      line-height: 1.45;
+    }
+
+    /* Setup Steps (Narrow Editorial Reading Column) */
+    .setup-list {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 32px;
+    }
+
+    .setup-step {
+      border-top: 1px solid var(--hairline);
+      padding-top: 22px;
+    }
+
+    .setup-num {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--fg-subtle);
+      margin-bottom: 10px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .setup-step h3 {
+      font-size: 17px;
+      font-weight: 580;
+      letter-spacing: -0.015em;
+      margin-bottom: 8px;
+    }
+
+    .setup-step p {
+      font-size: 14.5px;
+      color: var(--fg-muted);
+      line-height: 1.55;
+      margin-bottom: 14px;
+    }
+
+    .setup-step a {
+      color: var(--fg);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+
+    .step-code {
+      display: block;
+      padding: 10px 12px;
+      border-radius: 9px;
+      background: var(--surface-1);
+      box-shadow: var(--inset-ring);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--fg);
+      overflow-x: auto;
+      white-space: nowrap;
+      user-select: all;
+    }
+
+    kbd {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 5px;
+      background: var(--kbd-bg);
+      color: var(--kbd-fg);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      font-weight: 550;
+      box-shadow: var(--inset-top);
+    }
+
+    /* Downloads Table (Single Quiet Surface) */
+    .downloads-panel {
+      background: var(--surface-1);
+      border-radius: 22px;
+      box-shadow: var(--inset-ring), var(--inset-top);
       overflow: hidden;
     }
 
@@ -633,336 +814,559 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 16px;
-      padding: 18px 22px;
-      border-bottom: 1px solid var(--border);
+      gap: 20px;
+      padding: 22px 26px;
+      border-bottom: 1px solid var(--hairline);
       flex-wrap: wrap;
     }
 
     .dl-row:last-child { border-bottom: none; }
 
-    .dl-info h4 {
-      font-size: 15px;
-      font-weight: 620;
+    .dl-title {
+      font-size: 15.5px;
+      font-weight: 580;
+      letter-spacing: -0.015em;
       margin-bottom: 3px;
     }
 
-    .dl-info p {
+    .dl-sub {
+      font-size: 13.5px;
+      color: var(--fg-muted);
+    }
+
+    .dl-sha {
+      margin-top: 6px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--fg-subtle);
+      word-break: break-all;
+    }
+
+    .dl-btn {
+      display: inline-flex;
+      align-items: center;
+      height: 36px;
+      padding: 0 16px;
+      border-radius: 999px;
+      font-size: 13.5px;
+      font-weight: 560;
+      cursor: pointer;
+      border: none;
+      flex-shrink: 0;
+      transition: background 140ms ease, color 140ms ease;
+    }
+
+    .dl-btn-primary {
+      background: var(--primary);
+      color: var(--primary-fg);
+      box-shadow: var(--primary-shadow);
+    }
+
+    .dl-btn-primary:hover { background: var(--primary-hover); }
+
+    .dl-btn-secondary {
+      background: var(--surface-2);
+      color: var(--fg);
+      box-shadow: var(--inset-ring);
+    }
+
+    .dl-btn-secondary:hover { background: var(--surface-3); }
+
+    /* Hairline-Ruled FAQ (Atlas + Dial) */
+    .faq-wrap {
+      max-width: 760px;
+    }
+
+    details.faq {
+      border-top: 1px solid var(--hairline);
+    }
+
+    details.faq:last-of-type {
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    details.faq summary {
+      list-style: none;
+      cursor: pointer;
+      padding: 20px 0;
+      font-size: 17px;
+      font-weight: 530;
+      letter-spacing: -0.015em;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      color: var(--fg);
+    }
+
+    details.faq summary::-webkit-details-marker { display: none; }
+
+    details.faq summary::after {
+      content: "+";
+      font-size: 20px;
+      font-weight: 300;
+      color: var(--fg-subtle);
+      transition: transform 180ms var(--ease), color 150ms ease;
+    }
+
+    details.faq[open] summary::after {
+      transform: rotate(45deg);
+      color: var(--fg);
+    }
+
+    .faq-answer {
+      padding-bottom: 22px;
+      max-width: 66ch;
+      font-size: 15px;
+      line-height: 1.62;
+      color: var(--fg-muted);
+    }
+
+    .faq-answer code {
+      font-family: var(--font-mono);
       font-size: 13px;
-      color: var(--text-2);
+      color: var(--fg);
     }
 
     /* Footer */
     footer {
-      border-top: 1px solid var(--border);
-      padding: 36px 0 48px;
-      margin-top: 32px;
-      color: var(--text-3);
-      font-size: 13px;
+      margin-top: 112px;
+      border-top: 1px solid var(--hairline);
+      padding: 32px 0 56px;
+      font-size: 13.5px;
+      color: var(--fg-subtle);
     }
 
     .footer-inner {
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 14px;
+      gap: 16px;
+      flex-wrap: wrap;
     }
 
     .footer-links {
       display: flex;
+      align-items: center;
+      gap: 20px;
       flex-wrap: wrap;
-      gap: 18px;
     }
 
-    .footer-links a:hover { color: var(--text); }
+    .footer-links a:hover,
+    .theme-link:hover { color: var(--fg); }
 
-    @media (max-width: 840px) {
-      .grid-3, .steps { grid-template-columns: 1fr; }
-      .nav-links .hide-sm { display: none; }
-      .hero { padding-top: 52px; }
+    .theme-link {
+      background: transparent;
+      border: none;
+      font-size: 13.5px;
+      color: var(--fg-subtle);
+      cursor: pointer;
+      transition: color 140ms ease;
+    }
+
+    @media (max-width: 860px) {
+      .features-grid,
+      .setup-list { grid-template-columns: 1fr; gap: 32px; }
+      .spec-band { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .spec-item:nth-child(2) { border-right: none; }
+      .spec-item:nth-child(1),
+      .spec-item:nth-child(2) { border-bottom: 1px solid var(--hairline); }
+      .stage-frame { padding: 28px 14px 20px; border-radius: 18px; }
+      .app-chrome-icons, .app-divider { display: none; }
+      section.band { padding-top: 76px; }
+    }
+
+    @media (max-width: 640px) {
+      .nav-links { display: none; }
+      .nav-island { gap: 18px; }
+      .hero { padding-top: 56px; }
+      .spec-band { grid-template-columns: 1fr; }
+      .spec-item { border-right: none; border-bottom: 1px solid var(--hairline); }
+      .spec-item:last-child { border-bottom: none; }
     }
   </style>
 </head>
 <body>
-  <header>
-    <div class="container nav">
+  <!-- Floating Centered Pill Nav -->
+  <div class="nav-wrap">
+    <nav class="nav-island" aria-label="Primary">
       <a class="brand" href="#">
-        <span class="brand-bot simmy-bot" data-bot-state="idle" aria-hidden="true">
-          <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <defs>
-              <linearGradient id="nav-body" x1="32" y1="4" x2="32" y2="60" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#2B2B33"/><stop offset="48%" stop-color="#141418"/><stop offset="100%" stop-color="#09090C"/>
-              </linearGradient>
-              <linearGradient id="nav-rim" x1="32" y1="4" x2="32" y2="60" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="rgba(255,255,255,0.44)"/><stop offset="100%" stop-color="rgba(255,255,255,0.06)"/>
-              </linearGradient>
-            </defs>
-            <rect x="4" y="4" width="56" height="56" rx="17.5" fill="url(#nav-body)"/>
-            <rect x="4.6" y="4.6" width="54.8" height="54.8" rx="16.9" stroke="url(#nav-rim)" stroke-width="1.2"/>
-            <g class="face-group face-idle">
-              <g class="blink-eyes">
-                <rect x="19.5" y="22.5" width="6.4" height="10.4" rx="3.2" fill="#FFFFFF"/>
-                <rect x="38.1" y="22.5" width="6.4" height="10.4" rx="3.2" fill="#FFFFFF"/>
-              </g>
-              <path d="M25.5 41.2C27.5 43.8 36.5 43.8 38.5 41.2" stroke="#FFFFFF" stroke-width="2.7" stroke-linecap="round"/>
-            </g>
-          </svg>
-        </span>
+        <svg width="22" height="22" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+          <rect x="4" y="4" width="56" height="56" rx="17.5" fill="#16161b" stroke="rgba(255,255,255,0.28)" stroke-width="2"/>
+          <rect x="19.5" y="22.5" width="6.4" height="10.4" rx="3.2" fill="#FFFFFF"/>
+          <rect x="38.1" y="22.5" width="6.4" height="10.4" rx="3.2" fill="#FFFFFF"/>
+          <path d="M25.5 41.2C27.5 43.8 36.5 43.8 38.5 41.2" stroke="#FFFFFF" stroke-width="2.7" stroke-linecap="round"/>
+        </svg>
         <span>Simmy</span>
       </a>
-      <nav class="nav-links" aria-label="Main">
-        <a class="nav-link hide-sm" href="#features">Features</a>
-        <a class="nav-link hide-sm" href="#quickstart">Quick Start</a>
-        <a class="nav-link hide-sm" href="#downloads">Downloads</a>
+      <div class="nav-links">
+        <a class="nav-link" href="#capabilities">Capabilities</a>
+        <a class="nav-link" href="#setup">Setup</a>
+        <a class="nav-link" href="#downloads">Downloads</a>
         <a class="nav-link" href="https://github.com/HimanshuPathak2725/simmy" target="_blank" rel="noopener">GitHub</a>
-        <button id="themeToggle" class="icon-btn" type="button" title="Toggle Dark / Light theme" aria-label="Toggle theme">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
-          </svg>
-        </button>
-      </nav>
-    </div>
-  </header>
+      </div>
+      <a id="navDownloadBtn" class="nav-download" href="https://github.com/HimanshuPathak2725/simmy/releases/latest/download/Simmy-x64.msi">Download</a>
+    </nav>
+  </div>
 
   <main>
+    <!-- Hero -->
     <section class="hero">
       <div class="container">
-        <div class="hero-bot-wrap">
-          <div id="heroBot" class="hero-bot simmy-bot" data-bot-state="idle" title="Simmy Bot">
-            <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-              <defs>
-                <linearGradient id="hb-body" x1="32" y1="4" x2="32" y2="60" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stop-color="#2D2D36"/><stop offset="48%" stop-color="#141418"/><stop offset="100%" stop-color="#09090C"/>
-                </linearGradient>
-                <linearGradient id="hb-rim" x1="32" y1="4" x2="32" y2="60" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stop-color="rgba(255,255,255,0.48)"/><stop offset="35%" stop-color="rgba(255,255,255,0.14)"/><stop offset="100%" stop-color="rgba(255,255,255,0.05)"/>
-                </linearGradient>
-                <radialGradient id="hb-sheen" cx="50%" cy="16%" r="58%">
-                  <stop offset="0%" stop-color="rgba(255,255,255,0.18)"/><stop offset="100%" stop-color="rgba(255,255,255,0)"/>
-                </radialGradient>
-              </defs>
-              <rect x="4" y="4" width="56" height="56" rx="17.5" fill="url(#hb-body)"/>
-              <rect x="4" y="4" width="56" height="56" rx="17.5" fill="url(#hb-sheen)"/>
-              <rect x="4.6" y="4.6" width="54.8" height="54.8" rx="16.9" stroke="url(#hb-rim)" stroke-width="1.2"/>
-              <g class="face-group face-idle">
-                <g class="blink-eyes">
-                  <rect x="19.5" y="22.5" width="6.4" height="10.4" rx="3.2" fill="#FFFFFF"/>
-                  <rect x="38.1" y="22.5" width="6.4" height="10.4" rx="3.2" fill="#FFFFFF"/>
-                </g>
-                <path d="M25.5 41.2C27.5 43.8 36.5 43.8 38.5 41.2" stroke="#FFFFFF" stroke-width="2.7" stroke-linecap="round"/>
-              </g>
-              <g class="face-group face-happy">
-                <path d="M18 29.8C19.6 24.4 25.4 24.4 27 29.8" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round"/>
-                <path d="M37 29.8C38.6 24.4 44.4 24.4 46 29.8" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round"/>
-                <path d="M23.5 39.6C26.2 45.4 37.8 45.4 40.5 39.6" stroke="#FFFFFF" stroke-width="3.0" stroke-linecap="round"/>
-              </g>
-              <g class="face-group face-working">
-                <path d="M18.2 19.6L26.8 21.8" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round"/>
-                <path d="M45.8 19.6L37.2 21.8" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round"/>
-                <rect x="19.8" y="24.2" width="6.4" height="9.2" rx="3.2" fill="#FFFFFF"/>
-                <rect x="37.8" y="24.2" width="6.4" height="9.2" rx="3.2" fill="#FFFFFF"/>
-                <path d="M27.2 42.2C29.4 43.2 34.6 43.2 36.8 42.2" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round"/>
-              </g>
-            </svg>
+        <div class="hero-inner">
+          <div class="hero-meta-top">
+            <span id="versionMeta">v0.2.0</span> &middot; MIT Open Source &middot; Strictly ₹0 Gemini Free Tier
           </div>
-        </div>
 
-        <div class="badge-row">
-          <span class="badge"><span class="dot"></span><span id="versionBadge">Latest Release · Windows 11 x64</span></span>
-          <span class="badge">Strictly ₹0 · Gemini 3.8 Live</span>
-          <span class="badge">100% PSF-Signed · Zero Admin</span>
-        </div>
+          <h1>
+            A real-time AI companion for Windows.
+            <span class="muted">Watches your screen, talks over native audio, and runs without unsigned binaries.</span>
+          </h1>
 
-        <h1>Your real-time Windows 11 AI companion.</h1>
-        <p class="subtitle">
-          Simmy sees your screen, talks live over native Windows audio, and controls your desktop with precision —
-          powered exclusively by Google Gemini Free Tier with zero local AI bloat and zero unsigned executables.
-        </p>
+          <div class="cta-group">
+            <a id="msiDownloadBtn" class="btn-pill" href="https://github.com/HimanshuPathak2725/simmy/releases/latest/download/Simmy-x64.msi">
+              <span id="msiBtnLabel">Download Simmy</span>
+              <span class="btn-pill-sub" id="msiPillTag">Windows x64</span>
+            </a>
 
-        <div class="cta-row">
-          <a id="msiDownloadBtn" class="btn btn-primary" href="https://github.com/HimanshuPathak2725/simmy/releases/latest/download/Simmy-x64.msi">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            <span id="msiBtnLabel">Download for Windows 11 (MSI)</span>
-          </a>
-          <a id="zipDownloadBtn" class="btn btn-ghost" href="https://github.com/HimanshuPathak2725/simmy/releases/latest/download/Simmy-x64-portable.zip">
-            Portable ZIP
-          </a>
-          <a class="btn btn-ghost" href="https://github.com/HimanshuPathak2725/simmy" target="_blank" rel="noopener">
-            GitHub
-          </a>
-        </div>
-
-        <div class="release-meta">
-          <span id="metaSize">Per-user installer · Zero UAC required</span>
-          <span>·</span>
-          <a id="checksumLink" href="https://github.com/HimanshuPathak2725/simmy/releases/latest/download/SHA256SUMS.txt">SHA-256 Checksums</a>
-          <span>·</span>
-          <a id="releaseNotesLink" href="https://github.com/HimanshuPathak2725/simmy/releases/latest" target="_blank" rel="noopener">Release Notes</a>
-        </div>
-
-        <!-- One-Command Install Card -->
-        <div class="install-card" id="install">
-          <div class="install-tabs">
-            <div class="tab-group" role="tablist" aria-label="Install method">
-              <button class="tab-btn active" type="button" data-tab="ps" role="tab" aria-selected="true">PowerShell (1 Command)</button>
-              <button class="tab-btn" type="button" data-tab="scoop" role="tab" aria-selected="false">Scoop</button>
-              <button class="tab-btn" type="button" data-tab="portable" role="tab" aria-selected="false">Portable (No MSI)</button>
-              <button class="tab-btn" type="button" data-tab="source" role="tab" aria-selected="false">From Source</button>
+            <div class="sub-links">
+              <span id="metaSize">32.6 MB MSI &middot; Zero admin</span>
+              <span>&middot;</span>
+              <a id="zipDownloadBtn" href="https://github.com/HimanshuPathak2725/simmy/releases/latest/download/Simmy-x64-portable.zip">Portable ZIP</a>
+              <span>&middot;</span>
+              <a id="checksumLink" href="https://github.com/HimanshuPathak2725/simmy/releases/latest/download/SHA256SUMS.txt">SHA-256</a>
+              <span>&middot;</span>
+              <a id="releaseNotesLink" href="https://github.com/HimanshuPathak2725/simmy/releases/latest" target="_blank" rel="noopener">Release notes</a>
             </div>
-            <span id="tabNote" class="tab-note">Verifies SHA-256 · Installs per-user · Zero Admin</span>
           </div>
-          <div class="cmd-row">
-            <code class="cmd-code"><span class="cmd-prompt">&gt;</span><span id="installCmd">irm https://himanshupathak2725.github.io/simmy/install.ps1 | iex</span></code>
-            <button id="copyCmdBtn" class="copy-btn" type="button">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-              <span id="copyBtnLabel">Copy</span>
-            </button>
+
+          <!-- One-Command Install Well -->
+          <div class="install-well" id="install">
+            <div class="install-bar-top">
+              <div class="tabs" role="tablist" aria-label="Install method">
+                <button class="tab active" type="button" data-tab="ps" role="tab" aria-selected="true">PowerShell</button>
+                <button class="tab" type="button" data-tab="scoop" role="tab" aria-selected="false">Scoop</button>
+                <button class="tab" type="button" data-tab="winget" role="tab" aria-selected="false">WinGet</button>
+                <button class="tab" type="button" data-tab="portable" role="tab" aria-selected="false">Portable</button>
+                <button class="tab" type="button" data-tab="source" role="tab" aria-selected="false">Source</button>
+              </div>
+              <span class="install-hint" id="installHint">Verifies SHA-256 &middot; per-user</span>
+            </div>
+            <div class="install-cmd-row">
+              <code class="install-code"><span class="prompt">&gt;</span><span id="installCmd">irm https://himanshupathak2725.github.io/simmy/install.ps1 | iex</span></code>
+              <button id="copyCmdBtn" class="copy-chip" type="button">Copy</button>
+            </div>
           </div>
         </div>
+      </div>
+    </section>
 
-        <!-- Floating Command Bar Preview -->
-        <div class="bar-preview-wrap" aria-hidden="true">
-          <div class="bar-preview">
-            <div class="brand-bot simmy-bot" data-bot-state="idle">
-              <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <rect x="4" y="4" width="56" height="56" rx="17.5" fill="#141418" stroke="rgba(255,255,255,0.22)" stroke-width="1.4"/>
+    <!-- Genuine Product Stage -->
+    <section class="stage-section" aria-label="Product interface overview">
+      <div class="container">
+        <div class="stage-frame">
+          <div class="app-window">
+            <!-- Exact floating bar geometry from src/simmy/ui/simmy_glass.html -->
+            <div class="app-topbar">
+              <span class="app-grip" aria-hidden="true">
+                <svg width="10" height="16" viewBox="0 0 10 16" fill="currentColor">
+                  <circle cx="3" cy="3" r="1.25"/><circle cx="7" cy="3" r="1.25"/>
+                  <circle cx="3" cy="8" r="1.25"/><circle cx="7" cy="8" r="1.25"/>
+                  <circle cx="3" cy="13" r="1.25"/><circle cx="7" cy="13" r="1.25"/>
+                </svg>
+              </span>
+
+              <svg width="30" height="30" viewBox="0 0 64 64" fill="none" aria-hidden="true" style="flex-shrink:0;">
+                <defs>
+                  <linearGradient id="ui-body" x1="32" y1="4" x2="32" y2="60" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#2b2b33"/><stop offset="50%" stop-color="#141418"/><stop offset="100%" stop-color="#09090c"/>
+                  </linearGradient>
+                </defs>
+                <rect x="4" y="4" width="56" height="56" rx="17.5" fill="url(#ui-body)" stroke="rgba(255,255,255,0.26)" stroke-width="1.4"/>
                 <rect x="19.5" y="22.5" width="6.4" height="10.4" rx="3.2" fill="#FFFFFF"/>
                 <rect x="38.1" y="22.5" width="6.4" height="10.4" rx="3.2" fill="#FFFFFF"/>
                 <path d="M25.5 41.2C27.5 43.8 36.5 43.8 38.5 41.2" stroke="#FFFFFF" stroke-width="2.7" stroke-linecap="round"/>
               </svg>
+
+              <div class="app-cmd-field">
+                <strong id="stagePromptLabel">/</strong>
+                <span class="app-slash-key">/</span>
+              </div>
+
+              <span class="app-voice-pill">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="9" y="2.5" width="6" height="11" rx="3"/>
+                  <path d="M5 10.5a7 7 0 0 0 14 0"/>
+                  <line x1="12" y1="17.5" x2="12" y2="21.5"/>
+                </svg>
+                Voice
+              </span>
+
+              <span class="app-divider" aria-hidden="true"></span>
+
+              <span class="app-chrome-icons" aria-hidden="true">
+                <span class="app-chrome-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg></span>
+                <span class="app-chrome-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2" fill="#121216"/><circle cx="15" cy="12" r="2" fill="#121216"/><circle cx="10" cy="18" r="2" fill="#121216"/></svg></span>
+                <span class="app-chrome-icon pinned"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6a1 1 0 0 1 1-1h.5a1 1 0 0 0 0-2h-9a1 1 0 0 0 0 2H8a1 1 0 0 1 1 1z"/></svg></span>
+                <span class="app-chrome-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="12" x2="18" y2="12"/></svg></span>
+                <span class="app-chrome-icon"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="4.5" width="15" height="15" rx="2.5"/></svg></span>
+                <span class="app-chrome-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="7" y1="7" x2="17" y2="17"/><line x1="17" y1="7" x2="7" y2="17"/></svg></span>
+              </span>
             </div>
-            <div class="bar-text"><strong>"Tile VS Code and Chrome side by side, then summarize this page"</strong></div>
-            <div class="eq-bars"><span></span><span></span><span></span><span></span><span></span></div>
-            <span class="kbd">/</span>
-            <span class="kbd">Ctrl+Shift+Space</span>
+
+            <!-- View 1: Real / Quick-Action Palette -->
+            <div class="app-panel" id="panel-palette">
+              <div class="app-pal-row active">
+                <span class="app-pal-left"><span class="app-pal-name">/tile</span><span class="app-pal-desc">Tile top two open windows side by side</span></span>
+                <span class="app-pal-key">Enter</span>
+              </div>
+              <div class="app-pal-row">
+                <span class="app-pal-left"><span class="app-pal-name">/screen</span><span class="app-pal-desc">Explain the current screen and best next step</span></span>
+                <span class="app-pal-key"></span>
+              </div>
+              <div class="app-pal-row">
+                <span class="app-pal-left"><span class="app-pal-name">/clipboard</span><span class="app-pal-desc">Read, polish, and write back clipboard text</span></span>
+                <span class="app-pal-key"></span>
+              </div>
+              <div class="app-pal-row">
+                <span class="app-pal-left"><span class="app-pal-name">/focus</span><span class="app-pal-desc">Switch immediately to any open window</span></span>
+                <span class="app-pal-key"></span>
+              </div>
+              <div class="app-pal-row">
+                <span class="app-pal-left"><span class="app-pal-name">/find</span><span class="app-pal-desc">Find recent files in Desktop, Docs &amp; Downloads</span></span>
+                <span class="app-pal-key"></span>
+              </div>
+              <div class="app-pal-row">
+                <span class="app-pal-left"><span class="app-pal-name">/health</span><span class="app-pal-desc">Check battery, RAM, and top memory apps</span></span>
+                <span class="app-pal-key"></span>
+              </div>
+              <div class="app-pal-row">
+                <span class="app-pal-left"><span class="app-pal-name">/media</span><span class="app-pal-desc">Play or pause background media playback</span></span>
+                <span class="app-pal-key"></span>
+              </div>
+              <div class="app-pal-row">
+                <span class="app-pal-left"><span class="app-pal-name">/clear</span><span class="app-pal-desc">Clear click-through overlays and chat history</span></span>
+                <span class="app-pal-key"></span>
+              </div>
+            </div>
+
+            <!-- View 2: Runtime Policy & Architecture -->
+            <div class="app-panel" id="panel-policy" hidden>
+              <div class="app-settings">
+                <div class="app-setting-row">
+                  <div>Primary audiovisual engine<span>Bidirectional 24 kHz Win32 audio + 1 FPS vision</span></div>
+                  <span class="app-setting-val">gemini-3.8-live</span>
+                </div>
+                <div class="app-setting-row">
+                  <div>Visual grounder &amp; fallback<span>Official Google HTTPS endpoint only</span></div>
+                  <span class="app-setting-val">gemini-3.5-flash-lite</span>
+                </div>
+                <div class="app-setting-row">
+                  <div>Safety gate<span>Deterministic offline shell &amp; irreversible checks</span></div>
+                  <span class="app-setting-val">local</span>
+                </div>
+                <div class="app-setting-row">
+                  <div>Signed execution chain<span>PSF embeddable Python 3.13.9 + Microsoft Edge --app</span></div>
+                  <span class="app-setting-val">0 unsigned .exe</span>
+                </div>
+                <div class="app-setting-row">
+                  <div>Global summon &amp; kill switch<span>Rebindable in Settings &middot; double-tap Esc aborts</span></div>
+                  <span class="app-setting-val">Ctrl+Shift+Space</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- View 3: Real CLI surface -->
+            <div class="app-panel" id="panel-cli" hidden>
+              <div class="app-cli">
+                <div><span class="dim">$</span> <span class="hi">simmy doctor</span></div>
+                <div><span class="dim">Runtime:</span>  PSF-signed Python 3.13.9 (isolated -I -B)</div>
+                <div><span class="dim">Policy:</span>   gemini_only=True &middot; official generativelanguage.googleapis.com</div>
+                <div><span class="dim">Live:</span>     gemini-live:gemini-3.8-live &middot; 24 kHz winmm.dll</div>
+                <div><span class="dim">Fallback:</span> gemini:gemini-3.5-flash-lite &middot; decider=local</div>
+                <div><span class="dim">Local AI:</span> none (0 weights, 0 GPU requirement)</div>
+                <div><span class="dim">Key:</span>      GEMINI_API_KEY present in User env (never stored on disk)</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="stage-switcher" role="tablist" aria-label="Interface view">
+            <button class="stage-tab active" type="button" data-stage="palette" role="tab" aria-selected="true">Command Palette</button>
+            <button class="stage-tab" type="button" data-stage="policy" role="tab" aria-selected="false">Runtime Policy</button>
+            <button class="stage-tab" type="button" data-stage="cli" role="tab" aria-selected="false">CLI</button>
           </div>
         </div>
       </div>
     </section>
 
-    <section id="features">
+    <!-- Borderless Capabilities Grid -->
+    <section class="band" id="capabilities">
       <div class="container">
         <div class="section-head">
-          <div class="section-eyebrow">Engineered for Windows 11</div>
-          <h2>Lightweight, signed, and genuinely fast.</h2>
-          <p class="section-desc">Built for everyday laptops with no GPU required, no multi-gigabyte local models, and no Smart App Control headaches.</p>
+          <div class="eyebrow">Design</div>
+          <h2>Built to stay light, signed, and verifiable. <span class="muted">Everything runs as a single user-mode process on everyday Windows hardware.</span></h2>
         </div>
 
-        <div class="grid-3">
-          <article class="card">
-            <div class="card-icon">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
-            </div>
-            <h3>Gemini 3.8 Live Voice &amp; Vision</h3>
-            <p>Persistent bidirectional 24 kHz Win32 audio + 1 FPS desktop vision with adaptive speaker echo guard and instant barge-in.</p>
-          </article>
+        <div class="features-grid">
+          <div class="feature-cell">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <p><strong>100% signed execution.</strong> Runs under PSF-signed Python 3.13.9 and Microsoft-signed Edge <code>--app</code> mode. Zero unsigned custom <code>.exe</code> binaries means Windows 11 Smart App Control stays out of your way.</p>
+          </div>
 
-          <article class="card">
-            <div class="card-icon">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-            </div>
-            <h3>100% Signed Runtime</h3>
-            <p>Runs strictly under PSF-signed embeddable Python and Microsoft-signed Edge app mode. Zero unsigned .exe binaries — Smart App Control safe.</p>
-          </article>
+          <div class="feature-cell">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+            <p><strong>Gemini 3.8 Live voice &amp; vision.</strong> Native 24 kHz Win32 <code>winmm.dll</code> audio with adaptive speaker echo guard and loud-voice barge-in, paired with 1 FPS desktop vision.</p>
+          </div>
 
-          <article class="card">
-            <div class="card-icon">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
-            </div>
-            <h3>Native Windows OS Superpowers</h3>
-            <p>12-layout DPI-aware window tiling, smooth drag-and-drop, freehand canvas drawing, secret-scrubbed clipboard, local file search, and media keys.</p>
-          </article>
+          <div class="feature-cell">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+            <p><strong>Strictly ₹0 by policy.</strong> Locked to Google AI Studio Free Tier. Non-Gemini cloud providers and local LLM servers are refused by default; rate limits stop honestly instead of silently switching vendors.</p>
+          </div>
 
-          <article class="card">
-            <div class="card-icon">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
-            </div>
-            <h3>Strictly ₹0 Policy</h3>
-            <p>Locked to Google AI Studio Free Tier. Zero paid fallbacks, zero hidden gateways, and zero Ollama / Whisper / PyTorch bloat on your SSD.</p>
-          </article>
+          <div class="feature-cell">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+            <p><strong>Native Windows OS tools.</strong> 12-layout DPI-aware window tiling, foreground UI Automation, smooth drag-and-drop, freehand canvas strokes, secret-scrubbed clipboard, file search, and media keys.</p>
+          </div>
 
-          <article class="card">
-            <div class="card-icon">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-            </div>
-            <h3>Dual-Brain &amp; Persistent Memory</h3>
-            <p>On-demand deep reasoning via Gemini Flash, zero-quota live web research with SSRF protection, and local cross-session preference memory.</p>
-          </article>
+          <div class="feature-cell">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+            <p><strong>Dual-brain &amp; local memory.</strong> On-demand <code>deep_reason</code> via Gemini Flash, zero-quota live <code>web_research</code> with SSRF protection, and persistent local preference memory in <code>%APPDATA%\Simmy</code>.</p>
+          </div>
 
-          <article class="card">
-            <div class="card-icon">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-            </div>
-            <h3>Deterministic Local Safety Gate</h3>
-            <p>Hard-blocks destructive commands, never reads password fields, self-excludes its UI from screen capture, and stops instantly on <strong>Esc ×2</strong>.</p>
-          </article>
+          <div class="feature-cell">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            <p><strong>Deterministic local safety.</strong> Hard-denies destructive shell commands, never reads <code>IsPassword</code> fields, self-excludes its UI via <code>WDA_EXCLUDEFROMCAPTURE</code>, and stops on <kbd>Esc</kbd> &times;2.</p>
+          </div>
+        </div>
+
+        <div class="spec-band">
+          <div class="spec-item">
+            <div class="spec-num" id="statMsiSize">32.6 MB</div>
+            <div class="spec-caption">Per-user Windows MSI with bundled PSF-signed Python 3.13</div>
+          </div>
+          <div class="spec-item">
+            <div class="spec-num">0</div>
+            <div class="spec-caption">Unsigned custom executables or local neural weights</div>
+          </div>
+          <div class="spec-item">
+            <div class="spec-num">₹0</div>
+            <div class="spec-caption">Google AI Studio Free Tier only, zero billing required</div>
+          </div>
+          <div class="spec-item">
+            <div class="spec-num">Esc &times;2</div>
+            <div class="spec-caption">Global kill switch aborts tasks and releases held input</div>
+          </div>
         </div>
       </div>
     </section>
 
-    <section id="quickstart">
+    <!-- Setup -->
+    <section class="band" id="setup">
       <div class="container">
         <div class="section-head">
-          <div class="section-eyebrow">Up &amp; Running in 60 Seconds</div>
-          <h2>Three steps. Zero billing.</h2>
+          <div class="eyebrow">Setup</div>
+          <h2>Three steps. <span class="muted">No Python setup, no admin prompt, no API keys written to disk.</span></h2>
         </div>
 
-        <div class="steps">
-          <div class="card">
-            <div class="step-num">1</div>
+        <div class="setup-list">
+          <div class="setup-step">
+            <div class="setup-num">01</div>
             <h3>Install Simmy</h3>
-            <p>Run the one-command PowerShell installer or double-click the MSI. Installs per-user into <code>%LocalAppData%\Programs\Simmy</code> with no UAC prompt.</p>
-            <code class="mini-code">irm https://himanshupathak2725.github.io/simmy/install.ps1 | iex</code>
+            <p>Run the PowerShell one-liner or double-click the MSI. Installs per-user into <code>%LocalAppData%\Programs\Simmy</code> after verifying SHA-256.</p>
+            <code class="step-code">irm https://himanshupathak2725.github.io/simmy/install.ps1 | iex</code>
           </div>
 
-          <div class="card">
-            <div class="step-num">2</div>
-            <h3>Add your free Gemini key</h3>
-            <p>Grab a free Google AI Studio key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="text-decoration:underline;">aistudio.google.com/apikey</a> (no credit card) and save it to your Windows User environment:</p>
-            <code class="mini-code">[Environment]::SetEnvironmentVariable("GEMINI_API_KEY","&lt;key&gt;","User")</code>
+          <div class="setup-step">
+            <div class="setup-num">02</div>
+            <h3>Set GEMINI_API_KEY</h3>
+            <p>Create a free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> and save it once in your Windows User environment:</p>
+            <code class="step-code">[Environment]::SetEnvironmentVariable("GEMINI_API_KEY","&lt;key&gt;","User")</code>
           </div>
 
-          <div class="card">
-            <div class="step-num">3</div>
+          <div class="setup-step">
+            <div class="setup-num">03</div>
             <h3>Summon anywhere</h3>
-            <p>Launch <strong>Simmy</strong> from the Start Menu or press <strong>Ctrl + Shift + Space</strong>. Type <code>/</code> for Spotlight quick actions or tap the mic for Gemini Live.</p>
-            <code class="mini-code">simmy doctor   # verify setup anytime</code>
+            <p>Open <strong>Start Menu &rarr; Simmy</strong> or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd>. Type <code>/</code> for quick commands or click Voice for Gemini Live.</p>
+            <code class="step-code">simmy doctor</code>
           </div>
         </div>
       </div>
     </section>
 
-    <section id="downloads">
+    <!-- Downloads -->
+    <section class="band" id="downloads">
       <div class="container">
         <div class="section-head">
-          <div class="section-eyebrow">Direct Downloads</div>
-          <h2>Verified release artifacts</h2>
-          <p class="section-desc">Every release is built automatically on GitHub Actions with SHA-256 checksums and build provenance attestations.</p>
+          <div class="eyebrow">Downloads</div>
+          <h2>Verified release artifacts. <span class="muted">Built on GitHub Actions with SHA-256 checksums, SPDX SBOM, and provenance attestations.</span></h2>
         </div>
 
-        <div class="downloads-box">
+        <div class="downloads-panel">
           <div class="dl-row">
-            <div class="dl-info">
-              <h4>Windows 11 x64 Installer (.msi) — Recommended</h4>
-              <p>Per-user install (no admin), Start Menu shortcut, <code>simmy</code> on PATH, clean Windows Apps &amp; Features uninstall.</p>
+            <div>
+              <div class="dl-title">Windows x64 Installer (.msi) &mdash; <span id="rowMsiSize">32.6 MB</span></div>
+              <div class="dl-sub">Per-user WiX 5 install (zero UAC), Start Menu shortcut, <code>simmy</code> on PATH, clean Windows Apps &amp; Features uninstall.</div>
+              <div class="dl-sha" id="msiShaLine">SHA-256: cdd8b77857c88106966a4081c57bfeef162a853e450833118ec202df1f381939</div>
             </div>
-            <a id="tableMsiLink" class="btn btn-primary" style="height:40px;padding:0 18px;font-size:13.5px;" href="https://github.com/HimanshuPathak2725/simmy/releases/latest/download/Simmy-x64.msi">Download MSI</a>
+            <a id="tableMsiLink" class="dl-btn dl-btn-primary" href="https://github.com/HimanshuPathak2725/simmy/releases/latest/download/Simmy-x64.msi">Download MSI</a>
           </div>
+
           <div class="dl-row">
-            <div class="dl-info">
-              <h4>Windows 11 x64 Portable (.zip)</h4>
-              <p>Extract anywhere and double-click <code>Simmy.cmd</code> — bundles PSF-signed Python 3.13 + all pinned wheels.</p>
+            <div>
+              <div class="dl-title">Windows x64 Portable (.zip) &mdash; <span id="rowZipSize">41.5 MB</span></div>
+              <div class="dl-sub">Extract anywhere and launch <code>Simmy.cmd</code>. Same PSF-signed Python 3.13 runtime and pinned wheels, zero installation.</div>
+              <div class="dl-sha" id="zipShaLine">SHA-256: 281fcd1140e938f1aac51b8f2086fb7af9c4fab217d1e70883d9e3f25835417b</div>
             </div>
-            <a id="tableZipLink" class="btn btn-ghost" style="height:40px;padding:0 18px;font-size:13.5px;" href="https://github.com/HimanshuPathak2725/simmy/releases/latest/download/Simmy-x64-portable.zip">Download ZIP</a>
+            <a id="tableZipLink" class="dl-btn dl-btn-secondary" href="https://github.com/HimanshuPathak2725/simmy/releases/latest/download/Simmy-x64-portable.zip">Download ZIP</a>
           </div>
+
           <div class="dl-row">
-            <div class="dl-info">
-              <h4>One-Command Uninstall</h4>
-              <p>Removes Simmy cleanly while preserving your preferences in <code>%APPDATA%\Simmy</code>.</p>
+            <div>
+              <div class="dl-title">One-command uninstall</div>
+              <div class="dl-sub">Removes Simmy cleanly while preserving <code>%APPDATA%\Simmy</code> (set <code>$env:SIMMY_PURGE_DATA="1"</code> to delete settings too).</div>
             </div>
-            <button id="copyUninstallBtn" class="copy-btn" type="button">Copy uninstall command</button>
+            <button id="copyUninstallBtn" class="dl-btn dl-btn-secondary" type="button">Copy uninstall</button>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section class="band" id="faq">
+      <div class="container">
+        <div class="section-head">
+          <div class="eyebrow">Questions</div>
+          <h2>What to know before installing.</h2>
+        </div>
+
+        <div class="faq-wrap">
+          <details class="faq">
+            <summary>What data leaves my computer?</summary>
+            <div class="faq-answer">
+              Screenshots, active-app accessibility labels (never password fields), your prompt, and optional voice audio are sent over HTTPS/WSS exclusively to Google's official Gemini API (<code>generativelanguage.googleapis.com</code>). Google may use Gemini API Free Tier inputs and outputs to improve its products — avoid running Simmy on confidential banking, medical, or sensitive windows unless you accept Google's Free Tier terms. Local run logs (<code>runs/*.jsonl</code>) never leave your machine, and there is zero remote telemetry.
+            </div>
+          </details>
+
+          <details class="faq">
+            <summary>Why doesn't Windows 11 Smart App Control block it?</summary>
+            <div class="faq-answer">
+              Simmy does not ship unsigned native <code>.exe</code> binaries. Every executable invoked at runtime is signed by a trusted authority: <code>pythonw.exe</code> / <code>python.exe</code> from the official Python Software Foundation embeddable archive, and Microsoft-signed Edge in <code>--app</code> mode.
+            </div>
+          </details>
+
+          <details class="faq">
+            <summary>Does Simmy store my GEMINI_API_KEY on disk?</summary>
+            <div class="faq-answer">
+              No. <code>GEMINI_API_KEY</code> is read from your Windows environment variables at request time, never written into <code>%APPDATA%\Simmy\settings.json</code>, never printed by <code>simmy doctor</code>, and scrubbed from error strings and logs.
+            </div>
+          </details>
+
+          <details class="faq">
+            <summary>Which versions of Windows are supported?</summary>
+            <div class="faq-answer">
+              Windows 10 (build 19041 / 2004 or newer) and Windows 11 on 64-bit x64 processors. No Administrator privileges and no dedicated GPU are required.
+            </div>
+          </details>
         </div>
       </div>
     </section>
@@ -970,12 +1374,14 @@
 
   <footer>
     <div class="container footer-inner">
-      <div>MIT License · Built by <a href="https://github.com/HimanshuPathak2725" target="_blank" rel="noopener" style="text-decoration:underline;">Himanshu Pathak</a></div>
+      <div>MIT License &middot; <a href="https://github.com/HimanshuPathak2725" target="_blank" rel="noopener">Himanshu Pathak</a></div>
       <div class="footer-links">
-        <a href="https://github.com/HimanshuPathak2725/simmy" target="_blank" rel="noopener">Source Code</a>
-        <a href="https://github.com/HimanshuPathak2725/simmy/releases" target="_blank" rel="noopener">All Releases</a>
+        <a href="https://github.com/HimanshuPathak2725/simmy" target="_blank" rel="noopener">Source</a>
+        <a href="https://github.com/HimanshuPathak2725/simmy/releases" target="_blank" rel="noopener">Releases</a>
         <a href="https://github.com/HimanshuPathak2725/simmy/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener">Architecture</a>
         <a href="https://github.com/HimanshuPathak2725/simmy/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a>
+        <a href="install.ps1">install.ps1</a>
+        <button id="themeToggle" class="theme-link" type="button">Light mode</button>
       </div>
     </div>
   </footer>
@@ -983,72 +1389,68 @@
   <script>
     (function () {
       const REPO = "HimanshuPathak2725/simmy";
-      const INSTALL_COMMANDS = {
-        ps: {
-          cmd: "irm https://himanshupathak2725.github.io/simmy/install.ps1 | iex",
-          note: "Verifies SHA-256 · Installs per-user MSI · Zero Admin"
-        },
-        scoop: {
-          cmd: "scoop install https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/bucket/simmy.json",
-          note: "Single-command Scoop install · Auto-updates via GitHub Releases"
-        },
-        portable: {
-          cmd: '$env:SIMMY_INSTALL_METHOD="zip"; irm https://himanshupathak2725.github.io/simmy/install.ps1 | iex',
-          note: "Extracts portable runtime into %LocalAppData%\\Programs\\Simmy"
-        },
-        source: {
-          cmd: "git clone https://github.com/HimanshuPathak2725/simmy.git && cd simmy && .\\scripts\\setup-simmy-windows.ps1",
-          note: "Requires Python 3.11+ · Installs minimal pinned dependencies"
-        }
-      };
-
       const html = document.documentElement;
-      const heroBot = document.getElementById("heroBot");
-      const cmdEl = document.getElementById("installCmd");
-      const noteEl = document.getElementById("tabNote");
-      const copyBtn = document.getElementById("copyCmdBtn");
-      const copyLabel = document.getElementById("copyBtnLabel");
       const themeBtn = document.getElementById("themeToggle");
-      let activeTab = "ps";
 
-      // Theme toggle
-      const savedTheme = localStorage.getItem("simmy-site-theme");
-      if (savedTheme === "light" || savedTheme === "dark") {
-        html.setAttribute("data-theme", savedTheme);
+      function applyTheme(t) {
+        html.setAttribute("data-theme", t);
+        themeBtn.textContent = t === "dark" ? "Light mode" : "Dark mode";
       }
+
+      const saved = localStorage.getItem("simmy-site-theme");
+      if (saved === "light" || saved === "dark") applyTheme(saved);
+
       themeBtn.addEventListener("click", () => {
         const next = html.getAttribute("data-theme") === "dark" ? "light" : "dark";
-        html.setAttribute("data-theme", next);
+        applyTheme(next);
         localStorage.setItem("simmy-site-theme", next);
       });
 
-      // Living Simmy Bot reactions
-      const setBotState = (state) => heroBot.setAttribute("data-bot-state", state);
-      const msiBtn = document.getElementById("msiDownloadBtn");
-      msiBtn.addEventListener("mouseenter", () => setBotState("happy"));
-      msiBtn.addEventListener("mouseleave", () => setBotState("idle"));
-      heroBot.addEventListener("click", () => {
-        setBotState("happy");
-        setTimeout(() => setBotState("idle"), 1400);
-      });
+      // Install tabs
+      const COMMANDS = {
+        ps: {
+          cmd: "irm https://himanshupathak2725.github.io/simmy/install.ps1 | iex",
+          hint: "Verifies SHA-256 \u00b7 per-user"
+        },
+        scoop: {
+          cmd: "scoop install https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/bucket/simmy.json",
+          hint: "Single-command Scoop install"
+        },
+        winget: {
+          cmd: "winget install HimanshuPathak2725.Simmy",
+          hint: "WinGet catalog (PR #512436)"
+        },
+        portable: {
+          cmd: '$env:SIMMY_INSTALL_METHOD="zip"; irm https://himanshupathak2725.github.io/simmy/install.ps1 | iex',
+          hint: "Portable ZIP \u00b7 no MSI"
+        },
+        source: {
+          cmd: "git clone https://github.com/HimanshuPathak2725/simmy.git && cd simmy && .\\scripts\\setup-simmy-windows.ps1",
+          hint: "Python 3.11+ required"
+        }
+      };
 
-      // Tabs
-      document.querySelectorAll(".tab-btn").forEach((btn) => {
+      const cmdEl = document.getElementById("installCmd");
+      const hintEl = document.getElementById("installHint");
+      const copyBtn = document.getElementById("copyCmdBtn");
+      let activeTab = "ps";
+
+      document.querySelectorAll(".tab").forEach((btn) => {
         btn.addEventListener("click", () => {
           activeTab = btn.dataset.tab;
-          document.querySelectorAll(".tab-btn").forEach((b) => {
+          document.querySelectorAll(".tab").forEach((b) => {
             const on = b === btn;
             b.classList.toggle("active", on);
             b.setAttribute("aria-selected", on ? "true" : "false");
           });
-          cmdEl.textContent = INSTALL_COMMANDS[activeTab].cmd;
-          noteEl.textContent = INSTALL_COMMANDS[activeTab].note;
+          cmdEl.textContent = COMMANDS[activeTab].cmd;
+          hintEl.textContent = COMMANDS[activeTab].hint;
           copyBtn.classList.remove("copied");
-          copyLabel.textContent = "Copy";
+          copyBtn.textContent = "Copy";
         });
       });
 
-      async function copyText(text, btn, labelEl, defaultText) {
+      async function copyToClipboard(text, btn, resetLabel) {
         try {
           await navigator.clipboard.writeText(text);
         } catch {
@@ -1060,35 +1462,45 @@
           ta.remove();
         }
         btn.classList.add("copied");
-        if (labelEl) labelEl.textContent = "Copied!";
-        else btn.textContent = "Copied!";
-        setBotState("happy");
+        btn.textContent = "Copied";
         setTimeout(() => {
           btn.classList.remove("copied");
-          if (labelEl) labelEl.textContent = defaultText;
-          else btn.textContent = defaultText;
-          setBotState("idle");
-        }, 1800);
+          btn.textContent = resetLabel;
+        }, 1600);
       }
 
-      copyBtn.addEventListener("click", () => {
-        copyText(INSTALL_COMMANDS[activeTab].cmd, copyBtn, copyLabel, "Copy");
+      copyBtn.addEventListener("click", () => copyToClipboard(COMMANDS[activeTab].cmd, copyBtn, "Copy"));
+      document.getElementById("copyUninstallBtn").addEventListener("click", (e) => {
+        copyToClipboard("irm https://himanshupathak2725.github.io/simmy/uninstall.ps1 | iex", e.currentTarget, "Copy uninstall");
       });
 
-      const copyUninstallBtn = document.getElementById("copyUninstallBtn");
-      copyUninstallBtn.addEventListener("click", () => {
-        copyText(
-          "irm https://himanshupathak2725.github.io/simmy/uninstall.ps1 | iex",
-          copyUninstallBtn,
-          null,
-          "Copy uninstall command"
-        );
+      // Product stage view switcher (palette / policy / cli)
+      const promptLabels = {
+        palette: "/",
+        policy: "Settings \u00b7 Runtime Policy",
+        cli: "simmy doctor"
+      };
+      const stagePrompt = document.getElementById("stagePromptLabel");
+
+      document.querySelectorAll(".stage-tab").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const target = btn.dataset.stage;
+          document.querySelectorAll(".stage-tab").forEach((b) => {
+            const on = b === btn;
+            b.classList.toggle("active", on);
+            b.setAttribute("aria-selected", on ? "true" : "false");
+          });
+          ["palette", "policy", "cli"].forEach((id) => {
+            const p = document.getElementById("panel-" + id);
+            if (p) p.hidden = id !== target;
+          });
+          stagePrompt.textContent = promptLabels[target] || "/";
+        });
       });
 
-      // Live GitHub Release metadata hydration (graceful fallback if offline/rate-limited)
-      function formatMB(bytes) {
-        if (!bytes || bytes <= 0) return "";
-        return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+      // Live GitHub Releases metadata hydration
+      function fmtMB(bytes) {
+        return bytes > 0 ? (bytes / (1024 * 1024)).toFixed(1) + " MB" : "";
       }
 
       fetch("https://api.github.com/repos/" + REPO + "/releases/latest", {
@@ -1099,26 +1511,38 @@
           if (!rel || !rel.tag_name) return;
           const tag = rel.tag_name;
           const assets = Array.isArray(rel.assets) ? rel.assets : [];
-          const msi = assets.find((a) => /^Simmy-.*x64\.msi$/i.test(a.name)) || assets.find((a) => a.name === "Simmy-x64.msi");
-          const zip = assets.find((a) => /^Simmy-.*x64-portable\.zip$/i.test(a.name)) || assets.find((a) => a.name === "Simmy-x64-portable.zip");
+          const msi = assets.find((a) => /^Simmy-\d.*x64\.msi$/i.test(a.name)) || assets.find((a) => a.name === "Simmy-x64.msi");
+          const zip = assets.find((a) => /^Simmy-\d.*x64-portable\.zip$/i.test(a.name)) || assets.find((a) => a.name === "Simmy-x64-portable.zip");
           const sums = assets.find((a) => /SHA256SUMS/i.test(a.name));
 
-          document.getElementById("versionBadge").textContent = tag + " · Windows 11 x64";
+          document.getElementById("versionMeta").textContent = tag;
           document.getElementById("releaseNotesLink").href = rel.html_url || ("https://github.com/" + REPO + "/releases/tag/" + tag);
 
           if (msi) {
-            msiBtn.href = msi.browser_download_url;
+            document.getElementById("msiDownloadBtn").href = msi.browser_download_url;
+            document.getElementById("navDownloadBtn").href = msi.browser_download_url;
             document.getElementById("tableMsiLink").href = msi.browser_download_url;
-            const sizeStr = formatMB(msi.size);
-            document.getElementById("msiBtnLabel").textContent = "Download " + tag + " (MSI)";
-            document.getElementById("metaSize").textContent = (sizeStr ? sizeStr + " · " : "") + "Per-user installer · Zero UAC required";
+            const sz = fmtMB(msi.size);
+            if (sz) {
+              document.getElementById("metaSize").textContent = sz + " MSI \u00b7 Zero admin";
+              document.getElementById("statMsiSize").textContent = sz;
+              document.getElementById("rowMsiSize").textContent = sz;
+            }
           }
           if (zip) {
             document.getElementById("zipDownloadBtn").href = zip.browser_download_url;
             document.getElementById("tableZipLink").href = zip.browser_download_url;
+            const zsz = fmtMB(zip.size);
+            if (zsz) document.getElementById("rowZipSize").textContent = zsz;
           }
           if (sums) {
             document.getElementById("checksumLink").href = sums.browser_download_url;
+          }
+          if (typeof rel.body === "string") {
+            const m = rel.body.match(/([0-9a-f]{64})\s+Simmy-[^\s]*x64\.msi/i);
+            const z = rel.body.match(/([0-9a-f]{64})\s+Simmy-[^\s]*x64-portable\.zip/i);
+            if (m) document.getElementById("msiShaLine").textContent = "SHA-256: " + m[1].toLowerCase();
+            if (z) document.getElementById("zipShaLine").textContent = "SHA-256: " + z[1].toLowerCase();
           }
         })
         .catch(() => {});
