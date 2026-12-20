@@ -132,8 +132,8 @@ $Wxs = Get-Content (Join-Path $Here "OpenSkydive.wxs") -Raw
 if ($Wxs -notmatch 'Scope="perUser"') {
   throw 'OpenSkydive.wxs must specify Scope="perUser" for zero-elevation installation into %LocalAppData%\Programs\Simmy'
 }
-if ($Wxs -notmatch '<Shortcut\b[^>]*Name="Simmy"[^>]*Target="\[INSTALLFOLDER\]bin\\simmy-desktop\.exe"') {
-  throw "MSI Start Menu shortcut must be named Simmy and target [INSTALLFOLDER]bin\simmy-desktop.exe"
+if ($Wxs -notmatch '<Shortcut\b[^>]*Name="Simmy"[^>]*Target="\[INSTALLFOLDER\]brain\\python\\pythonw\.exe"') {
+  throw "MSI Start Menu shortcut must be named Simmy and target PSF-signed [INSTALLFOLDER]brain\python\pythonw.exe"
 }
 
 Write-Host "2/4 standalone Python 3.11+, checked"

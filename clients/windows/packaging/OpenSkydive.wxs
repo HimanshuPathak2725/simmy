@@ -43,7 +43,7 @@
       <RegistryValue Root="HKCU" Key="Software\Simmy" Name="PathEntry" Type="integer" Value="1" KeyPath="yes" />
     </Component>
     <Component Id="DesktopStartMenuShortcut" Directory="SimmyPrograms" Guid="8CC454D2-0C15-41E5-8DE0-462318F6DEB4">
-      <Shortcut Id="SimmyDesktopShortcut" Name="Simmy" Description="Simmy — Gemini Free Tier Windows Desktop AI Assistant" Target="[INSTALLFOLDER]bin\simmy-desktop.exe" WorkingDirectory="INSTALLFOLDER" Icon="SimmyIcon.ico" />
+      <Shortcut Id="SimmyDesktopShortcut" Name="Simmy" Description="Simmy — Gemini Free Tier Windows Desktop AI Assistant" Target="[INSTALLFOLDER]brain\python\pythonw.exe" Arguments="-I -B -m openskydive.win_host" WorkingDirectory="INSTALLFOLDER" Icon="SimmyIcon.ico" />
       <RemoveFolder Id="RemoveSimmyPrograms" On="uninstall" />
       <RegistryValue Root="HKCU" Key="Software\Simmy" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
     </Component>

@@ -1,34 +1,43 @@
 <#
 .SYNOPSIS
-  Launch the Simmy Windows desktop app cleanly with GEMINI_API_KEY loaded from
-  the Windows User/Machine environment if absent in the current shell.
+  Launch Simmy cleanly via signed pythonw.exe (-m openskydive.win_host) with
+  GEMINI_API_KEY loaded from the Windows User/Machine environment if absent.
 
 .DESCRIPTION
   1. Loads GEMINI_API_KEY (or GOOGLE_API_KEY fallback) from Windows User or
      Machine environment variables when not already set in the current process.
      Never prints or logs the key value.
-  2. Verifies dist\simmy-desktop.exe (or dist\openskydive-desktop.exe) exists.
-  3. Launches the Simmy desktop window cleanly. Pass -StartBrain to also manage
-     a local Gemini-only loopback brain from .venv when port 127.0.0.1:8765 is
-     not already listening, and shut it down when the desktop window closes.
+  2. Finds a 100% signed Python interpreter (repo .venv\Scripts\pythonw.exe or
+     the bundled MSI brain\python\pythonw.exe) so Windows 11 Smart App Control
+     never blocks startup.
+  3. Launches openskydive.win_host, which embeds the local Gemini-only brain on
+     127.0.0.1 and opens the Liquid-Glass floating UI inside signed Microsoft
+     Edge / Google Chrome app mode.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\scripts\launch-simmy.ps1
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File .\scripts\launch-simmy.ps1 -StartBrain
+  powershell -ExecutionPolicy Bypass -File .\scripts\launch-simmy.ps1 -Onboarding
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File .\scripts\launch-simmy.ps1 -OpenPanel settings -Wait
 #>
 param(
   [switch] $StartBrain,
-  [switch] $Wait
+  [switch] $Wait,
+  [switch] $Minimized,
+  [switch] $Onboarding,
+  [ValidateSet("", "onboarding", "settings", "palette", "chat")]
+  [string] $OpenPanel = "",
+  [int] $Port = 8765
 )
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$DistDir = Join-Path $RepoRoot "dist"
-$VenvPython = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+$SrcDir = Join-Path $RepoRoot "src"
 
 function Import-EnvVarFromWindows {
   param([Parameter(Mandatory = $true)] [string] $Name)
@@ -47,27 +56,6 @@ function Import-EnvVarFromWindows {
   return $null
 }
 
-function Test-LoopbackPort {
-  param(
-    [string] $HostAddress = "127.0.0.1",
-    [int] $Port = 8765,
-    [int] $TimeoutMs = 150
-  )
-  $Client = New-Object System.Net.Sockets.TcpClient
-  try {
-    $Async = $Client.BeginConnect($HostAddress, $Port, $null, $null)
-    if ($Async.AsyncWaitHandle.WaitOne($TimeoutMs, $false)) {
-      $Client.EndConnect($Async)
-      return $true
-    }
-    return $false
-  } catch {
-    return $false
-  } finally {
-    $Client.Dispose()
-  }
-}
-
 $GeminiScope = Import-EnvVarFromWindows -Name "GEMINI_API_KEY"
 if ($GeminiScope) {
   Write-Host "GEMINI_API_KEY: available ($GeminiScope environment; value hidden)."
@@ -81,75 +69,67 @@ if ($GeminiScope) {
   }
 }
 
-$Candidates = @(
-  (Join-Path $DistDir "simmy-desktop.exe"),
-  (Join-Path $DistDir "openskydive-desktop.exe")
-)
-$DesktopExe = $null
-foreach ($Candidate in $Candidates) {
-  if (Test-Path -LiteralPath $Candidate -PathType Leaf) {
-    $DesktopExe = $Candidate
-    break
+$VenvPythonW = Join-Path $RepoRoot ".venv\Scripts\pythonw.exe"
+$VenvPython = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+$InstalledPythonW = if ($env:LOCALAPPDATA) {
+  Join-Path $env:LOCALAPPDATA "Programs\Simmy\brain\python\pythonw.exe"
+} else {
+  ""
+}
+
+$PythonExe = $null
+$UseIsolated = $false
+if (Test-Path -LiteralPath $VenvPythonW -PathType Leaf) {
+  $PythonExe = $VenvPythonW
+} elseif ($InstalledPythonW -and (Test-Path -LiteralPath $InstalledPythonW -PathType Leaf)) {
+  $PythonExe = $InstalledPythonW
+  $UseIsolated = $true
+} elseif (Test-Path -LiteralPath $VenvPython -PathType Leaf) {
+  $PythonExe = $VenvPython
+} else {
+  $OnPath = Get-Command -Name "pythonw.exe" -ErrorAction SilentlyContinue
+  if ($OnPath) {
+    $PythonExe = $OnPath.Source
   }
 }
-if (-not $DesktopExe) {
+
+if (-not $PythonExe) {
   throw (
-    "Simmy desktop binary was not found in dist\ (checked dist\simmy-desktop.exe and dist\openskydive-desktop.exe).`n" +
-    "Build the native Windows release binaries and stage them into dist\:`n" +
-    "  cargo build --locked --release --manifest-path clients\Cargo.toml -p openskydive-windows --bin openskydive-windows -p openskydive-desktop --bin openskydive-desktop`n" +
-    "  New-Item -ItemType Directory -Force dist | Out-Null`n" +
-    "  Copy-Item clients\target\release\openskydive-desktop.exe dist\simmy-desktop.exe`n" +
-    "  Copy-Item clients\target\release\openskydive-windows.exe dist\openskydive-windows.exe"
+    "Signed Python interpreter not found (checked .venv\Scripts\pythonw.exe and " +
+    "%LocalAppData%\Programs\Simmy\brain\python\pythonw.exe). Run .\scripts\setup-simmy-windows.ps1 first."
   )
 }
 
-$WindowsClientExe = Join-Path (Split-Path -Parent $DesktopExe) "openskydive-windows.exe"
-if (-not (Test-Path -LiteralPath $WindowsClientExe -PathType Leaf)) {
-  Write-Warning "Sibling binary openskydive-windows.exe was not found beside $(Split-Path -Leaf $DesktopExe); running tasks requires it."
-}
-
-$BrainProc = $null
-if ($StartBrain -and -not (Test-LoopbackPort -Port 8765)) {
-  if (-not (Test-Path -LiteralPath $VenvPython -PathType Leaf)) {
-    throw ".venv\Scripts\python.exe was not found. Run .\scripts\setup-simmy-windows.ps1 first."
-  }
-  Write-Host "Starting local Gemini-only Simmy brain on ws://127.0.0.1:8765 ..."
-  $BrainArgs = @(
-    "-B", "-m", "openskydive.cli", "serve",
-    "--host", "127.0.0.1",
-    "--port", "8765",
-    "--provider", "gemini:gemini-3.5-flash-lite",
-    "--decider", "local",
-    "--stt", "gemini:gemini-3.5-flash-lite"
-  )
-  $BrainProc = Start-Process -FilePath $VenvPython -ArgumentList $BrainArgs -WorkingDirectory $RepoRoot -WindowStyle Hidden -PassThru
-  $Deadline = (Get-Date).AddSeconds(10)
-  while (-not (Test-LoopbackPort -Port 8765)) {
-    if ($BrainProc.HasExited) {
-      throw "Local brain exited early with code $($BrainProc.ExitCode). Run .\.venv\Scripts\python.exe -B -m openskydive.cli serve to inspect output."
-    }
-    if ((Get-Date) -gt $Deadline) {
-      try { Stop-Process -Id $BrainProc.Id -Force -ErrorAction SilentlyContinue } catch {}
-      throw "Timed out waiting for local brain on 127.0.0.1:8765."
-    }
-    Start-Sleep -Milliseconds 150
-  }
-}
-
-try {
-  Write-Host "Launching Simmy ($(Split-Path -Leaf $DesktopExe))..."
-  $DesktopProc = Start-Process -FilePath $DesktopExe -WorkingDirectory $RepoRoot -PassThru
-  if ($BrainProc -or $Wait) {
-    Wait-Process -Id $DesktopProc.Id
+if (-not $UseIsolated -and (Test-Path -LiteralPath $SrcDir -PathType Container)) {
+  $ExistingPyPath = [Environment]::GetEnvironmentVariable("PYTHONPATH", "Process")
+  if ([string]::IsNullOrWhiteSpace($ExistingPyPath)) {
+    [Environment]::SetEnvironmentVariable("PYTHONPATH", $SrcDir, "Process")
   } else {
-    Start-Sleep -Milliseconds 1200
-    if (-not (Test-LoopbackPort -Port 8765)) {
-      Write-Host 'Tip: if the desktop window shows "Brain not connected", run .\.venv\Scripts\python.exe -B -m openskydive.cli serve (or re-launch with .\scripts\launch-simmy.ps1 -StartBrain).'
-    }
+    [Environment]::SetEnvironmentVariable("PYTHONPATH", "$SrcDir;$ExistingPyPath", "Process")
   }
-} finally {
-  if ($BrainProc -and -not $BrainProc.HasExited) {
-    Write-Host "Stopping local Simmy brain..."
-    try { Stop-Process -Id $BrainProc.Id -Force -ErrorAction SilentlyContinue } catch {}
-  }
+}
+
+$HostArgs = @()
+if ($UseIsolated) {
+  $HostArgs += "-I"
+}
+$HostArgs += @("-B", "-m", "openskydive.win_host", "--port", "$Port")
+if ($Minimized) {
+  $HostArgs += "--minimized"
+}
+if ($Onboarding) {
+  $HostArgs += "--onboarding"
+}
+if (-not [string]::IsNullOrWhiteSpace($OpenPanel)) {
+  $HostArgs += @("--open-panel", $OpenPanel)
+}
+
+# Note: -StartBrain is accepted for compatibility; win_host embeds the local
+# Gemini-only brain in-process on 127.0.0.1:$Port automatically.
+$null = $StartBrain
+
+Write-Host "Launching Simmy via signed $(Split-Path -Leaf $PythonExe) (127.0.0.1:$Port)..."
+$Proc = Start-Process -FilePath $PythonExe -ArgumentList $HostArgs -WorkingDirectory $RepoRoot -PassThru
+if ($Wait) {
+  Wait-Process -Id $Proc.Id
 }
