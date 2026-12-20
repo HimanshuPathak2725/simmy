@@ -465,6 +465,10 @@ class Session:
                             {k: d[k] for k in ("display", "scale", "changed_rect", "region", "windows") if k in d}
                         )
             case "input.audio.end":
+                if self.live is not None:
+                    # User muted/paused microphone during a Live session: flush VAD buffer cleanly.
+                    await self.live.send_audio_end()
+                    return
                 if self.audio_overflow:
                     self.audio_overflow = False
                     self.audio.clear()
@@ -484,22 +488,82 @@ class Session:
                 self.audio.clear()
             case "input.text.append":
                 self.request_pointer = _point(d.get("pointer"))
+                text = d["text"]
+                if not isinstance(text, str):
+                    raise ValueError("invalid text")
                 replay = d.get("replay", False)
                 if not isinstance(replay, bool):
                     raise ValueError("invalid replay flag")
-                # Typed by the user, unless it is a History replay: a replayed
-                # title may be model text, so it never becomes a user task.
-                await self.start(d["text"], user=not replay)
+                if self.live is not None:
+                    if not text.strip():
+                        raise ValueError("empty task")
+                    if is_stop(text):
+                        await self.stop()
+                    else:
+                        if self.job is not None and not self.job.done():
+                            await self.stop(notify=False)
+                            if self.ring.newest() is not None:
+                                self.fresh_after = None
+                            await self.publish_tasks()
+                        await self.live.send_user_text(text)
+                elif self.turn_busy():
+                    if not text.strip():
+                        raise ValueError("empty task")
+                    if is_stop(text):
+                        await self.stop()
+                    else:
+                        prev_task = self.tasks.get(self.current) if self.current is not None else None
+                        prev_title = prev_task.title.splitlines()[0][:160] if prev_task else ""
+                        confirmed = list(self.planning.confirmed[-4:]) if self.planning is not None else []
+                        recent = "; ".join(confirmed)[:240] if confirmed else "nothing yet"
+                        await self.stop(notify=False)
+                        if self.ring.newest() is not None:
+                            self.fresh_after = None
+                        steered = (
+                            f"{text}\n(Steered while running: {prev_title}; already done: {recent})"
+                            if prev_title
+                            else text
+                        )
+                        await self.start(steered, user=not replay)
+                else:
+                    # Typed by the user, unless it is a History replay: a replayed
+                    # title may be model text, so it never becomes a user task.
+                    await self.start(text, user=not replay)
             case "client.state":
                 held = d.get("held", [])
                 if not isinstance(held, list) or not all(isinstance(k, str) for k in held):
                     raise ValueError("invalid held keys")
-                self.state.update(d)
+                if "target_app" in d:
+                    target = d["target_app"]
+                    if target is not None and not (
+                        isinstance(target, str) and len(target) <= 256 and target.isprintable()
+                    ):
+                        raise ValueError("invalid target_app")
+                if "mode" in d and not isinstance(d["mode"], str):
+                    raise ValueError("invalid mode")
+                self.state.update({k: v for k, v in d.items() if k not in ("mode", "target_app")})
                 if "drive_consent" in d:
                     self.consent = d["drive_consent"] is True
                     if not self.consent and self.mode == "drive":
                         await self.stop()
                         self.mode = "dry-run"
+                if "mode" in d:
+                    new_mode = d["mode"]
+                    self.validate_mode(new_mode)
+                    if new_mode != self.mode:
+                        if self.turn_busy():
+                            await self.stop()
+                        self.mode = new_mode
+                if "target_app" in d:
+                    target = d["target_app"]
+                    new_target = target if isinstance(target, str) and target.strip() else None
+                    if new_target != self.target_app:
+                        self.target_app = new_target
+                        self.ax_windows = []
+                        self.ax_frame = None
+                        self.elements = ElementStore()
+                        if self.live is not None:
+                            self.live.resolver.elements = self.elements if self.target_app and not self.local else None
             case "computer.command.results":
                 for r in d["results"]:
                     if r["cmd_id"] == getattr(self, "cmd_id", None):
@@ -518,6 +582,8 @@ class Session:
                 self.memory = text.strip()
                 if not self.memory:  # Memory turned off or cleared: forget the earlier tasks too
                     self._history.clear()
+                if self.live is not None:
+                    await self.live.update_instructions(self.memory)
             case "answer.insert":
                 await self.insert_answer(d.get("text"))
             case "draw.event":
@@ -654,7 +720,7 @@ class Session:
         if planning and self.draw_notes:
             b.hints.extend(self.draw_notes)
             self.draw_notes = []
-        state_hint = {k: v for k, v in self.state.items() if k != "drive_consent"}
+        state_hint = {k: v for k, v in self.state.items() if k not in ("drive_consent", "mode", "target_app")}
         if state_hint:
             b.hints.append("Client state (untrusted): " + json.dumps(state_hint)[:1024])
         if planning and self.memory:
@@ -905,14 +971,17 @@ class Session:
         ax = self.ax_query if "ax.query" in self.capabilities else None
         decider = get_decider(cfg.decider, cfg)
         elements = self.elements if self.target_app and not self.local else None
-        resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider, elements=elements)
-        agent = LiveAgent(self, backend, resolver, decider)
+        chooser = None if getattr(decider, "name", "") == "local" else decider
+        resolver = Resolver(ax, grounder, self.ring.newest, chooser=chooser, elements=elements)
+        agent = LiveAgent(self, backend, resolver, decider, custom_instructions=self.memory)
         try:
             await agent.start()
-        except Exception:
+        except Exception as exc:
             await backend.close()
-            await self.emit("live.state", on=False, provider=backend.name, error="cannot start the live session")
-            raise ValueError("live session failed to start") from None
+            raw = redact(str(exc))
+            err_msg = raw if "free tier" in raw.lower() else "cannot start the live session"
+            await self.emit("live.state", on=False, provider=backend.name, error=err_msg)
+            raise ValueError(err_msg if "free tier" in raw.lower() else "live session failed to start") from None
         self.live = agent
         self.audio.clear()
         self.audio_overflow = False
@@ -928,7 +997,17 @@ class Session:
         finally:
             # A replacement may have started while the old backend was closing.
             if notify and self.live is None:
-                detail = {"error": "live session closed"} if disconnected else {}
+                if disconnected:
+                    last_err = agent.metrics.errors[-1] if agent.metrics.errors else ""
+                    low = last_err.lower()
+                    err = (
+                        last_err
+                        if ("free tier" in low or "resource_exhausted" in low or "429" in last_err)
+                        else "live session closed"
+                    )
+                    detail = {"error": err}
+                else:
+                    detail = {}
                 await self.emit("live.state", on=False, provider=agent.backend.name, **detail)
 
     async def ax_query(self):

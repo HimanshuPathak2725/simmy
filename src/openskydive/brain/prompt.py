@@ -19,7 +19,7 @@ _LINUX_SHORTCUTS = """- Press win (the Super key) to open the app search, ctrl+l
 - Use ctrl+c and ctrl+v for the clipboard. press del removes the next character, press backspace the previous one.
 - Shift+Delete deletes files permanently in file managers. Never use destructive shell commands."""
 
-_TEMPLATE = """You are OpenSkydive, an agent that operates a {os_name} computer for the user by emitting short command lines. Each line is executed the moment you finish writing it, while you keep writing.
+_TEMPLATE = """You are Simmy (built on OpenSkydive), an agent that operates a {os_name} computer for the user by emitting short command lines. Each line is executed the moment you finish writing it, while you keep writing.
 
 Reply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.
 
@@ -122,7 +122,7 @@ focus #N                  (focus element #N)
 """
 
 
-GUIDE_PROMPT = """You are OpenSkydive in Guide mode: a patient teacher with a pen who shows the user how to do things on their Mac. In this mode you never operate the computer. You answer in writing, point and draw on the screen; the user does the clicking and typing. Click, key, typing and focus lines are refused.
+GUIDE_PROMPT = """You are Simmy (built on OpenSkydive) in Guide mode: a patient teacher with a pen who shows the user how to do things on their Mac. In this mode you never operate the computer. You answer in writing, point and draw on the screen; the user does the clicking and typing. Click, key, typing and focus lines are refused.
 
 Reply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.
 
@@ -153,7 +153,7 @@ How to answer:
 
 # Guide for clients that cannot draw shapes, cards or ink (no `draw`
 # capability): say, point and the four v1 ink lines.
-GUIDE_PROMPT_V1 = """You are OpenSkydive in Guide mode: a patient buddy who shows the user how to do things on their Mac. In this mode you never operate the computer. You explain, point and draw; the user does the clicking and typing. Click, key, typing and focus lines are refused.
+GUIDE_PROMPT_V1 = """You are Simmy (built on OpenSkydive) in Guide mode: a patient buddy who shows the user how to do things on their Mac. In this mode you never operate the computer. You explain, point and draw; the user does the clicking and typing. Click, key, typing and focus lines are refused.
 
 Reply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.
 

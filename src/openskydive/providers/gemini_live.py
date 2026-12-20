@@ -80,6 +80,11 @@ class LiveSessionConfig:
     media_resolution: str | None = None
     thinking_level: str | None = None
     proactive_video: bool = False
+    # Optional explicit tool declaration behavior ("BLOCKING" or "NON_BLOCKING").
+    # On gemini-3.8-live / gemini-4-live / gemini-live-1, NON_BLOCKING is server
+    # default; setting "BLOCKING" makes computer-use tool calls synchronous so
+    # the model reliably observes post-action screenshots before speaking.
+    tool_behavior: str | None = None
     max_reconnects: int = 3
     recv_timeout_s: float = DEFAULT_RECV_TIMEOUT_S
 
@@ -106,7 +111,9 @@ def build_setup_message(
         gen_cfg["maxOutputTokens"] = max_tokens
     if cfg.media_resolution:
         gen_cfg["mediaResolution"] = cfg.media_resolution
-    if cfg.thinking_level:
+    model_bare = model.removeprefix("models/")
+    is_38_live = model_bare == "gemini-3.8-live"
+    if cfg.thinking_level and not is_38_live:
         gen_cfg["thinkingConfig"] = {"thinkingLevel": cfg.thinking_level}
 
     setup: dict[str, Any] = {
@@ -117,7 +124,12 @@ def build_setup_message(
         setup["systemInstruction"] = {"parts": [{"text": system_instruction}]}
     if tools:
         # Deeper thinking on gemini-4-live (LOW/MEDIUM/HIGH) requires NON_BLOCKING declarations.
-        non_blocking = bool(cfg.thinking_level and cfg.thinking_level.strip().upper() in {"LOW", "MEDIUM", "HIGH"})
+        non_blocking = bool(
+            cfg.thinking_level
+            and not is_38_live
+            and cfg.thinking_level.strip().upper() in {"LOW", "MEDIUM", "HIGH"}
+        )
+        behavior = "NON_BLOCKING" if non_blocking else cfg.tool_behavior
         setup["tools"] = [
             {
                 "functionDeclarations": [
@@ -125,7 +137,7 @@ def build_setup_message(
                         "name": t.name,
                         "description": t.description,
                         **({"parameters": t.parameters} if t.parameters else {}),
-                        **({"behavior": "NON_BLOCKING"} if non_blocking else {}),
+                        **({"behavior": behavior} if behavior else {}),
                     }
                     for t in tools
                 ]
@@ -166,7 +178,7 @@ def build_setup_message(
             resumption["handle"] = resumption_handle
         setup["sessionResumption"] = resumption
 
-    if cfg.proactive_video:
+    if cfg.proactive_video and not is_38_live:
         setup["proactivity"] = {"proactiveAudio": True, "proactiveVideo": True}
 
     return {"setup": setup}
@@ -731,8 +743,13 @@ class GeminiLiveProvider:
 
 
 def create(model: str, config: Any) -> GeminiLiveProvider:
+    from ..config import ensure_gemini_base_url
+
+    base = config.base_url("gemini") or DEFAULT_BASE_URL
+    if getattr(config, "gemini_only", False):
+        ensure_gemini_base_url(base)
     return GeminiLiveProvider(
         model=model or DEFAULT_MODEL,
         api_key=config.api_key("gemini"),
-        base_url=config.base_url("gemini") or DEFAULT_BASE_URL,
+        base_url=base,
     )

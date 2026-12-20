@@ -28,7 +28,7 @@ from typing import Protocol
 
 import httpx
 
-from ..config import Config, split_spec
+from ..config import Config, ensure_gemini_base_url, split_spec
 from ..providers._http import _safe_error_text, client
 from .local_speech import LocalTranscription, is_local
 
@@ -187,6 +187,11 @@ class GeminiTranscription:
             timeout=httpx.Timeout(30.0),
         )
         self.last_ms = (time.perf_counter() - t0) * 1000
+        if resp.status_code == 429:
+            raise RuntimeError(
+                "Gemini Free Tier rate limit or quota reached during voice transcription (HTTP 429). "
+                "Simmy stopped instead of switching providers. Wait a moment and try again."
+            )
         if resp.status_code >= 400:
             raise RuntimeError(f"STT HTTP {resp.status_code}: {_safe_error_text(resp.content, 200)}")
         parts = [
@@ -358,6 +363,11 @@ def voice_stays_local(config: Config) -> bool:
 def make_stt(spec: str, config: Config) -> STT:
     vendor, model = split_spec(spec)
     language = getattr(config, "stt_language", "")
+    if getattr(config, "gemini_only", False) and vendor not in {"gemini", "fake"}:
+        raise ValueError(
+            f"Simmy uses Google Gemini for optional voice transcription (gemini:gemini-3.5-flash-lite); "
+            f"STT backend {spec!r} is disabled (no local speech models or non-Gemini providers)."
+        )
     if vendor == "fake":
         return FakeSTT(model)
     if is_local(spec):
@@ -369,5 +379,8 @@ def make_stt(spec: str, config: Config) -> STT:
     if vendor == "deepseek":
         return DeepSeekTranscription(config.api_key("deepseek"), config.base_url("deepseek"))
     if vendor == "gemini":
-        return GeminiTranscription(model, config.api_key("gemini"), config.base_url("gemini"), language)
+        base = config.base_url("gemini")
+        if getattr(config, "gemini_only", False):
+            ensure_gemini_base_url(base)
+        return GeminiTranscription(model, config.api_key("gemini"), base, language)
     raise ValueError(f"unknown STT {spec!r}")

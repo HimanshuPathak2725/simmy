@@ -18,10 +18,16 @@ from .config import Config, ConfigError, load_config, split_spec
 DEFAULT_PING_MODELS = {
     "openai": "openai:gpt-6-luna",
     "anthropic": "anthropic:claude-haiku-5-5",
-    "gemini": "gemini:gemini-3.1-flash-lite",
+    "gemini": "gemini:gemini-3.5-flash-lite",
     "openrouter": "openrouter:google/gemini-3.1-flash-lite",
     "deepseek": "deepseek:deepseek-flash",
 }
+
+GEMINI_PRIVACY_DISCLOSURE = (
+    "Privacy notice: Simmy sends screenshots (and optional voice audio) only to Google Gemini "
+    "(https://generativelanguage.googleapis.com) using GEMINI_API_KEY. Google Gemini API Free Tier "
+    "data may be used by Google to improve its products. Password fields are never read."
+)
 
 
 # --------------------------------------------------------------------- helpers
@@ -399,11 +405,23 @@ def doctor_fixes(
             f"open 'x-apple.systempreferences:com.apple.preference.security?{pane}'"
         )
     vendor, _ = split_spec(cfg.provider)
+    if getattr(cfg, "gemini_only", False):
+        if vendor not in {"gemini", "google", "gemini-live", "gemini-computer-use", "fake"}:
+            fixes.append(
+                f"Simmy is locked to Google Gemini Free Tier (gemini:*). Change provider from {cfg.provider!r} "
+                "to gemini:gemini-3.5-flash-lite."
+            )
+        elif vendor != "fake" and "gemini" not in key_vendors and not _vendor_has_key(cfg, cfg.provider):
+            fixes.append(
+                "GEMINI_API_KEY is not set. Set GEMINI_API_KEY to a Google AI Studio Free Tier key "
+                "(strictly ₹0, no billing required), or run an offline dry run with --provider fake:demo."
+            )
+        return fixes
     usable = bool(key_vendors) or bool(local_up)
     if not usable and sys.platform == "win32":
         fixes.append(
-            "No model is reachable. Set $env:OPENROUTER_API_KEY in PowerShell or start Ollama. "
-            "For an offline demo run openskydive run --provider fake:demo --text hi"
+            "No model is reachable. Set $env:GEMINI_API_KEY in PowerShell. "
+            "For an offline demo run simmy run --provider fake:demo --text hi"
         )
     elif not usable:
         fixes.append(
@@ -562,7 +580,7 @@ def _port_open(host: str, port: int) -> bool:
 
 def cmd_doctor(args) -> int:
     cfg = _config_from_args(args)
-    print(f"openskydive {__version__} doctor\n")
+    print(f"Simmy (openskydive {__version__}) doctor\n")
     print("Permissions (granted to the app that runs this terminal):")
     perms = _perm_checks()
     for name, status, why in perms:
@@ -587,46 +605,62 @@ def cmd_doctor(args) -> int:
         print(f"  cursor at ({cx:.0f},{cy:.0f})")
     except Exception as exc:
         print(f"\nDisplays: error {exc}")
+    gemini_only = getattr(cfg, "gemini_only", False)
     print("\nProvider keys (env var names only, values never printed):")
-    for vendor in (
-        "openai",
-        "anthropic",
-        "gemini",
-        "openrouter",
-        "deepseek",
-        "vercel",
-        "openai-compatible",
-        "typesafe",
-        "deepgram",
-    ):
+    vendors = (
+        ("gemini",)
+        if gemini_only
+        else (
+            "openai",
+            "anthropic",
+            "gemini",
+            "openrouter",
+            "deepseek",
+            "vercel",
+            "openai-compatible",
+            "typesafe",
+            "deepgram",
+        )
+    )
+    for vendor in vendors:
         src = cfg.api_key_source(vendor)
         status = f"found in ${src}" if src else "missing (" + " | ".join(cfg.key_envs.get(vendor, [])) + ")"
         print(f"  {vendor:<18} {status}")
-    print("\nLocal OpenAI-compatible servers:")
-    local = asyncio.run(_local_servers(cfg))
-    for vendor, status in local:
-        print(f"  {vendor:<18} {status}")
+    local: list[tuple[str, str]] = []
+    if not gemini_only:
+        print("\nLocal OpenAI-compatible servers:")
+        local = asyncio.run(_local_servers(cfg))
+        for vendor, status in local:
+            print(f"  {vendor:<18} {status}")
+    else:
+        print("\nProvider policy: Google Gemini Free Tier ONLY (decider=local, no paid fallback, no local AI weights)")
+        print(f"  {GEMINI_PRIVACY_DISCLOSURE}")
     print(f"\nConfigured: provider={cfg.provider} decider={cfg.decider} stt={cfg.stt}")
     selection = (None, None) if sys.platform == "win32" else app_selection()
     for line in selected_key_report(cfg, *selection):
         print(line)
     brain_up = _port_open("127.0.0.1", 8765)
     if sys.platform == "win32":
-        how = "start with openskydive serve"
+        how = "start with simmy serve"
     else:
         how = "OpenSkydive.app starts one by itself; by hand: openskydive serve"
     print("Brain on 127.0.0.1:8765: " + ("running" if brain_up else f"not running ({how})"))
     if args.ping:
-        print("\nPing (tiny text request, a fraction of a cent each):")
-        specs = args.ping_spec or [s for v, s in DEFAULT_PING_MODELS.items() if cfg.api_key(v)]
+        print("\nPing (tiny text request, Free Tier):")
+        ping_map = {"gemini": DEFAULT_PING_MODELS["gemini"]} if gemini_only else DEFAULT_PING_MODELS
+        specs = args.ping_spec or [s for v, s in ping_map.items() if cfg.api_key(v)]
         for spec in specs:
             print(f"  {spec:<40} {asyncio.run(_ping(spec, cfg))}")
     point_line, point_fix = pointer_check(cfg)
     print(f"Pointer lane: {point_line}")
     voice_line, voice_fix = voice_check(cfg)
     print(f"Voice (speech-to-text): {voice_line}")
-    plan_line, plan_fix = chatgpt_plan_check(cfg)
-    print(f"ChatGPT plan: {plan_line}")
+    plan_fix = None
+    if not gemini_only:
+        plan_line, plan_fix = chatgpt_plan_check(cfg)
+        print(f"ChatGPT plan: {plan_line}")
+    else:
+        plan_line = ""
     keys = {vendor for vendor in KEY_ENV_FOR if cfg.has_api_key(vendor)}
     up = _local_up(local)
     if "signed in with ChatGPT" in plan_line:
@@ -642,7 +676,7 @@ def cmd_doctor(args) -> int:
     for note in doctor_notes(cfg):
         print(f"\nNote: {note}")
     if not fixes:
-        print('\nAll good. Try a safe dry run: openskydive run --text "open the Downloads folder"')
+        print('\nAll good. Try a safe dry run: simmy run --text "describe what is on screen"')
     else:
         print(f"\nTo fix ({len(fixes)}):")
         for i, fix in enumerate(fixes, 1):
@@ -673,7 +707,9 @@ async def _run_async(args, cfg: Config) -> int:
     out = Printer(clock)
     tele = Telemetry(cfg.runs_dir, clock)
     mode = "LIVE" if live else "dry-run (nothing is injected)"
-    out(f"openskydive {__version__} | mode={mode} | session {tele.session_id}")
+    out(f"Simmy (openskydive {__version__}) | mode={mode} | session {tele.session_id}")
+    if _key_vendor(cfg.provider) == "gemini":
+        out(GEMINI_PRIVACY_DISCLOSURE)
 
     provider = get_provider(cfg.provider, cfg)
     decider_spec = cfg.decider
@@ -968,6 +1004,11 @@ async def _voice_start(args, cfg: Config, decider, brain, out):
 
 def cmd_run(args) -> int:
     cfg = _config_from_args(args)
+    if getattr(args, "voice_model", None) and getattr(cfg, "gemini_only", False):
+        raise SystemExit(
+            "Local speech models (--voice-model) are disabled in Simmy. "
+            "Use Gemini audio transcription (--stt gemini:gemini-3.5-flash-lite) instead."
+        )
     if getattr(args, "voice_loop", False) or getattr(args, "voice_model", None):
         if sys.platform != "win32" or not args.live or not (args.voice or args.voice_file):
             raise SystemExit("--voice-loop and --voice-model require Windows live voice mode")
@@ -1338,7 +1379,8 @@ def serve_notes(cfg: Config) -> list[str]:
         notes.append(f"safety checker {cfg.decider} has no key, using the offline 'local' checker")
         cfg.decider = "local"
     if (
-        not _vendor_has_key(cfg, cfg.stt)
+        not getattr(cfg, "gemini_only", False)
+        and not _vendor_has_key(cfg, cfg.stt)
         and not is_local(cfg.stt)
         and _key_vendor(cfg.provider) == "deepseek"
         and _vendor_has_key(cfg, cfg.provider)
@@ -1388,6 +1430,8 @@ def serve_notes(cfg: Config) -> list[str]:
             notes.append(f"speech-to-text {cfg.stt} is refused: {exc}")
     if cfg.stt_language:
         notes.append(f"spoken language: {language_name(cfg.stt_language)} ({cfg.stt_language})")
+    if getattr(cfg, "gemini_only", False):
+        notes.append(GEMINI_PRIVACY_DISCLOSURE)
     return notes
 
 
@@ -1486,6 +1530,14 @@ def cmd_speech_model(args) -> int:
     from .audio import local_speech
 
     action = args.speech_action
+    cfg = load_config()
+    if getattr(cfg, "gemini_only", False) and action == "install":
+        print(
+            "error Local speech model downloads are disabled in Simmy (zero local AI weights policy). "
+            "Use Gemini audio transcription (stt = 'gemini:gemini-3.5-flash-lite') instead.",
+            flush=True,
+        )
+        return 2
     if action == "status":
         if not local_speech.python_supported():
             print("unavailable", flush=True)

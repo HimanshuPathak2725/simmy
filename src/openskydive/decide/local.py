@@ -25,7 +25,7 @@ MILD = re.compile(r"\b(save|download|install|accept|allow|share|invite|reply|for
 IMPERATIVE = re.compile(
     r"\b(open|search|click|go to|find|show|type|scroll|close|play|send|write|move|start|stop|"
     r"launch|press|select|switch|create|draft|summarize|copy|paste|undo|cancel|"
-    r"can you|could you|please|help me|let'?s|openskydive)\b",
+    r"can you|could you|please|help me|let'?s|openskydive|simmy)\b",
     re.I,
 )
 

@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from typing import AsyncIterator, Sequence
 
+from ..config import ensure_gemini_base_url
 from ._http import sse_json
-from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
+from .base import Frame, Message, ProviderError, RateLimitError, StreamTiming, ToolSpec
+
+MAX_TRANSIENT_429_WAIT_S = 8.0
 
 
 def default_thinking(model: str) -> dict | None:
@@ -83,6 +87,7 @@ class GeminiProvider:
             raise ProviderError("no Gemini API key (set GEMINI_API_KEY)")
         url = f"{self.base_url}/models/{self.model}:streamGenerateContent?alt=sse"
         headers = {"x-goog-api-key": self._key, "content-type": "application/json"}
+        retried_429 = False
         while True:
             self.timing = StreamTiming()
             payload = build_payload(messages, images, max_tokens, self.thinking)
@@ -92,7 +97,14 @@ class GeminiProvider:
                     url, headers=headers, payload=payload, timing=self.timing, base_url=self.base_url
                 ):
                     if "error" in ev:
-                        raise ProviderError(f"Gemini error: {ev['error'].get('status', 'unknown')}")
+                        status = str(ev["error"].get("status", "unknown"))
+                        if status == "RESOURCE_EXHAUSTED":
+                            raise RateLimitError(
+                                "Google Gemini Free Tier quota exhausted or rate-limited (RESOURCE_EXHAUSTED). "
+                                "Simmy stopped rather than switching to a paid provider. Wait for your Free Tier quota to reset and retry.",
+                                quota_exhausted=True,
+                            )
+                        raise ProviderError(f"Gemini error: {status}")
                     for cand in ev.get("candidates", []):
                         for part in cand.get("content", {}).get("parts", []):
                             text = part.get("text")
@@ -104,6 +116,26 @@ class GeminiProvider:
                     if usage:
                         self.timing.input_tokens = usage.get("promptTokenCount")
                         self.timing.output_tokens = usage.get("candidatesTokenCount")
+            except RateLimitError as exc:
+                # Retry at most once for a short transient per-minute rate limit;
+                # stop immediately if Free Tier quota is exhausted or wait is long.
+                if (
+                    not yielded
+                    and not retried_429
+                    and not exc.quota_exhausted
+                    and exc.retry_after_s is not None
+                    and exc.retry_after_s <= MAX_TRANSIENT_429_WAIT_S
+                ):
+                    retried_429 = True
+                    await asyncio.sleep(max(0.1, exc.retry_after_s))
+                    continue
+                raise RateLimitError(
+                    "Google Gemini Free Tier rate limit or quota reached (HTTP 429). "
+                    "Simmy stopped instead of falling back to any paid provider. "
+                    "Wait a moment or check your Google AI Studio Free Tier quota before retrying.",
+                    retry_after_s=exc.retry_after_s,
+                    quota_exhausted=exc.quota_exhausted,
+                ) from None
             except ProviderError as exc:
                 # Some models reject a thinking setting with HTTP 400; drop it once and retry.
                 if self.thinking and not yielded and "HTTP 400" in str(exc):
@@ -115,4 +147,7 @@ class GeminiProvider:
 
 
 def create(model: str, config) -> GeminiProvider:
-    return GeminiProvider(model, config.api_key("gemini"), config.base_url("gemini"))
+    base = config.base_url("gemini")
+    if getattr(config, "gemini_only", False):
+        ensure_gemini_base_url(base)
+    return GeminiProvider(model, config.api_key("gemini"), base)

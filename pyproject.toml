@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "openskydive"
 version = "0.1.5"
-description = "Open-source, model-agnostic voice-and-screen computer-use agent for macOS, with an experimental Windows CLI"
+description = "Simmy — open-source, Gemini-only Windows desktop AI assistant built on OpenSkydive"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
@@ -99,6 +99,7 @@ dev = ["pytest==9.2.0", "iniconfig==2.3.1", "packaging==26.4", "pluggy==1.7.0", 
 
 [project.scripts]
 openskydive = "openskydive.cli:main"
+simmy = "openskydive.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

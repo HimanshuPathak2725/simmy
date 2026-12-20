@@ -91,8 +91,35 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         "stt",
         "live_provider",
         "grounder",
+        "gemini_only",
     }
 )
+
+GEMINI_API_HOSTS = frozenset({"generativelanguage.googleapis.com"})
+PERMITTED_GEMINI_PLANNER_MODELS = (
+    "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.1-flash-lite",
+)
+PERMITTED_GEMINI_LIVE_MODELS = (
+    "gemini-3.8-live",
+    "gemini-4-live",
+    "gemini-live-1",
+    "gemini-3.1-flash-live-preview",
+    "gemini-2.5-flash-native-audio-latest",
+)
+
+
+def ensure_gemini_base_url(url: str) -> None:
+    """In Gemini-only mode, allow only Google's official HTTPS Gemini API host."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "https" or host not in GEMINI_API_HOSTS:
+        raise ValueError(
+            "Simmy (Gemini-only mode) only allows Google's official HTTPS endpoint "
+            "(https://generativelanguage.googleapis.com); third-party gateways are refused"
+        )
 
 
 def _is_loopback(host: str | None) -> bool:
@@ -133,17 +160,20 @@ def check_base_url(vendor: str, url: str) -> None:
 
 @dataclass
 class Config:
-    provider: str = "openrouter:google/gemini-3.1-flash-lite"
-    decider: str = "openai:gpt-6-luna"
+    provider: str = "gemini:gemini-3.5-flash-lite"
+    decider: str = "local"
     dry_run: bool = True
+    # Simmy policy: Google Gemini Free Tier only, deterministic local safety
+    # checks (decider=local), zero non-Gemini fallback or local AI weights.
+    gemini_only: bool = True
 
-    # capture
+    # capture (lightweight defaults for thin-and-light Windows laptops)
     max_edge: int = 1280
-    fps: float = 4.0
-    jpeg_quality: int = 70
+    fps: float = 2.0
+    jpeg_quality: int = 65
     change_threshold: float = 1.5  # mean abs diff (0..255) on a small gray thumbnail
-    heartbeat_s: float = 2.0  # keep a frame at least this often even if unchanged
-    ring_size: int = 8
+    heartbeat_s: float = 2.5  # keep a frame at least this often even if unchanged
+    ring_size: int = 4
     display: int = 0  # 0 = display under the cursor, else CGDirectDisplayID index (1-based)
     exclude_bundle_ids: list[str] = field(default_factory=list)
 
@@ -180,16 +210,16 @@ class Config:
     dexter_allow_cleartext: bool = False
 
     # voice
-    stt: str = "openai:gpt-4o-mini-transcribe"  # "whisper-local" keeps the audio on this Mac
+    stt: str = "gemini:gemini-3.5-flash-lite"  # Gemini audio transcription; no local speech model download
     # Spoken language as an ISO 639-1 code ("es", "fr", "pt-BR" -> "pt"); ""
     # = detect. Sent to the transcription call and named in the planner prompt.
     stt_language: str = ""
     partial_every_s: float = 1.0
 
-    # live mode (README: Live mode)
-    live_provider: str = "gemini-live:gemini-4-live"
-    grounder: str = "gemini-computer-use:gemini-3.5-flash-lite"  # "" = AX only
-    live_silence_ms: int = 300  # end-of-speech silence before the live model answers
+    # live mode (README: Live mode) — primary real-time audiovisual engine
+    live_provider: str = "gemini-live:gemini-3.8-live"
+    grounder: str = "gemini:gemini-3.5-flash-lite"  # visual pixel fallback when Windows UIA misses
+    live_silence_ms: int = 550  # end-of-speech silence before the live model answers (Google docs: 500-800ms)
 
     # ChatGPT plan (provider "chatgpt:"): runs the user's own Codex CLI. Off
     # unless that provider is picked. "" = find a trusted `codex` in the usual
