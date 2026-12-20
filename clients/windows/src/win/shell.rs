@@ -23,8 +23,9 @@ use windows::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM,
 };
 use windows::Win32::Graphics::Dwm::{
-    DWM_WINDOW_CORNER_PREFERENCE, DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
-    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+    DWM_SYSTEMBACKDROP_TYPE, DWM_WINDOW_CORNER_PREFERENCE, DWMSBT_TRANSIENTWINDOW, DWMWA_BORDER_COLOR,
+    DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject,
@@ -574,23 +575,15 @@ pub fn exclude_hwnd_from_capture(raw_hwnd: isize) -> bool {
     unsafe { SetWindowDisplayAffinity(HWND(raw_hwnd as *mut c_void), WDA_EXCLUDEFROMCAPTURE).is_ok() }
 }
 
-/// Apply native Windows 11 DWM rounded corners (with native floating drop shadow),
-/// immersive dark/light mode, and a subtle monochrome border to Simmy's window.
-/// Errors are ignored gracefully on older Windows builds.
+/// Apply modern Windows 11 DWM Acrylic frosted glass backdrop, smooth rounded corners
+/// (with native floating drop shadow), immersive dark/light mode, and a subtle specular
+/// monochrome border to Simmy's floating window. Errors are ignored gracefully on older builds.
 pub fn apply_luxury_window_chrome(hwnd: isize, dark: bool) {
     if hwnd == 0 {
         return;
     }
     unsafe {
         let h = HWND(hwnd as *mut c_void);
-
-        let corner: DWM_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND;
-        let _ = DwmSetWindowAttribute(
-            h,
-            DWMWA_WINDOW_CORNER_PREFERENCE,
-            &corner as *const DWM_WINDOW_CORNER_PREFERENCE as *const c_void,
-            size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
-        );
 
         let dark_mode = BOOL(if dark { 1 } else { 0 });
         let _ = DwmSetWindowAttribute(
@@ -600,8 +593,25 @@ pub fn apply_luxury_window_chrome(hwnd: isize, dark: bool) {
             size_of::<BOOL>() as u32,
         );
 
-        // Win32 COLORREF (0x00BBGGRR) subtle monochrome frame border.
-        let border_color: u32 = if dark { 0x002E2E2B } else { 0x00DCDCD8 };
+        let corner: DWM_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(
+            h,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corner as *const DWM_WINDOW_CORNER_PREFERENCE as *const c_void,
+            size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
+        );
+
+        // True Windows 11 desktop Acrylic frosted glass blur behind floating UI.
+        let backdrop: DWM_SYSTEMBACKDROP_TYPE = DWMSBT_TRANSIENTWINDOW;
+        let _ = DwmSetWindowAttribute(
+            h,
+            DWMWA_SYSTEMBACKDROP_TYPE,
+            &backdrop as *const DWM_SYSTEMBACKDROP_TYPE as *const c_void,
+            size_of::<DWM_SYSTEMBACKDROP_TYPE>() as u32,
+        );
+
+        // Subtle luminous monochrome glass rim (Win32 COLORREF 0x00BBGGRR).
+        let border_color: u32 = if dark { 0x00424246 } else { 0x00D4D4DA };
         let _ = DwmSetWindowAttribute(
             h,
             DWMWA_BORDER_COLOR,

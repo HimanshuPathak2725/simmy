@@ -27,7 +27,7 @@ mod windows_app {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
-    use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, vec2};
+    use eframe::egui::{self, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, vec2};
     use openskydive_client_core::draw::{OverlayItem, OverlayOp, OverlayShape};
     use openskydive_client_core::plan::ActionSpeed;
     use openskydive_client_core::protocol::Mode;
@@ -45,10 +45,11 @@ mod windows_app {
         self, FocusPolicy, PERMITTED_LIVE_MODELS, PERMITTED_PLANNER_MODELS, SimmySettings, ThemeMode,
     };
     use crate::ui_kit::{
-        BotMood, Palette, action_status_pill, apply_luxury_theme, cooldown_pill, ghost_pill_button, hairline,
-        icon_button, inset_card, install_luxury_fonts, mac_segmented, mac_toggle, paint_chat_icon, paint_close_icon,
-        paint_mic_icon, paint_minus_icon, paint_simmy_bot, paint_sliders_icon, paint_stop_icon, paint_waveform,
-        palette_command_row, primary_pill_button, semibold, setting_row, simmy_viewport_icon,
+        BotMood, Palette, action_status_pill, apply_luxury_theme, chat_bubble, cooldown_pill, ghost_pill_button,
+        hairline, icon_button, inset_card, install_luxury_fonts, mac_segmented, mac_toggle, paint_chat_icon,
+        paint_close_icon, paint_glass_sheen, paint_keycap, paint_mic_icon, paint_minus_icon, paint_simmy_bot,
+        paint_sliders_icon, paint_stop_icon, paint_waveform, palette_command_row, primary_pill_button, semibold,
+        setting_row, simmy_viewport_icon,
     };
     use crate::worker::{
         AgentState, SessionParams, SessionWorker, WorkerCmd, WorkerEvent, submit_confirm_reply,
@@ -58,9 +59,9 @@ mod windows_app {
     const BAR_WIDTH: f32 = 640.0;
     const BAR_HEIGHT_IDLE: f32 = 58.0;
     const BAR_HEIGHT_SUBTITLE: f32 = 86.0;
-    const PALETTE_HEIGHT: f32 = 278.0;
-    const DRAWER_HEIGHT: f32 = 360.0;
-    const SETTINGS_HEIGHT: f32 = 528.0;
+    const PALETTE_HEIGHT: f32 = 316.0;
+    const DRAWER_HEIGHT: f32 = 380.0;
+    const SETTINGS_HEIGHT: f32 = 534.0;
     const ONBOARDING_HEIGHT: f32 = 442.0;
     const MODAL_HEIGHT: f32 = 310.0;
     const BRAIN_URL: &str = "ws://127.0.0.1:8765/v1/session";
@@ -174,15 +175,18 @@ mod windows_app {
         let overlay_host = OverlayHost::start().ok();
         let overlay_handle = overlay_host.as_ref().map(|h| h.handle());
 
+        let initial_palette = initial_panel_arg.as_deref() == Some("palette");
         let initial_panel = match initial_panel_arg.as_deref() {
             Some("settings") => ActivePanel::Settings,
             Some("chat") => ActivePanel::Conversation,
             Some("onboarding") => ActivePanel::Onboarding,
+            Some("palette") => ActivePanel::Compact,
             _ if !cfg.onboarding_complete => ActivePanel::Onboarding,
             _ => ActivePanel::Compact,
         };
         let initial_pos = cfg.window_pos.unwrap_or([440.0, 20.0]);
         let initial_h = match initial_panel {
+            ActivePanel::Compact if initial_palette => PALETTE_HEIGHT,
             ActivePanel::Compact => BAR_HEIGHT_IDLE,
             ActivePanel::Conversation => DRAWER_HEIGHT,
             ActivePanel::Settings => SETTINGS_HEIGHT,
@@ -199,6 +203,7 @@ mod windows_app {
                 .with_position(initial_pos)
                 .with_always_on_top()
                 .with_decorations(false)
+                .with_transparent(true)
                 .with_resizable(false)
                 .with_visible(!start_minimized),
             ..Default::default()
@@ -210,7 +215,7 @@ mod windows_app {
             Box::new(move |cc| {
                 install_luxury_fonts(&cc.egui_ctx);
                 apply_luxury_theme(&cc.egui_ctx, initial_theme);
-                Ok(Box::new(SimmyApp::new(
+                let mut app = SimmyApp::new(
                     single,
                     cfg,
                     tray,
@@ -219,7 +224,11 @@ mod windows_app {
                     start_minimized,
                     initial_panel,
                     cc.egui_ctx.clone(),
-                )))
+                );
+                if initial_palette {
+                    app.draft = "/".into();
+                }
+                Ok(Box::new(app))
             }),
         );
     }
@@ -942,10 +951,10 @@ mod windows_app {
         }
 
         fn current_bot_mood(&self) -> BotMood {
-            if self.cooldown_until.is_some()
-                || matches!(self.agent_state, AgentState::Error | AgentState::Disconnected)
-            {
+            if self.cooldown_until.is_some() || self.agent_state == AgentState::Error {
                 BotMood::Error
+            } else if self.agent_state == AgentState::Disconnected {
+                BotMood::Thinking
             } else if self.pending_confirm.is_some() || self.agent_state == AgentState::WaitingApproval {
                 BotMood::Approval
             } else if self.agent_state == AgentState::Paused {
@@ -1134,22 +1143,25 @@ mod windows_app {
 
                 ui.add_space(4.0);
 
-                // 2. Seamless borderless Spotlight-style command input
+                // 2. Seamless borderless Spotlight-style command input + crisp `/` keycap badge when empty
                 let input_w = if busy { 290.0 } else { 352.0 };
                 let input_resp = ui.add(
                     egui::TextEdit::singleline(&mut self.draft)
                         .frame(false)
-                        .font(FontId::proportional(14.5))
+                        .font(FontId::proportional(14.8))
                         .hint_text(
                             egui::RichText::new(if self.mic_on {
                                 "Listening… or type to steer"
                             } else {
-                                "Ask Simmy anything… or type / for quick actions"
+                                "Ask Simmy anything…"
                             })
                             .color(p.fg_muted),
                         )
                         .desired_width(input_w),
                 );
+                if self.draft.is_empty() && !self.mic_on && ui.is_rect_visible(input_resp.rect) {
+                    paint_keycap(ui.painter(), input_resp.rect.right() - 4.0, input_resp.rect.center().y, "/", p);
+                }
                 if self.request_input_focus {
                     input_resp.request_focus();
                     self.request_input_focus = false;
@@ -1486,39 +1498,14 @@ mod windows_app {
                             );
                         });
                     } else {
+                        let now = ui.ctx().input(|i| i.time);
                         for entry in &self.chat {
-                            let is_simmy = entry.role.starts_with("Simmy");
-                            egui::Frame::new()
-                                .fill(if is_simmy { p.elevated } else { Color32::TRANSPARENT })
-                                .stroke(if is_simmy {
-                                    Stroke::new(1.0_f32, p.hairline)
-                                } else {
-                                    Stroke::NONE
-                                })
-                                .corner_radius(CornerRadius::same(10))
-                                .inner_margin(egui::Margin::symmetric(12, 8))
-                                .show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    ui.label(
-                                        egui::RichText::new(&entry.role)
-                                            .font(semibold(11.5))
-                                            .color(p.fg_muted),
-                                    );
-                                    ui.label(egui::RichText::new(&entry.text).color(p.fg));
-                                });
-                            ui.add_space(4.0);
+                            let is_user = !entry.role.starts_with("Simmy");
+                            chat_bubble(ui, is_user, &entry.text, p, now);
+                            ui.add_space(6.0);
                         }
                         if !self.live_agent_partial.is_empty() {
-                            egui::Frame::new()
-                                .fill(p.elevated)
-                                .stroke(Stroke::new(1.0_f32, p.hairline))
-                                .corner_radius(CornerRadius::same(10))
-                                .inner_margin(egui::Margin::symmetric(12, 8))
-                                .show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    ui.label(egui::RichText::new("Simmy").font(semibold(11.5)).color(p.fg_muted));
-                                    ui.label(egui::RichText::new(&self.live_agent_partial).color(p.fg));
-                                });
+                            chat_bubble(ui, false, &self.live_agent_partial, p, now);
                         }
                     }
                 });
@@ -1670,22 +1657,20 @@ mod windows_app {
                             },
                         );
                         hairline(ui, p);
-                        setting_row(ui, "Desktop Mode", Some("Choose how Simmy interacts with apps"), p, |ui| {
+                        setting_row(ui, "Desktop Mode", Some("Control, Guide overlays, Single App, or Preview"), p, |ui| {
                             let prev = self.mode;
-                            egui::ComboBox::from_id_salt("settings-mode")
-                                .selected_text(match self.mode {
-                                    Mode::Drive => "Control (Drive)",
-                                    Mode::Guide => "Guide (annotations)",
-                                    Mode::Background => "Single App (UIA)",
-                                    Mode::DryRun => "Preview (Dry run)",
-                                })
-                                .width(175.0)
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut self.mode, Mode::Drive, "Control (Drive)");
-                                    ui.selectable_value(&mut self.mode, Mode::Guide, "Guide (annotations)");
-                                    ui.selectable_value(&mut self.mode, Mode::Background, "Single App (UIA)");
-                                    ui.selectable_value(&mut self.mode, Mode::DryRun, "Preview (Dry run)");
-                                });
+                            // setting_row lays out right-to-left -> pass reverse order to render [Control | Guide | App | Dry]
+                            mac_segmented(
+                                ui,
+                                &mut self.mode,
+                                &[
+                                    (Mode::DryRun, "Dry"),
+                                    (Mode::Background, "App"),
+                                    (Mode::Guide, "Guide"),
+                                    (Mode::Drive, "Control"),
+                                ],
+                                p,
+                            );
                             if self.mode != prev {
                                 self.settings.default_mode = self.mode;
                                 let _ = settings::save(&self.settings);
@@ -1739,26 +1724,16 @@ mod windows_app {
                     inset_card(ui, p, |ui| {
                         setting_row(ui, "Focus Behavior", Some("Where focus stays after pressing Enter"), p, |ui| {
                             let old_fp = self.settings.focus_policy;
-                            egui::ComboBox::from_id_salt("focus-policy")
-                                .selected_text(match self.settings.focus_policy {
-                                    FocusPolicy::Automatic => "Automatic",
-                                    FocusPolicy::KeepInSimmy => "Keep in Simmy",
-                                    FocusPolicy::KeepInTarget => "Keep in target app",
-                                })
-                                .width(175.0)
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut self.settings.focus_policy, FocusPolicy::Automatic, "Automatic");
-                                    ui.selectable_value(
-                                        &mut self.settings.focus_policy,
-                                        FocusPolicy::KeepInSimmy,
-                                        "Keep in Simmy",
-                                    );
-                                    ui.selectable_value(
-                                        &mut self.settings.focus_policy,
-                                        FocusPolicy::KeepInTarget,
-                                        "Keep in target app",
-                                    );
-                                });
+                            mac_segmented(
+                                ui,
+                                &mut self.settings.focus_policy,
+                                &[
+                                    (FocusPolicy::KeepInTarget, "Target"),
+                                    (FocusPolicy::KeepInSimmy, "Simmy"),
+                                    (FocusPolicy::Automatic, "Auto"),
+                                ],
+                                p,
+                            );
                             if self.settings.focus_policy != old_fp {
                                 let _ = settings::save(&self.settings);
                             }
@@ -1766,14 +1741,16 @@ mod windows_app {
                         hairline(ui, p);
                         setting_row(ui, "Action Speed", Some("Pointer & typing cadence in Control mode"), p, |ui| {
                             let old_sp = self.settings.action_speed;
-                            egui::ComboBox::from_id_salt("action-speed")
-                                .selected_text(format!("{:?}", self.settings.action_speed))
-                                .width(120.0)
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut self.settings.action_speed, ActionSpeed::Deliberate, "Deliberate");
-                                    ui.selectable_value(&mut self.settings.action_speed, ActionSpeed::Balanced, "Balanced");
-                                    ui.selectable_value(&mut self.settings.action_speed, ActionSpeed::Fast, "Fast");
-                                });
+                            mac_segmented(
+                                ui,
+                                &mut self.settings.action_speed,
+                                &[
+                                    (ActionSpeed::Fast, "Fast"),
+                                    (ActionSpeed::Balanced, "Balanced"),
+                                    (ActionSpeed::Deliberate, "Slow"),
+                                ],
+                                p,
+                            );
                             if self.settings.action_speed != old_sp {
                                 let _ = settings::save(&self.settings);
                                 self.session_needs_reconnect = true;
@@ -2114,6 +2091,11 @@ mod windows_app {
     }
 
     impl eframe::App for SimmyApp {
+        fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+            // Transparent clear lets Windows 11 hardware DWM Acrylic blur shine cleanly through our glass panel!
+            [0.0, 0.0, 0.0, 0.0]
+        }
+
         fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
             self.poll_all(ctx);
 
@@ -2149,6 +2131,8 @@ mod windows_app {
             }
 
             let p = self.palette();
+            let sheen_active = self.is_busy() || !self.action_status.is_empty();
+            let sheen_time = ctx.input(|i| i.time);
             egui::CentralPanel::default()
                 .frame(
                     egui::Frame::central_panel(&ctx.style())
@@ -2158,6 +2142,8 @@ mod windows_app {
                         .corner_radius(CornerRadius::ZERO),
                 )
                 .show(ctx, |ui| {
+                    let full_rect = ctx.screen_rect();
+                    paint_glass_sheen(ui.painter(), full_rect, p, sheen_active, sheen_time);
                     if self.panel == ActivePanel::Onboarding {
                         self.draw_onboarding(ui, ctx);
                     } else {

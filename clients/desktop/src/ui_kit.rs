@@ -12,7 +12,7 @@ use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontF
 
 use crate::settings::ThemeMode;
 
-/// Pure monochrome design tokens (Obsidian Dark & Alabaster Light).
+/// 2026 Frosted Liquid-Glass Monochrome design tokens (Smoked Obsidian Dark & Frosted Porcelain Light).
 #[derive(Clone, Copy)]
 pub struct Palette {
     pub dark: bool,
@@ -22,6 +22,7 @@ pub struct Palette {
     pub surface_hover: Color32,
     pub hairline: Color32,
     pub hairline_strong: Color32,
+    pub specular_top: Color32,
     pub fg: Color32,
     pub fg_secondary: Color32,
     pub fg_muted: Color32,
@@ -36,34 +37,38 @@ impl Palette {
         match theme {
             ThemeMode::Dark => Self {
                 dark: true,
-                bg: Color32::from_rgb(12, 12, 14),
-                elevated: Color32::from_rgb(20, 20, 23),
-                surface: Color32::from_rgb(28, 28, 32),
-                surface_hover: Color32::from_rgb(40, 40, 45),
-                hairline: Color32::from_rgb(38, 38, 43),
-                hairline_strong: Color32::from_rgb(58, 58, 65),
-                fg: Color32::from_rgb(245, 245, 247),
-                fg_secondary: Color32::from_rgb(164, 164, 172),
-                fg_muted: Color32::from_rgb(112, 112, 120),
-                pill_bg: Color32::from_rgb(245, 245, 247),
+                // Smoked translucent obsidian letting Windows 11 DWM Acrylic blur softly shine through
+                bg: Color32::from_rgba_unmultiplied(14, 14, 17, 192),
+                elevated: Color32::from_rgba_unmultiplied(255, 255, 255, 13),
+                surface: Color32::from_rgba_unmultiplied(255, 255, 255, 21),
+                surface_hover: Color32::from_rgba_unmultiplied(255, 255, 255, 36),
+                hairline: Color32::from_rgba_unmultiplied(255, 255, 255, 26),
+                hairline_strong: Color32::from_rgba_unmultiplied(255, 255, 255, 58),
+                specular_top: Color32::from_rgba_unmultiplied(255, 255, 255, 48),
+                fg: Color32::from_rgb(246, 246, 249),
+                fg_secondary: Color32::from_rgb(174, 174, 182),
+                fg_muted: Color32::from_rgb(120, 120, 130),
+                pill_bg: Color32::from_rgb(248, 248, 250),
                 pill_fg: Color32::from_rgb(11, 11, 13),
-                danger_bg: Color32::from_rgb(198, 56, 56),
+                danger_bg: Color32::from_rgb(206, 58, 58),
                 danger_fg: Color32::WHITE,
             },
             ThemeMode::Light => Self {
                 dark: false,
-                bg: Color32::from_rgb(250, 250, 251),
-                elevated: Color32::from_rgb(242, 242, 245),
-                surface: Color32::from_rgb(232, 232, 237),
-                surface_hover: Color32::from_rgb(220, 220, 226),
-                hairline: Color32::from_rgb(224, 224, 230),
-                hairline_strong: Color32::from_rgb(196, 196, 204),
-                fg: Color32::from_rgb(14, 14, 16),
-                fg_secondary: Color32::from_rgb(86, 86, 94),
-                fg_muted: Color32::from_rgb(138, 138, 148),
-                pill_bg: Color32::from_rgb(16, 16, 18),
+                // Frosted alabaster porcelain over Windows 11 DWM Acrylic blur
+                bg: Color32::from_rgba_unmultiplied(248, 248, 251, 206),
+                elevated: Color32::from_rgba_unmultiplied(16, 16, 22, 10),
+                surface: Color32::from_rgba_unmultiplied(16, 16, 22, 17),
+                surface_hover: Color32::from_rgba_unmultiplied(16, 16, 22, 30),
+                hairline: Color32::from_rgba_unmultiplied(16, 16, 22, 22),
+                hairline_strong: Color32::from_rgba_unmultiplied(16, 16, 22, 48),
+                specular_top: Color32::from_rgba_unmultiplied(255, 255, 255, 215),
+                fg: Color32::from_rgb(14, 14, 17),
+                fg_secondary: Color32::from_rgb(76, 76, 86),
+                fg_muted: Color32::from_rgb(126, 126, 138),
+                pill_bg: Color32::from_rgb(16, 16, 19),
                 pill_fg: Color32::WHITE,
-                danger_bg: Color32::from_rgb(192, 48, 48),
+                danger_bg: Color32::from_rgb(196, 48, 48),
                 danger_fg: Color32::WHITE,
             },
         }
@@ -543,26 +548,71 @@ pub fn paint_mic_icon(painter: &egui::Painter, center: Pos2, size: f32, color: C
     );
 }
 
-/// Smooth 4-bar monochrome live voice equalizer (Apple/Skydive style).
+/// Smooth 5-bar fluid sinusoidal monochrome voice equalizer (2026 Skydive / Apple style).
 pub fn paint_waveform(painter: &egui::Painter, rect: Rect, color: Color32, level: f32, time: f64) {
-    let bars = 4usize;
-    let bar_w = 2.4_f32;
-    let gap = 2.6_f32;
+    let bars = 5usize;
+    let bar_w = 2.2_f32;
+    let gap = 2.2_f32;
     let total_w = bars as f32 * bar_w + (bars - 1) as f32 * gap;
     let x0 = rect.center().x - total_w * 0.5;
     let cy = rect.center().y;
-    let max_h = rect.height() * 0.85;
-    let amp = (level * 5.0).clamp(0.18, 1.0);
+    let max_h = rect.height() * 0.90;
+    let amp = (level * 5.2).clamp(0.22, 1.0);
     let t = time as f32;
 
     for i in 0..bars {
-        let phase = t * 6.5 + i as f32 * 1.15;
-        let wave = 0.35 + 0.65 * phase.sin().abs();
-        let h = (max_h * (0.24 + 0.76 * amp * wave)).clamp(3.2, max_h);
+        // Center bars rise taller for an organic voice-capsule silhouette
+        let center_bias = 1.0 - ((i as f32 - 2.0).abs() * 0.16);
+        let phase = t * 7.0 + i as f32 * 0.95;
+        let wave = 0.32 + 0.68 * phase.sin().abs();
+        let h = (max_h * center_bias * (0.22 + 0.78 * amp * wave)).clamp(3.0, max_h);
         let x = x0 + i as f32 * (bar_w + gap);
         let r = Rect::from_center_size(Pos2::new(x + bar_w * 0.5, cy), vec2(bar_w, h));
         painter.rect_filled(r, CornerRadius::same(2), color);
     }
+}
+
+/// Paint subtle 2026 Liquid-Glass top-edge specular sheen & active monochrome shimmer sweep.
+pub fn paint_glass_sheen(painter: &egui::Painter, rect: Rect, p: Palette, active: bool, time: f64) {
+    let y = rect.top() + 0.75;
+    let x0 = rect.left() + 14.0;
+    let x1 = rect.right() - 14.0;
+    if x1 <= x0 {
+        return;
+    }
+    painter.line_segment([Pos2::new(x0, y), Pos2::new(x1, y)], Stroke::new(1.0_f32, p.specular_top));
+
+    if active {
+        // Smooth monochrome silver highlight gliding across the glass top rim while working/listening
+        let span = x1 - x0;
+        let t = (time as f32 * 0.55).fract();
+        let cx = x0 + span * t;
+        let half = (span * 0.16).clamp(32.0, 96.0);
+        let seg_a = (cx - half).max(x0);
+        let seg_b = (cx + half).min(x1);
+        if seg_b > seg_a {
+            let glow = Color32::from_rgba_unmultiplied(p.fg.r(), p.fg.g(), p.fg.b(), if p.dark { 155 } else { 110 });
+            painter.line_segment([Pos2::new(seg_a, y), Pos2::new(seg_b, y)], Stroke::new(1.6_f32, glow));
+        }
+    }
+}
+
+/// Sleek modern monochrome keyboard shortcut cap badge (e.g. `/`, `↵`, `Esc`).
+pub fn paint_keycap(painter: &egui::Painter, right_x: f32, center_y: f32, label: &str, p: Palette) -> f32 {
+    let char_count = label.chars().count().max(1) as f32;
+    let w = (char_count * 7.0 + 10.0).max(20.0);
+    let h = 18.0_f32;
+    let rect = Rect::from_min_size(Pos2::new(right_x - w, center_y - h * 0.5), vec2(w, h));
+    painter.rect_filled(rect, CornerRadius::same(5), p.surface);
+    painter.rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0_f32, p.hairline), StrokeKind::Inside);
+    painter.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        semibold(10.5),
+        p.fg_muted,
+    );
+    w
 }
 
 /// Clean rounded Stop square icon.
@@ -631,7 +681,7 @@ pub fn paint_close_icon(painter: &egui::Painter, center: Pos2, size: f32, color:
     );
 }
 
-/// Quiet circular/rounded hover-only vector icon button (macOS toolbar feel).
+/// Quiet circular hover-glow vector icon button (2026 Liquid-Glass toolbar feel).
 pub fn icon_button(
     ui: &mut Ui,
     size: f32,
@@ -642,18 +692,16 @@ pub fn icon_button(
 ) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     if ui.is_rect_visible(rect) {
-        let bg = if active {
-            p.surface_hover
-        } else if resp.hovered() {
-            p.surface
-        } else {
-            Color32::TRANSPARENT
-        };
-        if bg != Color32::TRANSPARENT {
-            ui.painter().rect_filled(rect, CornerRadius::same(8), bg);
+        let hover_t = ui.ctx().animate_bool_responsive(resp.id, resp.hovered() || active);
+        if hover_t > 0.01 {
+            let base = if active { p.surface_hover } else { p.surface };
+            let alpha = (base.a() as f32 * hover_t).round() as u8;
+            let fill = Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), alpha);
+            let cr = (size * 0.5).round() as u8;
+            ui.painter().rect_filled(rect, CornerRadius::same(cr), fill);
         }
         let fg = if active || resp.hovered() { p.fg } else { p.fg_muted };
-        paint(ui.painter(), rect.center(), size * 0.52, fg);
+        paint(ui.painter(), rect.center(), size * 0.50, fg);
     }
     resp.on_hover_text(tooltip)
 }
@@ -848,7 +896,47 @@ pub fn cooldown_pill(ui: &mut Ui, remaining_s: u64, reason: &str, p: Palette) {
     }
 }
 
-/// Raycast / Spotlight-style inset monochrome command row for the `/` Command Palette.
+/// Modern 2026 chat bubble: user right-aligned crisp monochrome pill, Simmy left-aligned with avatar + glass card.
+pub fn chat_bubble(ui: &mut Ui, is_user: bool, text: &str, p: Palette, time: f64) {
+    let max_w = (ui.available_width() * 0.78).max(160.0);
+    if is_user {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+            egui::Frame::new()
+                .fill(p.pill_bg)
+                .corner_radius(CornerRadius::same(14))
+                .inner_margin(egui::Margin::symmetric(13, 8))
+                .show(ui, |ui| {
+                    ui.set_max_width(max_w);
+                    ui.label(
+                        egui::RichText::new(text)
+                            .font(FontId::proportional(13.0))
+                            .color(p.pill_fg),
+                    );
+                });
+        });
+    } else {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let (av_rect, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
+            paint_simmy_bot(ui.painter(), av_rect, p, BotMood::Idle, 0.0, time);
+            egui::Frame::new()
+                .fill(p.elevated)
+                .stroke(Stroke::new(1.0_f32, p.hairline))
+                .corner_radius(CornerRadius::same(14))
+                .inner_margin(egui::Margin::symmetric(12, 8))
+                .show(ui, |ui| {
+                    ui.set_max_width(max_w);
+                    ui.label(
+                        egui::RichText::new(text)
+                            .font(FontId::proportional(13.0))
+                            .color(p.fg),
+                    );
+                });
+        });
+    }
+}
+
+/// Raycast / Spotlight-style frosted glass command row for the `/` Command Palette.
 pub fn palette_command_row(
     ui: &mut Ui,
     command: &str,
@@ -857,20 +945,20 @@ pub fn palette_command_row(
     p: Palette,
 ) -> Response {
     let width = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, 22.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 26.0), Sense::click());
     if ui.is_rect_visible(rect) {
         if selected {
-            ui.painter().rect_filled(rect, CornerRadius::same(7), p.surface);
+            ui.painter().rect_filled(rect, CornerRadius::same(9), p.surface_hover);
             ui.painter().rect_stroke(
                 rect,
-                CornerRadius::same(7),
-                Stroke::new(1.0_f32, p.hairline),
+                CornerRadius::same(9),
+                Stroke::new(1.0_f32, p.hairline_strong),
                 StrokeKind::Inside,
             );
-            let bar = Rect::from_center_size(Pos2::new(rect.left() + 4.5, rect.center().y), vec2(2.0, 10.0));
+            let bar = Rect::from_center_size(Pos2::new(rect.left() + 5.0, rect.center().y), vec2(2.4, 12.0));
             ui.painter().rect_filled(bar, CornerRadius::same(1), p.fg);
         } else if resp.hovered() {
-            ui.painter().rect_filled(rect, CornerRadius::same(7), p.elevated);
+            ui.painter().rect_filled(rect, CornerRadius::same(9), p.elevated);
         }
 
         let cmd_color = if selected || resp.hovered() {
@@ -881,17 +969,24 @@ pub fn palette_command_row(
         let desc_color = if selected { p.fg_secondary } else { p.fg_muted };
 
         ui.painter().text(
-            Pos2::new(rect.left() + 12.0, rect.center().y),
+            Pos2::new(rect.left() + 14.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
             command,
             semibold(12.5),
             cmd_color,
         );
+
+        let desc_right = if selected {
+            let cap_w = paint_keycap(ui.painter(), rect.right() - 8.0, rect.center().y, "Enter", p);
+            rect.right() - cap_w - 16.0
+        } else {
+            rect.right() - 10.0
+        };
         ui.painter().text(
-            Pos2::new(rect.right() - 10.0, rect.center().y),
+            Pos2::new(desc_right, rect.center().y),
             egui::Align2::RIGHT_CENTER,
             description,
-            FontId::proportional(12.0),
+            FontId::proportional(11.8),
             desc_color,
         );
     }
