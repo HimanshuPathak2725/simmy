@@ -1,7 +1,7 @@
 # Simmy One-Command Windows 11 Installer (Zero Admin / Zero UAC)
 #
-# Run in PowerShell:
-#   irm https://himanshupathak2725.github.io/simmy/install.ps1 | iex
+# Run in PowerShell (Windows PowerShell 5.1 or PowerShell 7):
+#   irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex
 #
 # Optional environment overrides:
 #   $env:SIMMY_VERSION        = "v0.2.0"    # Pin a specific release tag (default: latest)
@@ -50,7 +50,7 @@ function Install-Simmy {
   $SumsName = "SHA256SUMS.txt"
 
   Write-Host ""
-  Write-Host "  Simmy — Real-Time Windows 11 Desktop AI Assistant" -ForegroundColor White
+  Write-Host "  Simmy - Real-Time Windows Desktop AI Assistant" -ForegroundColor White
   Write-Host "  100% PSF-signed Python | Strictly INR 0 Google Gemini Free Tier | Zero Admin" -ForegroundColor DarkGray
   Write-Host ""
 
@@ -116,7 +116,7 @@ function Install-Simmy {
       $MsiLog = Join-Path $TmpDir "simmy-msi.log"
       $Proc = Start-Process -FilePath "msiexec.exe" -ArgumentList @("/i", "`"$AssetPath`"", "/qn", "/norestart", "/l*v", "`"$MsiLog`"") -Wait -PassThru
       if ($Proc.ExitCode -ne 0 -and $Proc.ExitCode -ne 3010) {
-        throw "msiexec failed with exit code $($Proc.ExitCode). You can retry with portable mode: `$env:SIMMY_INSTALL_METHOD='zip'; irm https://himanshupathak2725.github.io/simmy/install.ps1 | iex"
+        throw "msiexec failed with exit code $($Proc.ExitCode). You can retry with portable mode: `$env:SIMMY_INSTALL_METHOD='zip'; irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex"
       }
     } else {
       Write-Host "  [4/4] Extracting portable runtime into $InstallDir..."
@@ -151,7 +151,7 @@ function Install-Simmy {
       $Shortcut.Arguments = "-I -B -m simmy.win_host"
       $Shortcut.WorkingDirectory = $InstallDir
       $Shortcut.IconLocation = Join-Path $InstallDir "simmy.ico"
-      $Shortcut.Description = "Simmy — Real-Time Windows 11 Desktop AI Assistant (Google Gemini Live)"
+      $Shortcut.Description = "Simmy - Real-Time Windows Desktop AI Assistant (Google Gemini Live)"
       $Shortcut.Save()
     }
 
@@ -180,7 +180,7 @@ function Install-Simmy {
     Write-Host ""
 
     if (-not $HasKey) {
-      Write-Host "  Next step — add your free Google AI Studio API key (INR 0, no billing):" -ForegroundColor Yellow
+      Write-Host "  Next step - add your free Google AI Studio API key (INR 0, no billing):" -ForegroundColor Yellow
       Write-Host "    1. Create a free key at: https://aistudio.google.com/apikey" -ForegroundColor White
       Write-Host '    2. Run once in PowerShell:' -ForegroundColor White
       Write-Host '       [Environment]::SetEnvironmentVariable("GEMINI_API_KEY", "<your-key>", "User")' -ForegroundColor Cyan

@@ -45,6 +45,7 @@ def test_wix_manifest_is_per_user_psf_signed_and_preserves_upgrade_code():
 
 def test_install_ps1_verifies_sha256_and_executes_only_at_end():
     text = (ROOT / "install.ps1").read_text(encoding="utf-8")
+    assert text.isascii(), "install.ps1 must stay pure ASCII for Windows PowerShell 5.1 compatibility"
     code_lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
     assert code_lines[-1] == "Install-Simmy"
     assert "SHA256SUMS.txt" in text
@@ -74,8 +75,10 @@ def test_scoop_manifest_is_valid_json_and_targets_simmy_releases():
 
 def test_download_website_has_direct_links_and_one_command_installer():
     html = (ROOT / "site" / "index.html").read_text(encoding="utf-8")
-    assert "irm https://himanshupathak2725.github.io/simmy/install.ps1 | iex" in html
+    assert "irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex" in html
     assert "https://github.com/HimanshuPathak2725/simmy/releases/latest/download/Simmy-x64.msi" in html
     assert "https://github.com/HimanshuPathak2725/simmy/releases/latest/download/Simmy-x64-portable.zip" in html
     assert "https://github.com/HimanshuPathak2725/simmy/releases/latest/download/SHA256SUMS.txt" in html
+    assert 'name="twitter:card" content="summary_large_image"' in html
+    assert (ROOT / "site" / "og-card.png").is_file()
     assert "openskydive" not in html.lower()

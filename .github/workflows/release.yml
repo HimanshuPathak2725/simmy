@@ -145,7 +145,7 @@ jobs:
 
           ### One-Command Install (PowerShell)
           \`\`\`powershell
-          irm https://himanshupathak2725.github.io/simmy/install.ps1 | iex
+          irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex
           \`\`\`
 
           ### Direct Downloads

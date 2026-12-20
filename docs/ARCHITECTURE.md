@@ -78,7 +78,7 @@ This guide documents how **Simmy** works end-to-end on Windows 10/11 (x64), how 
 - Bundles the exact same PSF-signed Python 3.13.9 runtime + pinned wheels + `Simmy.cmd` launcher + `bin\simmy.cmd` CLI into `Simmy-<version>-x64-portable.zip`.
 
 ### One-Command Installers & Package Managers
-- **PowerShell:** `irm https://himanshupathak2725.github.io/simmy/install.ps1 | iex` — verifies `SHA256SUMS.txt` before executing `msiexec /i ... /qn` (or extracting portable ZIP with `$env:SIMMY_INSTALL_METHOD="zip"`).
+- **PowerShell:** `irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex` — verifies `SHA256SUMS.txt` before executing `msiexec /i ... /qn` (or extracting portable ZIP with `$env:SIMMY_INSTALL_METHOD="zip"`).
 - **Scoop:** `bucket/simmy.json` enables `scoop install https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/bucket/simmy.json`.
 - **WinGet:** `packaging/winget/` templates are rendered with exact version and SHA-256 on every tagged release via `scripts/ci/render_manifests.py`.
 

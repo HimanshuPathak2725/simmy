@@ -34,7 +34,7 @@ No Python setup, no admin privileges (zero UAC), and **zero unsigned `.exe` bina
 ### Option 1 — PowerShell One-Liner *(Recommended)*
 
 ```powershell
-irm https://himanshupathak2725.github.io/simmy/install.ps1 | iex
+irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex
 ```
 
 *(Downloads the latest verified per-user MSI from GitHub Releases, validates its SHA-256 against `SHA256SUMS.txt`, installs into `%LocalAppData%\Programs\Simmy`, adds `simmy` to your PATH, creates a Start Menu shortcut, and launches Simmy.)*
@@ -42,7 +42,7 @@ irm https://himanshupathak2725.github.io/simmy/install.ps1 | iex
 Want the portable ZIP instead of MSI?
 
 ```powershell
-$env:SIMMY_INSTALL_METHOD="zip"; irm https://himanshupathak2725.github.io/simmy/install.ps1 | iex
+$env:SIMMY_INSTALL_METHOD="zip"; irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex
 ```
 
 ### Option 2 — Direct Download
@@ -72,7 +72,7 @@ scoop install https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/bu
 ### Uninstall in One Command
 
 ```powershell
-irm https://himanshupathak2725.github.io/simmy/uninstall.ps1 | iex
+irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/uninstall.ps1 | iex
 ```
 
 *(Or uninstall via Windows **Settings → Apps → Installed apps → Simmy**. Your preferences in `%APPDATA%\Simmy` are preserved unless `$env:SIMMY_PURGE_DATA="1"` is set.)*

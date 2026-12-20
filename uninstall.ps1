@@ -1,7 +1,7 @@
 # Simmy One-Command Windows Uninstaller (Zero Admin / Zero UAC)
 #
 # Run in PowerShell:
-#   irm https://himanshupathak2725.github.io/simmy/uninstall.ps1 | iex
+#   irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/uninstall.ps1 | iex
 #
 # Optional:
 #   $env:SIMMY_PURGE_DATA = "1"   # Also delete %APPDATA%\Simmy (settings & memory)

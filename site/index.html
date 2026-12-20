@@ -10,7 +10,13 @@
   <meta property="og:description" content="Sees your screen, talks over native Windows audio, and runs strictly on Google Gemini Free Tier. 32.6 MB · 100% PSF-signed · Zero admin.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://himanshupathak2725.github.io/simmy/">
-  <meta property="og:image" content="https://himanshupathak2725.github.io/simmy/simmy-icon-256.png">
+  <meta property="og:image" content="https://himanshupathak2725.github.io/simmy/og-card.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Simmy — Real-time Windows desktop AI assistant">
+  <meta name="twitter:description" content="Gemini 3.8 Live voice & vision · 32.6 MB per-user MSI · 100% PSF-signed · Strictly free tier · MIT open source.">
+  <meta name="twitter:image" content="https://himanshupathak2725.github.io/simmy/og-card.png">
   <link rel="icon" type="image/png" href="simmy-icon-256.png">
   <style>
     /* ========================================================================
@@ -1053,7 +1059,7 @@
               <span class="install-hint" id="installHint">Verifies SHA-256 &middot; per-user</span>
             </div>
             <div class="install-cmd-row">
-              <code class="install-code"><span class="prompt">&gt;</span><span id="installCmd">irm https://himanshupathak2725.github.io/simmy/install.ps1 | iex</span></code>
+              <code class="install-code"><span class="prompt">&gt;</span><span id="installCmd">irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex</span></code>
               <button id="copyCmdBtn" class="copy-chip" type="button">Copy</button>
             </div>
           </div>
@@ -1273,7 +1279,7 @@
             <div class="setup-num">01</div>
             <h3>Install Simmy</h3>
             <p>Run the PowerShell one-liner or double-click the MSI. Installs per-user into <code>%LocalAppData%\Programs\Simmy</code> after verifying SHA-256.</p>
-            <code class="step-code">irm https://himanshupathak2725.github.io/simmy/install.ps1 | iex</code>
+            <code class="step-code">irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex</code>
           </div>
 
           <div class="setup-step">
@@ -1409,7 +1415,7 @@
       // Install tabs
       const COMMANDS = {
         ps: {
-          cmd: "irm https://himanshupathak2725.github.io/simmy/install.ps1 | iex",
+          cmd: "irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex",
           hint: "Verifies SHA-256 \u00b7 per-user"
         },
         scoop: {
@@ -1421,7 +1427,7 @@
           hint: "WinGet catalog (PR #512436)"
         },
         portable: {
-          cmd: '$env:SIMMY_INSTALL_METHOD="zip"; irm https://himanshupathak2725.github.io/simmy/install.ps1 | iex',
+          cmd: '$env:SIMMY_INSTALL_METHOD="zip"; irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex',
           hint: "Portable ZIP \u00b7 no MSI"
         },
         source: {
@@ -1471,7 +1477,7 @@
 
       copyBtn.addEventListener("click", () => copyToClipboard(COMMANDS[activeTab].cmd, copyBtn, "Copy"));
       document.getElementById("copyUninstallBtn").addEventListener("click", (e) => {
-        copyToClipboard("irm https://himanshupathak2725.github.io/simmy/uninstall.ps1 | iex", e.currentTarget, "Copy uninstall");
+        copyToClipboard("irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/uninstall.ps1 | iex", e.currentTarget, "Copy uninstall");
       });
 
       // Product stage view switcher (palette / policy / cli)
