@@ -108,10 +108,11 @@ class AdapterTests(IsolatedAsyncioTestCase):
         from openskydive.config import Config
         from openskydive.decide import get_decider
 
-        d = get_decider("jev:openrouter:typesafe/jev-1.14", Config())
+        cfg = Config(gemini_only=False)
+        d = get_decider("jev:openrouter:typesafe/jev-1.14", cfg)
         self.assertTrue(d.openrouter)
         self.assertEqual((d.model, d.base_url), ("typesafe/jev-1.14", "https://openrouter.ai/api/v1"))
-        self.assertFalse(get_decider("jev", Config()).openrouter)
+        self.assertFalse(get_decider("jev", cfg).openrouter)
         self.assertEqual(_key_vendor("jev:openrouter:typesafe/jev-1.14"), "openrouter")
         self.assertEqual(_key_vendor("jev"), "typesafe")
 

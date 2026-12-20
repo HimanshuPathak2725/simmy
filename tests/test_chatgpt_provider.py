@@ -80,7 +80,7 @@ def codex(tmp_path, monkeypatch):
 
 
 def provider_for(codex, **kw):
-    cfg = Config(provider="chatgpt:", codex_bin=codex.exe, data_dir=str(codex.home / "data"))
+    cfg = Config(provider="chatgpt:", codex_bin=codex.exe, data_dir=str(codex.home / "data"), gemini_only=False)
     p = get_provider("chatgpt:", cfg)
     for k, v in kw.items():
         setattr(p, k, v)
@@ -134,7 +134,7 @@ def test_doctor_without_posix_ownership_checks(tmp_path, monkeypatch):
     assert chatgpt.trusted_executable(exe) is None
     line, fix = chatgpt_plan_check(Config(provider="fake:demo"), status=unexpected_status)
     assert "ownership" in line and fix is None
-    cfg = Config(provider="codex:", codex_bin=str(exe))
+    cfg = Config(provider="codex:", codex_bin=str(exe), gemini_only=False)
     assert chatgpt.find_codex(cfg) is None
     line, fix = chatgpt_plan_check(cfg, status=unexpected_status)
     assert "ownership" in line and fix and "provider" in fix
@@ -284,13 +284,13 @@ def test_doctor_reports_presence_and_sign_in_without_tokens(codex, monkeypatch):
 
 def test_chatgpt_needs_no_api_key_and_no_model():
     assert _key_vendor("chatgpt:") is None and _key_vendor("codex:gpt-5") is None
-    p = get_provider("chatgpt:", Config(codex_bin="/nonexistent/codex"))
+    p = get_provider("chatgpt:", Config(codex_bin="/nonexistent/codex", gemini_only=False))
     assert p.name == "chatgpt:default" and p.codex_bin is None and p.coordinate_space == "pixels"
-    assert get_provider("chatgpt:some-model", Config()).name == "chatgpt:some-model"
+    assert get_provider("chatgpt:some-model", Config(gemini_only=False)).name == "chatgpt:some-model"
 
 
 def test_missing_cli_fails_with_plain_words():
-    p = get_provider("chatgpt:", Config(codex_bin="/nonexistent/codex"))
+    p = get_provider("chatgpt:", Config(codex_bin="/nonexistent/codex", gemini_only=False))
     with pytest.raises(ProviderError, match="could not find a trusted Codex CLI"):
         collect(p)
 
@@ -681,7 +681,13 @@ def test_open_a_new_safari_tab_reaches_a_dry_run_action_on_fixture_app(codex):
     """The done check: speech-free text task -> OpenSkydive brain -> chatgpt: provider ->
     stub Codex app-server -> openskydive_commands tool -> safety gate -> dry-run
     command for the FixtureApp client, acknowledged, task done."""
-    cfg = Config(provider="chatgpt:", decider="local", codex_bin=codex.exe, data_dir=str(codex.home / "data"))
+    cfg = Config(
+        provider="chatgpt:",
+        decider="local",
+        codex_bin=codex.exe,
+        data_dir=str(codex.home / "data"),
+        gemini_only=False,
+    )
 
     async def run():
         hub = Hub(cfg)

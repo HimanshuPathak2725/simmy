@@ -231,7 +231,14 @@ def wire(cfg, body, monkeypatch):
 
 
 def local(lang):
-    return Config(provider="fake:scripted", decider="local", stt="whisper-local", stt_language=lang, max_seconds=20)
+    return Config(
+        provider="fake:scripted",
+        decider="local",
+        stt="whisper-local",
+        stt_language=lang,
+        max_seconds=20,
+        gemini_only=False,
+    )
 
 
 @pytest.mark.parametrize("lang", ["en", "fr", "ar"])
@@ -354,7 +361,13 @@ def test_cloud_speech_names_openai_and_sends_the_audio_once(offline, monkeypatch
         "openskydive.audio.stt.client", lambda base_url="": httpx.AsyncClient(transport=httpx.MockTransport(handler))
     )
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-0000000000000000")
-    cfg = Config(provider="fake:scripted", decider="local", stt="openai:gpt-4o-mini-transcribe", stt_language="en")
+    cfg = Config(
+        provider="fake:scripted",
+        decider="local",
+        stt="openai:gpt-4o-mini-transcribe",
+        stt_language="en",
+        gemini_only=False,
+    )
     line, _ = voice_check(cfg)
     assert "sent to https://api.openai.com/v1" in line and posts == []
 

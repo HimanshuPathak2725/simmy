@@ -607,6 +607,8 @@ def test_missing_speech_key_names_the_configured_vendor(monkeypatch, stt, label)
     async def run():
         async with client() as (ws, s):
             s.cfg.stt = stt
+            if not stt.startswith("gemini:"):
+                s.cfg.gemini_only = False
             monkeypatch.setattr(Config, "api_key", lambda self, vendor: None)
             # Not silence: the brain never transcribes a silent recording.
             await ws.send(HEADER.pack(2, 0, 1) + b"\x00\x10\x00\xf0" * 40)

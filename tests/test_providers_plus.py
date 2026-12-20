@@ -158,7 +158,7 @@ def tool_call_events(name="click", args='{"x": 120, "y": 340}'):
 def vercel_cfg(monkeypatch, server) -> Config:
     monkeypatch.setenv("AI_GATEWAY_API_KEY", KEY)
     monkeypatch.setenv("OPENSKYDIVE_VERCEL_BASE_URL", server.url + "/v1")
-    return Config()
+    return Config(gemini_only=False)
 
 
 def test_vercel_chat_with_image_and_tool_call_round_trip(offline, server, monkeypatch):
@@ -182,8 +182,8 @@ def test_vercel_chat_with_image_and_tool_call_round_trip(offline, server, monkey
 def test_vercel_needs_a_named_model_and_a_key(monkeypatch):
     monkeypatch.delenv("AI_GATEWAY_API_KEY", raising=False)
     with pytest.raises(ValueError, match="needs a model"):
-        get_provider("vercel:", Config())
-    p = get_provider("vercel:openai/gpt-6-luna", Config())
+        get_provider("vercel:", Config(gemini_only=False))
+    p = get_provider("vercel:openai/gpt-6-luna", Config(gemini_only=False))
     assert p.base_url == "https://ai-gateway.vercel.sh/v1"
     with pytest.raises(ProviderError, match="AI_GATEWAY_API_KEY"):
         collect(p)
@@ -227,7 +227,9 @@ def test_run_dry_run_with_vercel_against_the_fake_gateway(offline, server, monke
     vercel_cfg(monkeypatch, server)
     monkeypatch.setattr("openskydive.act.backend.live_backend", lambda: pytest.fail("unexpected live input"))
     conf = tmp_path / "c.toml"
-    conf.write_text(f"data_dir = {json.dumps(str(tmp_path))}\nruns_dir = {json.dumps(str(tmp_path / 'runs'))}\n")
+    conf.write_text(
+        f"gemini_only = false\ndata_dir = {json.dumps(str(tmp_path))}\nruns_dir = {json.dumps(str(tmp_path / 'runs'))}\n"
+    )
     _fake_capture(monkeypatch)
     code = main(
         [
@@ -393,7 +395,7 @@ def test_committed_tested_list_is_valid():
 # ------------------------------------------------------------------ Ollama
 def ollama_cfg(server, tmp_path, think_toml: str = "") -> Config:
     conf = tmp_path / "c.toml"
-    conf.write_text(f'[base_urls]\nollama = "{server.url}/v1"\n' + think_toml)
+    conf.write_text(f'gemini_only = false\n[base_urls]\nollama = "{server.url}/v1"\n' + think_toml)
     server.routes[("POST", "/v1/chat/completions")] = lambda body: sse(
         {"choices": [{"delta": {"content": "click 1 2\n"}}]}
     )
@@ -438,7 +440,7 @@ def test_ollama_is_detected_by_spec_or_its_loopback_port():
     assert not is_ollama("lmstudio", "http://localhost:1234/v1")
     assert not is_ollama("openai-compatible", "https://example.com:11434/v1")
     # Other compatible servers get no Ollama fields.
-    p = get_provider("lmstudio:qwen", Config())
+    p = get_provider("lmstudio:qwen", Config(gemini_only=False))
     body = p.payload([Message("user", "hi")], [], 10)
     assert "think" not in body and "reasoning_effort" not in body
 
@@ -458,7 +460,7 @@ def test_doctor_lists_the_vercel_key_by_name_only(monkeypatch, capsys):
     monkeypatch.setattr(cli, "pointer_check", lambda cfg: ("off", None))
     monkeypatch.setattr(cli, "voice_check", lambda cfg: ("fake", None))
     monkeypatch.setattr(cli, "chatgpt_plan_check", lambda cfg: ("none", None))
-    monkeypatch.setattr(cli, "load_config", lambda *a, **k: Config(provider="vercel:openai/gpt-6-luna"))
+    monkeypatch.setattr(cli, "load_config", lambda *a, **k: Config(provider="vercel:openai/gpt-6-luna", gemini_only=False))
     assert main(["doctor"]) == 0
     out = capsys.readouterr().out
     assert "vercel" in out and "found in $AI_GATEWAY_API_KEY" in out and KEY not in out

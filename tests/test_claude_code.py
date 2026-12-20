@@ -3,6 +3,7 @@ import json
 import sys
 import types
 
+from openskydive.config import Config
 from openskydive.providers import claude_code as cc
 from openskydive.providers import get_provider
 from openskydive.types import Frame, Message
@@ -61,7 +62,7 @@ def test_delta_text():
 
 
 def test_vendor_resolves():
-    p = get_provider("claudecode:sonnet")
+    p = get_provider("claudecode:sonnet", Config(gemini_only=False))
     assert p.name == "claudecode:sonnet" and p.supports_images
 
 

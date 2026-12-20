@@ -39,7 +39,7 @@ def _doctor(monkeypatch, capsys, tmp_path, provider: str, handler) -> str:
     monkeypatch.setenv("OPENAI_API_KEY", "x")
     monkeypatch.chdir(tmp_path)
     toml = tmp_path / "openskydive.toml"
-    toml.write_text(f'provider = "{provider}"\ndecider = "local"\n')
+    toml.write_text(f'gemini_only = false\nprovider = "{provider}"\ndecider = "local"\nstt = "openai:gpt-4o-mini-transcribe"\n')
     real = cli._local_servers
     monkeypatch.setattr(cli, "_local_servers", lambda cfg: real(cfg, transport=httpx.MockTransport(handler)))
     monkeypatch.setattr(cli, "_perm_checks", lambda: ALL_OK)
@@ -92,7 +92,7 @@ def test_doctor_all_good_when_selected_local_provider_lists_models(monkeypatch, 
 
 def test_doctor_fix_names_the_server_and_another_local_one(monkeypatch):
     _clear_keys(monkeypatch)
-    fixes = doctor_fixes(ALL_OK, set(), {"lmstudio"}, Config(provider="ollama:llama3", decider="local"))
+    fixes = doctor_fixes(ALL_OK, set(), {"lmstudio"}, Config(provider="ollama:llama3", decider="local", gemini_only=False))
     assert len(fixes) == 1
     assert "Ollama" in fixes[0] and "ollama serve" in fixes[0] and "--provider lmstudio:" in fixes[0]
 
@@ -101,14 +101,18 @@ def test_doctor_flags_selected_local_server_even_with_another_local_up_and_a_key
     # Another local server lists models and a cloud key is set: neither runs the selected model.
     _clear_keys(monkeypatch)
     monkeypatch.setenv("OPENROUTER_API_KEY", "x")
-    fixes = doctor_fixes(ALL_OK, {"openrouter"}, {"ollama", "vllm"}, Config(provider="lmstudio:qwen", decider="local"))
+    fixes = doctor_fixes(
+        ALL_OK, {"openrouter"}, {"ollama", "vllm"}, Config(provider="lmstudio:qwen", decider="local", gemini_only=False)
+    )
     assert len(fixes) == 1 and "LM Studio" in fixes[0] and "--provider ollama:" in fixes[0]
 
 
 def test_doctor_fix_for_unreachable_local_provider_with_a_key_for_another(monkeypatch):
     _clear_keys(monkeypatch)
     monkeypatch.setenv("OPENROUTER_API_KEY", "x")
-    fixes = doctor_fixes(ALL_OK, {"openrouter"}, set(), Config(provider="vllm:qwen", decider="local"))
+    fixes = doctor_fixes(
+        ALL_OK, {"openrouter"}, set(), Config(provider="vllm:qwen", decider="local", gemini_only=False)
+    )
     assert len(fixes) == 1 and "vLLM" in fixes[0] and "--provider openrouter:" in fixes[0]
 
 

@@ -224,7 +224,10 @@ def test_openai_transcription_language(monkeypatch, tmp_path, setting, expected)
     monkeypatch.delenv("OPENSKYDIVE_OPENAI_BASE_URL", raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     config_file = tmp_path / "config.toml"
-    config_file.write_text(setting, encoding="utf-8")
+    config_file.write_text(
+        'gemini_only = false\nstt = "openai:gpt-4o-mini-transcribe"\n' + setting,
+        encoding="utf-8",
+    )
     cfg = load_config(config_file)
     pcm = tone(0.1)
 
@@ -309,7 +312,7 @@ def _stt_capture(monkeypatch, spec, env=None):
     mock_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     try:
         with patch.object(stt_mod, "client", return_value=mock_client):
-            rec = stt_mod.make_stt(spec, Config())
+            rec = stt_mod.make_stt(spec, Config(gemini_only=False))
             text = asyncio.run(rec.transcribe(tone(0.1), RATE))
     finally:
         asyncio.run(mock_client.aclose())
@@ -356,7 +359,7 @@ def test_deepseek_stt_mocked(monkeypatch):
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
             with patch.object(stt_mod, "client", return_value=c):
-                rec = stt_mod.make_stt("deepseek:asr", Config())
+                rec = stt_mod.make_stt("deepseek:asr", Config(gemini_only=False))
                 text = await rec.transcribe(tone(0.1), RATE)
                 with pytest.raises(RuntimeError, match="429: slow down"):
                     await rec.transcribe(tone(0.1), RATE)
@@ -387,7 +390,7 @@ def test_deepseek_stt_refuses_audio_over_its_cap_before_sending(monkeypatch):
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
             with patch.object(stt_mod, "client", return_value=c):
-                rec = stt_mod.make_stt("deepseek:asr", Config())
+                rec = stt_mod.make_stt("deepseek:asr", Config(gemini_only=False))
                 assert await rec.transcribe(silence(120), RATE) == "ok"  # exactly the cap is fine
                 with pytest.raises(
                     stt_mod.AudioTooLong, match="at most 120 s at a time; this was 121 s, so nothing was sent"

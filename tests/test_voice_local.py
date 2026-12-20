@@ -219,7 +219,7 @@ def test_local_stt_url_must_be_loopback():
     ):
         with pytest.raises(LocalURLError):
             loopback_url(bad)
-    cfg = Config(stt="whisper-local")
+    cfg = Config(stt="whisper-local", gemini_only=False)
     cfg.base_urls["whisper-local"] = "http://192.168.1.20:8178/v1"
     with pytest.raises(LocalURLError):
         make_stt(cfg.stt, cfg)  # refused before any audio exists
@@ -231,7 +231,7 @@ def test_cleartext_override_never_lets_local_stt_leave_the_mac(monkeypatch):
     check; voice that stays on this Mac keeps its own loopback-only rule."""
     monkeypatch.setenv("OPENSKYDIVE_ALLOW_CLEARTEXT_BASE_URL", "1")
     monkeypatch.setenv("OPENSKYDIVE_WHISPER_LOCAL_BASE_URL", "http://192.168.1.20:8178/v1")
-    cfg = Config(stt="whisper-local")
+    cfg = Config(stt="whisper-local", gemini_only=False)
     with pytest.raises(LocalURLError, match="must listen on 127.0.0.1"):
         make_stt(cfg.stt, cfg)
     line, fix = voice_check(cfg)
@@ -242,7 +242,9 @@ def test_run_with_a_remote_local_stt_url_exits_with_a_plain_message(tmp_path, mo
     monkeypatch.setenv("OPENSKYDIVE_WHISPER_LOCAL_BASE_URL", "http://203.0.113.7:8178/v1")
     _fake_capture(monkeypatch)
     conf = tmp_path / "c.toml"
-    conf.write_text(f"data_dir = {json.dumps(str(tmp_path))}\nruns_dir = {json.dumps(str(tmp_path / 'runs'))}\n")
+    conf.write_text(
+        f"gemini_only = false\ndata_dir = {json.dumps(str(tmp_path))}\nruns_dir = {json.dumps(str(tmp_path / 'runs'))}\n"
+    )
     wav = tmp_path / "x.wav"
     write_wav(wav, b"\0\0" * 1600, 16000)
     with pytest.raises(SystemExit, match="must listen on 127.0.0.1"):
@@ -265,7 +267,7 @@ def test_run_with_a_remote_local_stt_url_exits_with_a_plain_message(tmp_path, mo
 
 
 def test_whisper_local_is_the_default_loopback_spec():
-    cfg = Config(stt="whisper-local", stt_language="es")
+    cfg = Config(stt="whisper-local", stt_language="es", gemini_only=False)
     stt = make_stt(cfg.stt, cfg)
     assert isinstance(stt, LocalWhisper) and stt.name == "whisper-local:whisper-1"
     assert stt.base_url == "http://127.0.0.1:8178/v1" and stt.language == "es"
@@ -278,7 +280,7 @@ def test_local_transcription_sends_language_and_16k_audio_and_no_key(offline, wh
     monkeypatch.setenv("HTTPS_PROXY", "http://10.9.9.9:3128")  # a proxy would carry audio off the Mac
     monkeypatch.setenv("HTTP_PROXY", "http://10.9.9.9:3128")
     monkeypatch.setenv("ALL_PROXY", "http://10.9.9.9:3128")
-    cfg = Config(stt="whisper-local", stt_language="es")
+    cfg = Config(stt="whisper-local", stt_language="es", gemini_only=False)
     pcm = b"\x10\x00" * 24000  # 1 s at 24 kHz, as the app sends it
     text = asyncio.run(make_stt(cfg.stt, cfg).transcribe(pcm, 24000))
     assert text == SPANISH
@@ -295,7 +297,7 @@ def test_local_transcription_refuses_redirects(offline, monkeypatch):
     bounce = FakeWhisper(status=307, location=target.url + "/audio/transcriptions")
     monkeypatch.setenv("OPENSKYDIVE_WHISPER_LOCAL_BASE_URL", bounce.url)
     try:
-        cfg = Config(stt="whisper-local")
+        cfg = Config(stt="whisper-local", gemini_only=False)
         with pytest.raises(RuntimeError, match="redirect"):
             asyncio.run(make_stt(cfg.stt, cfg).transcribe(b"\0\0" * 1600, 16000))
         assert len(bounce.posts()) == 1 and target.posts() == []  # never followed
@@ -309,7 +311,7 @@ def test_local_transcription_says_what_to_do_when_no_server_runs(offline, monkey
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]  # closed again: nothing listens there
     monkeypatch.setenv("OPENSKYDIVE_WHISPER_LOCAL_BASE_URL", f"http://127.0.0.1:{port}/v1")
-    cfg = Config(stt="whisper-local")
+    cfg = Config(stt="whisper-local", gemini_only=False)
     with pytest.raises(RuntimeError, match="no local speech-to-text server answers"):
         asyncio.run(make_stt(cfg.stt, cfg).transcribe(b"\0\0" * 1600, 16000))
 
@@ -330,7 +332,7 @@ def test_cloud_transcription_gets_the_language_too(monkeypatch):
 
     monkeypatch.setattr("openskydive.audio.stt.client", fake_client)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-0000000000000000")
-    cfg = Config(stt="openai:gpt-4o-mini-transcribe", stt_language="pt-BR")
+    cfg = Config(stt="openai:gpt-4o-mini-transcribe", stt_language="pt-BR", gemini_only=False)
     cfg.stt_language = normalize_language(cfg.stt_language)
     stt = make_stt(cfg.stt, cfg)
     assert isinstance(stt, OpenAITranscription) and not isinstance(stt, LocalWhisper)
@@ -443,7 +445,9 @@ def test_voice_file_with_whisper_local_runs_offline(offline, whisper, tmp_path, 
     script.write_text('press cmd+t\ndone "opened a new tab"\n')
     monkeypatch.setenv("OPENSKYDIVE_FAKE_SCRIPT_FILE", str(script))
     conf = tmp_path / "c.toml"
-    conf.write_text(f"data_dir = {json.dumps(str(tmp_path))}\nruns_dir = {json.dumps(str(tmp_path / 'runs'))}\n")
+    conf.write_text(
+        f"gemini_only = false\ndata_dir = {json.dumps(str(tmp_path))}\nruns_dir = {json.dumps(str(tmp_path / 'runs'))}\n"
+    )
     _fake_capture(monkeypatch)
     code = main(
         [
@@ -499,7 +503,9 @@ def test_spanish_request_drives_a_dry_run_session_through_the_scripted_model(off
     assert rate == 24000 and len(pcm) / 2 / rate > 0.8
     planner = FakeProvider("scripted", 'press cmd+t\ndone "abrí una pestaña nueva"\n')
     monkeypatch.setattr("openskydive.server.session.get_provider", lambda *_: planner)
-    hub = Hub(Config(provider="fake:scripted", decider="local", stt="whisper-local", stt_language="es"))
+    hub = Hub(
+        Config(provider="fake:scripted", decider="local", stt="whisper-local", stt_language="es", gemini_only=False)
+    )
 
     async def run():
         seen = []

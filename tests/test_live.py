@@ -131,7 +131,21 @@ def test_openai_session_update_has_tools_and_vad():
     from openskydive.live import TOOLS
 
     s = b.session_update("sys", TOOLS)["session"]
-    assert {t["name"] for t in s["tools"]} == {"act", "find", "check", "say", "task", "draw"}
+    assert {t["name"] for t in s["tools"]} == {
+        "click_element",
+        "type_text",
+        "press_keys",
+        "scroll_screen",
+        "open_app",
+        "close_app",
+        "annotate_screen",
+        "act",
+        "find",
+        "check",
+        "say",
+        "task",
+        "draw",
+    }
     assert s["audio"]["input"]["turn_detection"]["interrupt_response"] is True
     assert b.prefers_crops and b.max_fps <= 1
 
@@ -360,7 +374,8 @@ def test_live_agent_end_to_end_with_fake_backend():
         await s.live_start()
         assert isinstance(s.live.backend, FakeLiveBackend)
         # utterance 1, pause, utterance 2, pause: sent like a client mic
-        for chunk in (tone(0.6), silence(0.5), tone(0.6), silence(0.5)):
+        # (pause exceeds default live_silence_ms=550 ms so server VAD flushes each utterance)
+        for chunk in (tone(0.6), silence(0.7), tone(0.6), silence(0.7)):
             for i in range(0, len(chunk), 1920):
                 s.media(bytes([2]) + b"\0" * 12 + chunk[i : i + 1920])
             await asyncio.sleep(0.05)

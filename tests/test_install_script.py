@@ -35,6 +35,8 @@ def write_sums(release: Path, entries: dict[str, str]) -> None:
 
 
 def run(tmp_path: Path, release: Path, dest: Path, **extra: str) -> subprocess.CompletedProcess:
+    if not shutil.which("sh"):
+        pytest.skip("POSIX sh not available on PATH")
     tmpdir = tmp_path / "t"
     tmpdir.mkdir(exist_ok=True)
     env = {
@@ -241,6 +243,8 @@ def test_windows_prints_the_msi_link(tmp_path, linux_release):
 def test_unrendered_template_refuses_to_guess_a_repo(tmp_path):
     if "{{REPO_SLUG}}" not in SCRIPT.read_text(encoding="utf-8"):
         pytest.skip("rendered copy")
+    if not shutil.which("sh"):
+        pytest.skip("POSIX sh not available on PATH")
     env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path), "OPENSKYDIVE_OS": "Linux"}
     r = subprocess.run(["sh", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=30)
     assert r.returncode != 0 and "unrendered template" in r.stderr

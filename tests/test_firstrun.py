@@ -55,16 +55,21 @@ def _clear_keys(monkeypatch):
 
 def test_doctor_all_good(monkeypatch):
     _clear_keys(monkeypatch)
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    assert doctor_fixes(ALL_OK, {"gemini"}, set(), Config()) == []
+    assert doctor_notes(Config()) == []
     monkeypatch.setenv("OPENROUTER_API_KEY", "x")
     monkeypatch.setenv("OPENAI_API_KEY", "x")
-    assert doctor_fixes(ALL_OK, {"openrouter", "openai"}, set(), Config()) == []
-    assert doctor_notes(Config()) == []
+    legacy = Config(provider="openrouter:google/gemini-3.1-flash-lite", decider="openai:gpt-6-luna", gemini_only=False)
+    assert doctor_fixes(ALL_OK, {"openrouter", "openai"}, set(), legacy) == []
+    assert doctor_notes(legacy) == []
 
 
 def test_doctor_explains_missing_permissions_and_keys(monkeypatch):
     _clear_keys(monkeypatch)
     perms = [("Screen Recording", "MISSING", ""), ("Accessibility", "ok", ""), ("Microphone", "DENIED", "")]
-    fixes = doctor_fixes(perms, set(), set(), Config(), host_app="Terminal")
+    legacy = Config(provider="openrouter:google/gemini-3.1-flash-lite", decider="openai:gpt-6-luna", gemini_only=False)
+    fixes = doctor_fixes(perms, set(), set(), legacy, host_app="Terminal")
     text = "\n".join(fixes)
     assert len(fixes) == 3
     assert "Screen Recording is off" in text and "turn on Terminal" in text
@@ -72,62 +77,65 @@ def test_doctor_explains_missing_permissions_and_keys(monkeypatch):
     assert "Microphone is blocked for Terminal" in text
     assert "No model is reachable" in text and "fake:demo" in text
     assert not any("MISSING" in f for f in fixes)
-    assert "offline 'local' checker" in doctor_notes(Config())[0]
+    assert "offline 'local' checker" in doctor_notes(legacy)[0]
 
 
 def test_doctor_points_to_a_model_you_have_a_key_for(monkeypatch):
     _clear_keys(monkeypatch)
     monkeypatch.setenv("GEMINI_API_KEY", "x")
-    fixes = doctor_fixes(ALL_OK, {"gemini"}, set(), Config(provider="anthropic:claude-haiku-5-5"))
+    fixes = doctor_fixes(ALL_OK, {"gemini"}, set(), Config(provider="anthropic:claude-haiku-5-5", gemini_only=False))
     assert any("needs ANTHROPIC_API_KEY" in f and "--provider gemini:" in f for f in fixes)
 
 
 def test_doctor_local_server_counts_as_a_model(monkeypatch):
     _clear_keys(monkeypatch)
-    fixes = doctor_fixes(ALL_OK, set(), {"ollama"}, Config(provider="ollama:llama3", decider="local"))
+    fixes = doctor_fixes(ALL_OK, set(), {"ollama"}, Config(provider="ollama:llama3", decider="local", gemini_only=False))
     assert fixes == []
 
 
 def test_serve_falls_back_to_local_decider(monkeypatch):
     _clear_keys(monkeypatch)
-    cfg = Config(provider="fake:demo", decider="openai:gpt-6-luna")
+    cfg = Config(provider="fake:demo", decider="openai:gpt-6-luna", gemini_only=False)
     notes = serve_notes(cfg)
     assert cfg.decider == "local" and len(notes) == 1 and "offline" in notes[0]
-    cfg = Config(provider="openrouter:google/gemini-3.1-flash-lite", decider="local")
+    cfg = Config(provider="openrouter:google/gemini-3.1-flash-lite", decider="local", gemini_only=False)
     assert "OPENROUTER_API_KEY" in serve_notes(cfg)[0]
 
 
 def test_serve_dictates_with_deepseek_only_when_it_is_the_planner(monkeypatch):
     _clear_keys(monkeypatch)
     monkeypatch.setenv("DEEPSEEK_API_KEY", "x")
-    cfg = Config(provider="deepseek:deepseek-flash", decider="local")
+    legacy_stt = "openai:gpt-4o-mini-transcribe"
+    cfg = Config(provider="deepseek:deepseek-flash", decider="local", stt=legacy_stt, gemini_only=False)
     assert any("deepseek:asr" in n for n in serve_notes(cfg)) and cfg.stt == "deepseek:asr"
-    other = Config(provider="fake:demo", decider="local")  # voice never goes to a vendor the app did not name
+    other = Config(provider="fake:demo", decider="local", stt=legacy_stt, gemini_only=False)  # voice never goes to a vendor the app did not name
     serve_notes(other)
-    assert other.stt == Config().stt
+    assert other.stt == legacy_stt
     monkeypatch.setenv("OPENAI_API_KEY", "x")
-    cfg = Config(provider="deepseek:deepseek-flash", decider="local")
+    cfg = Config(provider="deepseek:deepseek-flash", decider="local", stt=legacy_stt, gemini_only=False)
     serve_notes(cfg)
-    assert cfg.stt == Config().stt
+    assert cfg.stt == legacy_stt
 
 
 def test_serve_says_where_the_key_came_from(monkeypatch):
     _clear_keys(monkeypatch)
     monkeypatch.setenv("OPENROUTER_API_KEY", FAKE_OR_KEY)
     monkeypatch.setenv("OPENSKYDIVE_APP_KEYS", "OPENROUTER_API_KEY")
-    notes = serve_notes(Config(provider="openrouter:x/y", decider="local"))
+    notes = serve_notes(Config(provider="openrouter:x/y", decider="local", gemini_only=False))
     assert notes == ["model openrouter:x/y uses OPENROUTER_API_KEY, from OpenSkydive.app (Keychain)"]
     assert not any("sk-or" in n for n in notes)
     monkeypatch.delenv("OPENSKYDIVE_APP_KEYS")
-    assert serve_notes(Config(provider="openrouter:x/y", decider="local"))[0].endswith("from this environment")
+    assert serve_notes(Config(provider="openrouter:x/y", decider="local", gemini_only=False))[0].endswith(
+        "from this environment"
+    )
 
 
 def test_serve_without_key_says_who_should_supply_it(monkeypatch):
     _clear_keys(monkeypatch)
     monkeypatch.setenv("OPENSKYDIVE_APP_KEYS", "")  # started by the app, nothing saved
-    assert "not saved in OpenSkydive.app" in serve_notes(Config(provider="openrouter:x/y", decider="local"))[0]
+    assert "not saved in OpenSkydive.app" in serve_notes(Config(provider="openrouter:x/y", decider="local", gemini_only=False))[0]
     monkeypatch.delenv("OPENSKYDIVE_APP_KEYS")  # started by hand
-    note = serve_notes(Config(provider="openrouter:x/y", decider="local"))[0]
+    note = serve_notes(Config(provider="openrouter:x/y", decider="local", gemini_only=False))[0]
     assert "export OPENROUTER_API_KEY=" in note and "reach only the brain the app starts" in note
 
 

@@ -42,10 +42,10 @@ def collect(provider, images=(FRAME,)):
     return asyncio.run(go())
 
 
-def cfg_with(monkeypatch, **env):
+def cfg_with(monkeypatch, *, gemini_only=False, **env):
     for k, v in env.items():
         monkeypatch.setenv(k, v)
-    return Config()
+    return Config(gemini_only=gemini_only)
 
 
 def test_anthropic_stream(mock, monkeypatch):
@@ -82,7 +82,7 @@ def test_gemini_stream(mock, monkeypatch):
             ]
         )
     )
-    p = get_provider("gemini:gemini-3.1-flash-lite", cfg_with(monkeypatch, GEMINI_API_KEY="g"))
+    p = get_provider("gemini:gemini-3.1-flash-lite", cfg_with(monkeypatch, gemini_only=True, GEMINI_API_KEY="g"))
     assert collect(p) == ["press return\n"]
     req = seen[0]
     assert req.url.path.endswith(":streamGenerateContent") and req.headers["x-goog-api-key"] == "g"
@@ -141,7 +141,7 @@ def test_deepseek_needs_its_key(mock, monkeypatch):
     seen = mock(lambda r: sse([]))
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     with pytest.raises(ProviderError, match="DEEPSEEK_API_KEY"):
-        collect(get_provider("deepseek:deepseek-flash", Config()))
+        collect(get_provider("deepseek:deepseek-flash", Config(gemini_only=False)))
     assert seen == []
 
 
@@ -158,7 +158,7 @@ def test_http_error_is_sanitized(mock, monkeypatch):
 def test_missing_key_errors_without_network(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("CLAUDE_API_KEY", raising=False)
-    p = get_provider("anthropic:x", Config())
+    p = get_provider("anthropic:x", Config(gemini_only=False))
     with pytest.raises(ProviderError):
         collect(p)
 
@@ -279,7 +279,7 @@ def test_gemini_thinking_defaults_and_400_retry(mock, monkeypatch):
         return sse([{"candidates": [{"content": {"parts": [{"text": "wait 1\n"}]}}]}])
 
     seen = mock(handler)
-    p = get_provider("gemini:gemini-3.5-flash-lite", cfg_with(monkeypatch, GEMINI_API_KEY="g"))
+    p = get_provider("gemini:gemini-3.5-flash-lite", cfg_with(monkeypatch, gemini_only=True, GEMINI_API_KEY="g"))
     assert collect(p) == ["wait 1\n"]
     assert len(seen) == 2 and p.thinking is None
 

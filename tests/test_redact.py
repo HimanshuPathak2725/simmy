@@ -50,7 +50,7 @@ def fail_with(provider):
 def test_json_message_echoing_the_key_is_scrubbed(keys, mock):
     body = {"error": {"message": f"Invalid API key: {OR_KEY}", "code": 401}, "user_id": "u_123"}
     mock(lambda r: httpx.Response(401, json=body))
-    msg = fail_with(get_provider("openrouter:x/y", Config()))
+    msg = fail_with(get_provider("openrouter:x/y", Config(gemini_only=False)))
     assert OR_KEY not in msg and "sk-or" not in msg and "u_123" not in msg
     assert "HTTP 401" in msg and "Invalid API key" in msg and MARK in msg
 
@@ -61,7 +61,7 @@ def test_plain_text_body_echoing_headers_and_query_is_scrubbed(keys, mock):
         f"Authorization: Bearer {OR_KEY}\nx-api-key: {ODD_KEY}\n"
     )
     mock(lambda r: httpx.Response(502, content=body.encode(), headers={"content-type": "text/plain"}))
-    msg = fail_with(get_provider("openrouter:x/y", Config()))
+    msg = fail_with(get_provider("openrouter:x/y", Config(gemini_only=False)))
     for secret in (OR_KEY, ODD_KEY, GOOGLE_KEY):
         assert secret not in msg
     assert "HTTP 502" in msg and "502 Bad Gateway" in msg and "alt=sse" in msg
@@ -70,7 +70,7 @@ def test_plain_text_body_echoing_headers_and_query_is_scrubbed(keys, mock):
 
 def test_configured_value_without_a_known_shape_is_scrubbed(keys, mock):
     mock(lambda r: httpx.Response(400, json={"error": {"message": f"bad token {ODD_KEY}", "type": "auth_error"}}))
-    msg = fail_with(get_provider("openrouter:x/y", Config()))
+    msg = fail_with(get_provider("openrouter:x/y", Config(gemini_only=False)))
     assert ODD_KEY not in msg and "bad token" in msg
 
 
@@ -83,7 +83,7 @@ def test_key_at_the_cut_off_is_not_left_half_visible(keys):
 def test_stream_error_event_is_scrubbed(keys, mock):
     events = f"data: {json.dumps({'error': {'message': 'upstream said ' + OR_KEY}})}\n\n"
     mock(lambda r: httpx.Response(200, content=events.encode(), headers={"content-type": "text/event-stream"}))
-    msg = fail_with(get_provider("openrouter:x/y", Config()))
+    msg = fail_with(get_provider("openrouter:x/y", Config(gemini_only=False)))
     assert OR_KEY not in msg and "upstream said" in msg
 
 
