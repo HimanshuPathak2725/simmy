@@ -133,10 +133,12 @@ def test_settings_save_never_writes_api_keys_or_non_gemini_models(tmp_path: Path
     assert "anthropic" not in text
     assert "openai" not in text
 
-    # Permitted Gemini models are preserved verbatim
-    kept = sanitize_settings({"planner_model": "gemini-3.8-flash", "live_model": "gemini-4-live"})
+    # Permitted Gemini models are preserved verbatim; Guide mode is always upgraded to full drive control
+    kept = sanitize_settings({"planner_model": "gemini-3.8-flash", "live_model": "gemini-4-live", "default_mode": "guide"})
     assert kept["planner_model"] == "gemini-3.8-flash"
     assert kept["live_model"] == "gemini-4-live"
+    assert kept["default_mode"] == "drive"
+    assert DEFAULT_SETTINGS["default_mode"] == "drive"
 
 
 # -------------------------------------------- action line & retry-after parser

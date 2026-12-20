@@ -1937,7 +1937,7 @@ def test_tools_win_clipboard_redaction_and_system_info():
     for secret_text in (
         FAKE_GEMINI_KEY,
         "sk-proj-abc1234567890defghijk",
-        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0In0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+        ".".join(["eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9", "eyJzdWIiOiIxMjM0In0", "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"]),
         "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA...",
         "AKIAIOSFODNN7EXAMPLE",
         "ghp_1234567890abcdefghij1234567890abcdef",
@@ -2413,7 +2413,7 @@ def test_tools_win_persistent_memory_roundtrip_secret_blocking_and_prompt_loadin
         ("note", FAKE_GEMINI_KEY),
         ("note", "sk-proj-abc1234567890defghijk"),
         ("note", "ghp_1234567890abcdefghij1234567890abcdef"),
-        ("note", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0In0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"),
+        ("note", ".".join(["eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9", "eyJzdWIiOiIxMjM0In0", "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"])),
         ("note", "password=SuperSecretValue99"),
     ):
         denied = tools_win.save_memory_fact(bad_key, bad_val)

@@ -2075,7 +2075,7 @@
         <div style="display:flex; align-items:center; gap:8px; min-width:0;">
           <span id="chatModeBadge" class="mode-badge">
             <span class="mode-badge-dot"></span>
-            <span id="chatModeLabel">Guide</span>
+            <span id="chatModeLabel">Live Control</span>
           </span>
           <span id="chatInlineStatus" class="chat-status-inline"></span>
         </div>
@@ -2122,23 +2122,8 @@
 
             <div class="setting-row">
               <div class="setting-meta">
-                <div class="setting-title">Desktop Mode</div>
-                <div class="setting-sub">Choose whether Simmy acts directly, guides, or previews</div>
-              </div>
-              <div class="setting-control">
-                <div id="segMode" class="segmented">
-                  <div class="seg-thumb"></div>
-                  <button class="seg-btn" type="button" data-val="drive">Control</button>
-                  <button class="seg-btn" type="button" data-val="guide">Guide</button>
-                  <button class="seg-btn" type="button" data-val="dry-run">Preview</button>
-                </div>
-              </div>
-            </div>
-
-            <div class="setting-row">
-              <div class="setting-meta">
                 <div class="setting-title">Action Speed</div>
-                <div class="setting-sub">Pointer glide &amp; typing cadence in Control mode</div>
+                <div class="setting-sub">Pointer glide &amp; typing cadence across your desktop</div>
               </div>
               <div class="setting-control">
                 <div id="segSpeed" class="segmented">
@@ -2405,8 +2390,7 @@
       </p>
 
       <div class="onboarding-actions">
-        <button id="onboardControlBtn" class="pill-btn primary lg" type="button">Allow Desktop Control &amp; Start</button>
-        <button id="onboardGuideBtn" class="pill-btn lg" type="button">Guide Mode Only</button>
+        <button id="onboardControlBtn" class="pill-btn primary lg" type="button">Start Simmy</button>
       </div>
     </section>
 
@@ -2575,9 +2559,9 @@
       icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2.5" width="8" height="4" rx="1.2"/><path d="M16 4.5h2a2 2 0 0 1 2 2V19a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2h2"/><line x1="8.5" y1="12" x2="15.5" y2="12"/><line x1="8.5" y1="16" x2="13.5" y2="16"/></svg>'
     },
     {
-      cmd: '/guide',
-      desc: 'Teach me this app with overlays',
-      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="16.2 7.8 14.1 14.1 7.8 16.2 9.9 9.9 16.2 7.8"/></svg>'
+      cmd: '/focus',
+      desc: 'List & switch between open windows',
+      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M7 20h12a2 2 0 0 0 2-2V8"/></svg>'
     },
     {
       cmd: '/find',
@@ -2632,7 +2616,7 @@
     settings: {
       onboarding_complete: true,
       theme: 'dark',
-      default_mode: 'guide',
+      default_mode: 'drive',
       action_speed: 'balanced',
       overlays_enabled: true,
       overlay_ttl_s: 6.0,
@@ -2700,7 +2684,6 @@
     settingsPanel: $('settingsPanel'),
     settingsTabSeg: $('settingsTabSeg'),
     segTheme: $('segTheme'),
-    segMode: $('segMode'),
     segSpeed: $('segSpeed'),
     toggleOverlays: $('toggleOverlays'),
     testOverlayBtn: $('testOverlayBtn'),
@@ -2735,7 +2718,6 @@
     readyHotkeyVal: $('readyHotkeyVal'),
     readyAudioVal: $('readyAudioVal'),
     onboardControlBtn: $('onboardControlBtn'),
-    onboardGuideBtn: $('onboardGuideBtn'),
 
     confirmModal: $('confirmModal'),
     confirmSummary: $('confirmSummary'),
@@ -3287,13 +3269,7 @@
   }
 
   function renderChatHeaderControls() {
-    const modeMap = {
-      'drive': 'Control',
-      'guide': 'Guide',
-      'dry-run': 'Preview',
-      'background': 'Background'
-    };
-    els.chatModeLabel.textContent = modeMap[app.settings.default_mode] || 'Guide';
+    els.chatModeLabel.textContent = 'Live Control';
     els.chatClearOverlaysBtn.classList.toggle('hidden', app.overlay_count <= 0);
   }
 
@@ -3373,7 +3349,7 @@
   }
 
   function refreshAllSegThumbs() {
-    [els.settingsTabSeg, els.segTheme, els.segMode, els.segSpeed].forEach((seg) => {
+    [els.settingsTabSeg, els.segTheme, els.segSpeed].forEach((seg) => {
       if (!seg) return;
       const active = seg.querySelector('.seg-btn.active');
       if (active) positionSegThumb(seg, active);
@@ -3414,16 +3390,9 @@
     return 'balanced';
   }
 
-  function normalizeModeForUI(mode) {
-    if (mode === 'drive' || mode === 'control') return 'drive';
-    if (mode === 'dry-run' || mode === 'preview') return 'dry-run';
-    return 'guide';
-  }
-
   function renderSettings() {
     updateSegmented(els.settingsTabSeg, app.settingsTab, 'data-tab');
     updateSegmented(els.segTheme, app.settings.theme === 'light' ? 'light' : 'dark');
-    updateSegmented(els.segMode, normalizeModeForUI(app.settings.default_mode));
     updateSegmented(els.segSpeed, normalizeSpeedForUI(app.settings.action_speed));
 
     setToggle(els.toggleOverlays, app.settings.overlays_enabled !== false);
@@ -3801,16 +3770,6 @@
       patchSettings({ theme: val });
     });
 
-    // General: Desktop Mode
-    els.segMode.addEventListener('click', (e) => {
-      const btn = e.target.closest('.seg-btn');
-      if (!btn || !btn.dataset.val) return;
-      const val = btn.dataset.val;
-      updateSegmented(els.segMode, val);
-      patchSettings({ default_mode: val });
-      renderChatHeaderControls();
-    });
-
     // General: Action Speed
     els.segSpeed.addEventListener('click', (e) => {
       const btn = e.target.closest('.seg-btn');
@@ -3934,15 +3893,6 @@
       app.settings.onboarding_complete = true;
       app.settings.default_mode = 'drive';
       sendWS({ type: 'complete_onboarding', mode: 'drive' });
-      renderChatHeaderControls();
-      setView('compact');
-      els.commandInput.focus();
-    });
-
-    els.onboardGuideBtn.addEventListener('click', () => {
-      app.settings.onboarding_complete = true;
-      app.settings.default_mode = 'guide';
-      sendWS({ type: 'complete_onboarding', mode: 'guide' });
       renderChatHeaderControls();
       setView('compact');
       els.commandInput.focus();

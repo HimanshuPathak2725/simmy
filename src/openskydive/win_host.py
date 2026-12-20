@@ -59,7 +59,7 @@ DEFAULT_PORT = 8765
 SPEAKER_ECHO_TAIL_S = 0.65
 
 VALID_THEMES = frozenset({"dark", "light"})
-VALID_MODES = frozenset({"dry-run", "guide", "background", "drive"})
+VALID_MODES = frozenset({"drive"})
 VALID_ACTION_SPEEDS = frozenset({"careful", "slow", "deliberate", "balanced", "fast"})
 VALID_FOCUS_POLICIES = frozenset({"automatic", "keep-in-simmy", "keep-in-target"})
 VALID_PANELS = frozenset({"compact", "onboarding", "settings", "palette", "chat"})
@@ -78,7 +78,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "live_primary": True,
     "planner_model": PERMITTED_GEMINI_PLANNER_MODELS[0],
     "live_model": PERMITTED_GEMINI_LIVE_MODELS[0],
-    "default_mode": "guide",
+    "default_mode": "drive",
     "private_scope": False,
     "target_app": "",
     "auto_resume_on_idle": False,
@@ -137,8 +137,8 @@ def sanitize_settings(raw: dict[str, Any] | None) -> dict[str, Any]:
     theme = str(out.get("theme") or "dark").strip().lower()
     out["theme"] = theme if theme in VALID_THEMES else "dark"
 
-    mode = str(out.get("default_mode") or "guide").strip().lower()
-    out["default_mode"] = mode if mode in VALID_MODES else "guide"
+    # Simmy is a full-fledged direct desktop control assistant (Guide mode removed).
+    out["default_mode"] = "drive"
 
     speed = str(out.get("action_speed") or "balanced").strip().lower()
     out["action_speed"] = speed if speed in VALID_ACTION_SPEEDS else "balanced"
@@ -942,9 +942,7 @@ class SimmyHost:
             patch = msg["settings"]
         merged = dict(self.settings)
         merged.update(patch)
-        mode = msg.get("mode")
-        if isinstance(mode, str) and mode.strip().lower() in VALID_MODES:
-            merged["default_mode"] = mode.strip().lower()
+        merged["default_mode"] = "drive"
         merged["onboarding_complete"] = True
         await self._apply_settings_update(merged)
         self.panel = "compact"
@@ -1285,14 +1283,14 @@ class SimmyHost:
             try:
                 async with ws_connect(uri, max_size=8 << 20, proxy=None) as ws:
                     self.brain_ws = ws
-                    mode = self.settings["default_mode"]
+                    mode = "drive"
                     x, y, w, h, scale = self._display
                     await self._send_brain(
                         "session.create",
                         platform="windows",
-                        modes=["dry-run", "guide", "background", "drive"],
+                        modes=["drive"],
                         mode=mode,
-                        drive_consent=(mode == "drive"),
+                        drive_consent=True,
                         capabilities=["ax.query", "live", "voice.out", "draw"],
                         target_app=self.settings["target_app"] or None,
                         displays=[{"id": 1, "x": x, "y": y, "width": w, "height": h, "scale": scale}],
