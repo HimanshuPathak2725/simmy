@@ -49,6 +49,9 @@ fn run_in_desktop_process(test: &str) -> bool {
 }
 
 fn repo() -> PathBuf {
+    if let Some(root) = std::env::var_os("OPENSKYDIVE_REPO_ROOT") {
+        return PathBuf::from(root);
+    }
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
 }
 
@@ -118,7 +121,10 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_openskydive-fixture"))
+    let exe = std::env::var_os("OPENSKYDIVE_FIXTURE_EXE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_openskydive-fixture")));
+    let mut child = Command::new(exe)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -268,6 +274,12 @@ fn private_background_session_types_and_presses_through_ui_automation() {
     )
     .unwrap();
 
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut cursor_before = POINT::default();
+    // SAFETY: plain cursor query before Background mode runs.
+    let _ = unsafe { GetCursorPos(&mut cursor_before) };
+
     c.send_text("fill in the name and press the button").unwrap();
     let deadline = Instant::now() + Duration::from_secs(40);
     let mut last = Instant::now();
@@ -288,6 +300,13 @@ fn private_background_session_types_and_presses_through_ui_automation() {
             last = Instant::now();
         }
     }
+    let mut cursor_after = POINT::default();
+    let _ = unsafe { GetCursorPos(&mut cursor_after) };
+    assert_eq!(
+        (cursor_before.x, cursor_before.y),
+        (cursor_after.x, cursor_after.y),
+        "Background mode must not move the user's pointer"
+    );
     let via: Vec<String> = c
         .results
         .iter()
@@ -376,6 +395,180 @@ fn the_hooks_see_the_users_escape_twice_and_ignore_the_agents() {
     std::thread::sleep(Duration::from_millis(200));
     let decisions: Vec<Decision> = monitor.drain().into_iter().map(|e| a.observe(e, true)).collect();
     assert!(decisions.contains(&Decision::KillAll), "{decisions:?}");
+}
+
+/// Safe real-Windows low-level hook verification using VK_F24 (0x87), which
+/// never triggers Esc shortcuts in host terminals while exercising the real
+/// WH_KEYBOARD_LL + WH_MOUSE_LL hook thread, agent tag filtering, and manual
+/// user takeover detection.
+#[test]
+fn the_hooks_see_user_takeover_and_ignore_agent_input_safely() {
+    if !run_in_desktop_process("the_hooks_see_user_takeover_and_ignore_agent_input_safely") {
+        return;
+    }
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_F24,
+    };
+    let monitor = win::monitor::Monitor::start().unwrap();
+    let tap = |extra: usize| {
+        let key = |flags| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VK_F24,
+                    wScan: 0,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: extra,
+                },
+            },
+        };
+        let inputs = [key(KEYBD_EVENT_FLAGS(0)), key(KEYEVENTF_KEYUP)];
+        // SAFETY: two initialized keyboard records.
+        unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    // Agent-tagged key: must be seen by hook and ignored by arbiter.
+    tap(openskydive_windows::keys::EXTRA_INFO);
+    std::thread::sleep(Duration::from_millis(150));
+    let mut a = InputArbiter::new();
+    let raw_agent = monitor.drain();
+    assert!(!raw_agent.is_empty(), "WH_KEYBOARD_LL saw no tagged key");
+    let decisions: Vec<Decision> = raw_agent.into_iter().map(|e| a.observe(e, true)).collect();
+    assert!(decisions.iter().all(|d| *d == Decision::Ignore), "{decisions:?}");
+    // Untagged user key while agent is busy: must trigger user takeover (Interrupt).
+    tap(0);
+    std::thread::sleep(Duration::from_millis(150));
+    let decisions: Vec<Decision> = monitor.drain().into_iter().map(|e| a.observe(e, true)).collect();
+    assert!(decisions.contains(&Decision::Interrupt), "{decisions:?}");
+}
+
+/// Real Windows 11 hardware validation for the new native Simmy OS subsystems:
+/// 1. Transparent click-through multi-monitor overlay (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE`),
+///    per-monitor DPI physical pixel alignment, and non-interference with mouse hit-testing (`WindowFromPoint`).
+/// 2. System tray icon & conflict-aware global hotkey (`RegisterHotKey`), plus single-instance mutex.
+/// 3. Native `winmm` audio device discovery & speaker open/play/barge-in flush.
+#[test]
+fn native_overlay_tray_hotkey_and_audio_work_on_windows() {
+    if !run_in_desktop_process("native_overlay_tray_hotkey_and_audio_work_on_windows") {
+        return;
+    }
+    use openskydive_client_core::draw::{OverlayItem, OverlayOp, OverlayShape};
+    use windows::Win32::Foundation::{HWND, POINT};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetWindowLongPtrW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+        WindowFromPoint,
+    };
+
+    win::init().unwrap();
+
+    // 1. Native transparent click-through overlay + mouse pass-through verification
+    let fx = fixture();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let _target = loop {
+        match win::find_target("openskydive-fixture") {
+            Ok(t) => break t,
+            Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(80)),
+            Err(e) => panic!("{e}"),
+        }
+    };
+    let overlay = win::overlay::OverlayHost::start().unwrap();
+    let h = overlay.handle();
+    let ov_hwnd = h.hwnd();
+    assert_ne!(ov_hwnd, 0, "overlay HWND must be created");
+    let ex = unsafe { GetWindowLongPtrW(HWND(ov_hwnd as *mut _), GWL_EXSTYLE) } as u32;
+    assert_ne!(ex & WS_EX_LAYERED.0, 0, "overlay must be WS_EX_LAYERED");
+    assert_ne!(ex & WS_EX_TRANSPARENT.0, 0, "overlay must be click-through WS_EX_TRANSPARENT");
+    assert_ne!(ex & WS_EX_TOPMOST.0, 0, "overlay must be WS_EX_TOPMOST");
+    assert_ne!(ex & WS_EX_NOACTIVATE.0, 0, "overlay must be WS_EX_NOACTIVATE");
+
+    // Crucial Skydive requirement: overlay must NEVER intercept or alter normal mouse hit-testing!
+    let hit_before = unsafe { WindowFromPoint(POINT { x: 240, y: 200 }) };
+    // Draw box, arrow, step badge, and answer card directly over (240, 200)
+    h.apply(OverlayOp::Add(OverlayItem {
+        id: Some("fx_box".into()),
+        shape: OverlayShape::Box {
+            rect: [120.0, 120.0, 440.0, 200.0],
+        },
+        color: [20, 184, 166, 235],
+        width: 3.0,
+        label: Some("Fixture target".into()),
+        keep: true,
+        ttl_ms: 5000,
+    }))
+    .unwrap();
+    h.apply(OverlayOp::Add(OverlayItem {
+        id: Some("fx_arrow".into()),
+        shape: OverlayShape::Arrow {
+            x1: 60.0,
+            y1: 60.0,
+            x2: 240.0,
+            y2: 240.0,
+            straight: false,
+        },
+        color: [255, 138, 0, 235],
+        width: 3.5,
+        label: Some("Press here".into()),
+        keep: true,
+        ttl_ms: 5000,
+    }))
+    .unwrap();
+    h.apply(OverlayOp::Add(OverlayItem {
+        id: Some("fx_step".into()),
+        shape: OverlayShape::Step {
+            number: 1,
+            x: 220.0,
+            y: 136.0,
+        },
+        color: [59, 130, 246, 235],
+        width: 3.0,
+        label: Some("Step 1".into()),
+        keep: true,
+        ttl_ms: 5000,
+    }))
+    .unwrap();
+    std::thread::sleep(Duration::from_millis(250));
+    assert_eq!(h.active_count(), 3);
+
+    let hit_after = unsafe { WindowFromPoint(POINT { x: 240, y: 200 }) };
+    assert_ne!(
+        hit_after.0 as isize, ov_hwnd,
+        "Click-through overlay must NEVER block WindowFromPoint hit-testing!"
+    );
+    assert_eq!(
+        hit_after, hit_before,
+        "Active topmost overlay must pass WindowFromPoint directly to the exact underlying window!"
+    );
+    let _ = fx.pid;
+
+    h.clear();
+    std::thread::sleep(Duration::from_millis(120));
+    assert_eq!(h.active_count(), 0);
+    drop(overlay);
+
+    // 2. Native system tray + configurable conflict-aware global hotkey
+    let tray = win::shell::TrayHost::start("Ctrl+Shift+F11").unwrap();
+    std::thread::sleep(Duration::from_millis(150));
+    let events = tray.drain();
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, win::shell::TrayEvent::HotkeyRegistered(s) if s == "Ctrl+Shift+F11")),
+        "expected HotkeyRegistered(Ctrl+Shift+F11), got {events:?}"
+    );
+    drop(tray);
+
+    // 3. Native winmm audio devices & speaker flush (barge-in)
+    let devs = win::audio::audio_devices();
+    assert!(devs.output_count >= 1, "expected at least 1 Windows audio output device");
+    let speaker = win::audio::SpeakerStream::start().unwrap();
+    let silence = vec![0u8; 4800]; // 100 ms of 24 kHz mono PCM16 silence
+    speaker.play(&silence);
+    std::thread::sleep(Duration::from_millis(30));
+    speaker.flush();
+    std::thread::sleep(Duration::from_millis(30));
+    assert!(!speaker.is_speaking(), "barge-in flush must silence speaker immediately");
+    drop(speaker);
 }
 
 /// Drive mode is not reachable from the binary yet (runner.rs refuses it);

@@ -6,18 +6,21 @@
 //! client without UI, Esc twice stops everything.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::backend::{AxAction, Backends};
+use crate::draw::{self, OverlayItem, OverlayOp, OverlayShape};
 use crate::lines::{self, Line};
 use crate::media::{self, MediaKind};
-use crate::plan::{self, Mapping};
+use crate::plan::{self, ActionSpeed, Mapping};
 use crate::privacy::{self, CaptureScope, FrameGuard, TargetBinding};
 use crate::protocol::*;
-use crate::safety::{self, ConfirmPolicy, Decision, InputArbiter, UserEvent};
+use crate::safety::{self, ConfirmPolicy, Decision, InputArbiter, UserEvent, UserEventKind};
 use crate::transport::{Incoming, Transport};
 
 #[derive(Debug, Clone)]
@@ -31,6 +34,14 @@ pub struct ClientConfig {
     /// `platform` in session.create (macos, windows, linux): the brain plans
     /// ctrl shortcuts on Windows and Linux. From the client name by default.
     pub platform: Option<String>,
+    /// Advertise `draw` capability and route draw commands to the overlay handler.
+    pub enable_draw: bool,
+    /// Advertise `live` + `voice.out` capabilities for Gemini Live bidirectional audio.
+    pub enable_live: bool,
+    /// Action / mouse glide speed (Deliberate, Balanced, Fast).
+    pub action_speed: ActionSpeed,
+    /// Default overlay auto-fade duration in ms.
+    pub overlay_ttl_ms: u64,
 }
 
 impl ClientConfig {
@@ -42,12 +53,29 @@ impl ClientConfig {
             drive_consent: false,
             confirm: ConfirmPolicy::Deny,
             platform: platform_of(client_name).map(str::to_string),
+            enable_draw: false,
+            enable_live: false,
+            action_speed: ActionSpeed::Fast,
+            overlay_ttl_ms: draw::DEFAULT_TTL_MS,
         }
     }
 }
 
 /// Drains the user's input since the last call (the OS monitor).
 pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
+
+/// Interactive confirmation callback (GUI approval modal). Returning `false`
+/// denies the action (fail-closed).
+pub type ConfirmHandler = Box<dyn FnMut(&ConfirmRequest) -> bool>;
+
+/// Live line observer called as events, commands, and replies happen.
+pub type EventObserver = Box<dyn FnMut(&str)>;
+
+/// Desktop overlay callback receiving global-pixel [`OverlayOp`] instructions.
+pub type OverlayHandler = Box<dyn FnMut(OverlayOp) -> Result<(), String>>;
+
+/// Agent spoken audio callback receiving raw 24 kHz mono PCM16 bytes (`MediaKind::VoiceOut`).
+pub type VoiceOutHandler = Box<dyn FnMut(&[u8])>;
 
 const KEEP_FRAMES: usize = 16;
 const KEEP_TABLES: usize = 8;
@@ -60,6 +88,7 @@ pub struct Client<T: Transport> {
     ids: u64,
     pub session: Option<String>,
     seq: u32,
+    audio_seq: u32,
     frames: VecDeque<(u32, Mapping)>,
     guard: FrameGuard,
     tables: VecDeque<(String, Vec<AxElement>)>,
@@ -68,10 +97,23 @@ pub struct Client<T: Transport> {
     arbiter: InputArbiter,
     in_flight: Vec<String>,
     stopped: bool,
+    paused_by_user: bool,
+    last_pointer: Option<(f64, f64)>,
+    /// When true, Esc presses are inside Simmy's own input box and do not fire
+    /// the global Esc-twice kill switch.
+    input_focused: Option<Arc<AtomicBool>>,
     /// The OS user-input monitor (low-level hooks on Windows), polled between
     /// brain messages and before every command, so takeover and Esc twice
     /// fire while a batch runs.
     monitor: Option<UserMonitor>,
+    /// Interactive confirmation callback (used when a GUI consent/approval flow is attached).
+    confirm_handler: Option<ConfirmHandler>,
+    /// Optional real-time event observer for streaming UI updates.
+    observer: Option<EventObserver>,
+    /// Optional desktop overlay renderer for draw commands and `ink.draw`.
+    overlay_handler: Option<OverlayHandler>,
+    /// Optional speaker playback callback for `MediaKind::VoiceOut` audio.
+    voice_out_handler: Option<VoiceOutHandler>,
     /// Local-only notes (never sent to the brain or a model).
     pub log: Vec<String>,
     pub said: Vec<String>,
@@ -90,6 +132,7 @@ impl<T: Transport> Client<T> {
             ids: 0,
             session: None,
             seq: 0,
+            audio_seq: 0,
             frames: VecDeque::new(),
             guard,
             tables: VecDeque::new(),
@@ -98,7 +141,14 @@ impl<T: Transport> Client<T> {
             arbiter: InputArbiter::new(),
             in_flight: Vec::new(),
             stopped: false,
+            paused_by_user: false,
+            last_pointer: None,
+            input_focused: None,
             monitor: None,
+            confirm_handler: None,
+            observer: None,
+            overlay_handler: None,
+            voice_out_handler: None,
             log: Vec::new(),
             said: Vec::new(),
             labels: Vec::new(),
@@ -110,8 +160,106 @@ impl<T: Transport> Client<T> {
         self.started.elapsed().as_secs_f64()
     }
 
+    /// Attach an interactive human-approval callback for `confirm.request`.
+    pub fn set_confirm_handler(&mut self, handler: ConfirmHandler) {
+        self.confirm_handler = Some(handler);
+    }
+
+    /// Attach a real-time observer for status, say, error, and step lines.
+    pub fn set_observer(&mut self, observer: EventObserver) {
+        self.observer = Some(observer);
+    }
+
+    fn emit_line(&mut self, line: impl AsRef<str>) {
+        if let Some(obs) = self.observer.as_mut() {
+            obs(line.as_ref());
+        }
+    }
+
+    /// Attach an interactive desktop overlay handler for `draw` and `ink.draw`.
+    pub fn set_overlay_handler(&mut self, handler: OverlayHandler) {
+        self.overlay_handler = Some(handler);
+    }
+
+    /// Attach a speaker output callback for incoming Gemini Live 24 kHz PCM16 audio.
+    pub fn set_voice_out_handler(&mut self, handler: VoiceOutHandler) {
+        self.voice_out_handler = Some(handler);
+    }
+
+    /// Share Simmy's text-input focus flag so Esc inside the input field does not
+    /// trigger the global Esc-twice emergency stop.
+    pub fn set_input_focused_flag(&mut self, flag: Arc<AtomicBool>) {
+        self.input_focused = Some(flag);
+    }
+
     pub fn stopped(&self) -> bool {
         self.stopped
+    }
+
+    pub fn paused_by_user(&self) -> bool {
+        self.paused_by_user
+    }
+
+    /// Resume a persistent session after manual stop or user takeover.
+    pub fn resume_after_stop(&mut self) {
+        self.stopped = false;
+        self.paused_by_user = false;
+        self.arbiter.kill.reset();
+    }
+
+    /// Immediately release active OS capture streams so capture indicators
+    /// (such as Windows's yellow capture border) disappear right away.
+    pub fn stop_capture(&mut self) {
+        self.b.capture.stop_capture();
+    }
+
+    /// Send an immediate emergency stop to the brain and release held input.
+    pub fn send_user_stop(&mut self) -> Result<Vec<String>, String> {
+        self.stopped = true;
+        self.b.capture.stop_capture();
+        let released = self.release_input();
+        let nack = InputNack {
+            scope: NackScope::Escape,
+            cmd_ids: self.in_flight.clone(),
+            released: released.clone(),
+        };
+        self.in_flight.clear();
+        let _ = self.send(ev::INPUT_NACK, &nack);
+        Ok(released)
+    }
+
+    /// Stream one chunk of 24 kHz mono PCM16 microphone audio (`MediaKind::AudioIn`).
+    pub fn send_audio(&mut self, pcm_24k: &[u8]) -> Result<(), String> {
+        if pcm_24k.is_empty() {
+            return Ok(());
+        }
+        self.audio_seq = self.audio_seq.wrapping_add(1);
+        self.t
+            .send_binary(media::encode(MediaKind::AudioIn, self.now(), self.audio_seq, pcm_24k))
+    }
+
+    /// Start a Gemini Live bidirectional voice+video session on this connection.
+    pub fn start_live(&mut self, provider: Option<&str>) -> Result<(), String> {
+        let data = match provider {
+            Some(p) => json!({ "provider": p }),
+            None => json!({}),
+        };
+        self.send(ev::LIVE_START, &data)
+    }
+
+    /// Stop the active Gemini Live voice session without closing this connection.
+    pub fn stop_live(&mut self) -> Result<(), String> {
+        self.send(ev::LIVE_STOP, &json!({}))
+    }
+
+    /// Signal microphone pause/mute so Gemini Live flushes server VAD immediately.
+    pub fn send_audio_end(&mut self) -> Result<(), String> {
+        self.send(ev::INPUT_AUDIO_END, &json!({}))
+    }
+
+    /// Report an overlay event (`cleared`, `dismissed`, `paused`, `resumed`) to the brain.
+    pub fn send_draw_event(&mut self, kind: &str, ids: Vec<String>, by: &str) -> Result<(), String> {
+        self.send(ev::DRAW_EVENT, &json!({ "kind": kind, "ids": ids, "by": by }))
     }
 
     fn send(&mut self, kind: &str, data: &impl Serialize) -> Result<(), String> {
@@ -137,6 +285,13 @@ impl<T: Transport> Client<T> {
         let mut capabilities = vec![CAPABILITIES[0].to_string()];
         if target_app.is_some() {
             capabilities.push(CAPABILITIES[1].to_string()); // element tables need a bound target
+        }
+        if self.cfg.enable_live {
+            capabilities.push("live".into());
+            capabilities.push("voice.out".into());
+        }
+        if self.cfg.enable_draw {
+            capabilities.push("draw".into());
         }
         let create = SessionCreate {
             client: self.cfg.client_name.clone(),
@@ -194,6 +349,7 @@ impl<T: Transport> Client<T> {
         };
         let frame = self.b.capture.grab(display, &plan)?;
         if !self.guard.allow(frame.owner, self.b.probe.as_ref()) {
+            self.b.capture.stop_capture();
             self.log
                 .push(format!("capture stopped: {}", self.guard.tripped().unwrap_or("guard")));
             return Ok(false);
@@ -273,7 +429,15 @@ impl<T: Transport> Client<T> {
     /// Receive and handle at most one message.
     pub fn pump(&mut self, timeout: Duration) -> Result<Option<BrainEvent>, String> {
         let text = match self.t.recv(timeout)? {
-            None | Some(Incoming::Binary(_)) => return Ok(None), // agent voice: not in this skeleton
+            None => return Ok(None),
+            Some(Incoming::Binary(bytes)) => {
+                if let Ok((MediaKind::VoiceOut, _ts, _seq, payload)) = media::decode(&bytes)
+                    && let Some(handler) = self.voice_out_handler.as_mut()
+                {
+                    handler(payload);
+                }
+                return Ok(None);
+            }
             Some(Incoming::Closed) => return Err("brain closed the session".into()),
             Some(Incoming::Text(t)) => t,
         };
@@ -285,9 +449,19 @@ impl<T: Transport> Client<T> {
     fn handle(&mut self, event: &BrainEvent) -> Result<(), String> {
         match event {
             BrainEvent::SessionCreated(c) => self.session = Some(c.session.clone()),
-            BrainEvent::Label(l) => self.labels.push(l.label.clone()),
-            BrainEvent::Say(s) => self.said.push(s.text.clone()),
-            BrainEvent::Error(e) => self.log.push(format!("brain error {}: {}", e.code, e.message)),
+            BrainEvent::Label(l) => {
+                self.labels.push(l.label.clone());
+                self.emit_line(format!("status: {}", l.label));
+            }
+            BrainEvent::Say(s) => {
+                self.said.push(s.text.clone());
+                self.emit_line(format!("say: {}", s.text));
+            }
+            BrainEvent::Error(e) => {
+                let msg = format!("brain error {}: {}", e.code, e.message);
+                self.log.push(msg.clone());
+                self.emit_line(msg);
+            }
             BrainEvent::Commands(c) => {
                 let mut results: Vec<CommandResult> = Vec::new();
                 for (i, cmd) in c.cmds.iter().enumerate() {
@@ -306,15 +480,40 @@ impl<T: Transport> Client<T> {
                         }));
                         break;
                     }
-                    results.push(self.execute(cmd));
+                    let res = self.execute(cmd);
+                    if res.ok {
+                        let via = res
+                            .observed
+                            .as_ref()
+                            .and_then(|v| v.get("via"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("ok");
+                        self.emit_line(format!("step {}: {} -> ok ({via})", cmd.cmd_id, cmd.line));
+                    } else {
+                        let err = res.error.as_deref().unwrap_or("failed");
+                        self.emit_line(format!("step {}: {} -> error ({err})", cmd.cmd_id, cmd.line));
+                    }
+                    results.push(res);
                 }
                 self.in_flight.clear();
                 self.results.extend(results.iter().cloned());
                 self.send(ev::COMMAND_RESULTS, &CommandResults { results })?;
             }
             BrainEvent::ConfirmRequest(r) => {
-                let approved = self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
-                self.log.push(format!("confirm {:?}: {}", approved, r.summary));
+                let approved = if self.stopped {
+                    false
+                } else if let Some(handler) = self.confirm_handler.as_mut() {
+                    handler(r)
+                } else {
+                    self.cfg.confirm == ConfirmPolicy::Approve
+                };
+                // Re-check stop state in case Esc twice fired during confirmation wait.
+                let _ = self.poll_user();
+                let approved = approved && !self.stopped;
+                let verdict = if approved { "approved" } else { "denied" };
+                let note = format!("confirm {verdict}: {}", r.summary);
+                self.log.push(note.clone());
+                self.emit_line(note);
                 self.send(
                     ev::CONFIRM_REPLY,
                     &ConfirmReply {
@@ -324,12 +523,20 @@ impl<T: Transport> Client<T> {
                 )?;
             }
             BrainEvent::AxQuery(q) => {
-                // Only the bound target's elements; without one, nothing (no other app is read).
+                // Private mode: strictly only the bound target's elements.
+                // Full-screen mode: inspect the active foreground window (excluding Simmy
+                // itself and password fields) for instant ~25 ms pixel-exact targeting.
                 let (elements, frame) = match (self.binding(), self.frames.back().map(|(_, m)| *m)) {
                     (Some(target), Some(m)) => {
                         let tree = self.b.ax.tree(target, m.region, m.frame)?;
                         (privacy::element_table(&tree, target, m.frame).0, Some(m.frame))
                     }
+                    (None, Some(m)) => match self.b.ax.foreground_tree(m.region, m.frame) {
+                        Ok(Some((fg_binding, tree))) => {
+                            (privacy::element_table(&tree, fg_binding, m.frame).0, Some(m.frame))
+                        }
+                        _ => (Vec::new(), None),
+                    },
                     _ => (Vec::new(), None),
                 };
                 let app = match &self.cfg.scope {
@@ -346,7 +553,29 @@ impl<T: Transport> Client<T> {
                     },
                 )?;
             }
-            BrainEvent::TaskUpdated(_) | BrainEvent::Other(_) => {}
+            BrainEvent::InkDraw(ink) => {
+                if let (Some(handler), Some((_, m))) = (self.overlay_handler.as_mut(), self.frames.back().copied())
+                    && let Ok(op) = draw::from_ink_draw(ink, &m)
+                {
+                    let _ = handler(op);
+                }
+            }
+            BrainEvent::LiveState(st) => {
+                let state_str = if st.on { "on" } else { "off" };
+                let prov = st.provider.as_deref().unwrap_or("gemini-live");
+                let err = st
+                    .error
+                    .as_deref()
+                    .map(|e| format!(" ({e})"))
+                    .unwrap_or_default();
+                self.emit_line(format!("live {state_str}: {prov}{err}"));
+            }
+            BrainEvent::LiveTranscript(tr) => {
+                if tr.is_final == Some(true) {
+                    self.emit_line(format!("live {}: {}", tr.role, tr.text));
+                }
+            }
+            BrainEvent::LiveActivity(_) | BrainEvent::TaskUpdated(_) | BrainEvent::Other(_) => {}
         }
         Ok(())
     }
@@ -377,16 +606,19 @@ impl<T: Transport> Client<T> {
             return Err("bad_command: stopped by the user".into());
         }
         let line = lines::parse(&c.line).map_err(|e| format!("bad_command: {e}"))?;
+        if let Line::Draw { raw } = &line {
+            return self.run_draw(c, raw);
+        }
         if !line.posts_input() {
             return Ok(json!({ "via": "noop" }));
         }
         let target = self.binding();
         // A full-screen Background session has no bound app until one is
-        // launched. Allow only the explicit `open` command in that state so
-        // the user can start an app, then reconnect in Private mode to work in it.
+        // launched. Allow only explicit `open` and `close` commands in that
+        // state so the user can start or close an app without pointer input.
         let open_to_start_app = self.cfg.mode == Mode::Background
             && target.is_none()
-            && matches!(&line, Line::Open { .. })
+            && matches!(&line, Line::Open { .. } | Line::Close { .. })
             && c.mode.map(|mode| mode == self.cfg.mode).unwrap_or(true);
         if !open_to_start_app {
             safety::check_mode(self.cfg.mode, c.mode, self.cfg.drive_consent, target.is_some())?;
@@ -404,6 +636,9 @@ impl<T: Transport> Client<T> {
         if let Line::Open { target } = &line {
             return self.open(target);
         }
+        if let Line::Close { target } = &line {
+            return self.close_app(target);
+        }
         let seq = c.frame_seq.or(c.seq).ok_or("no_frame_mapping")?;
         let mapping = self
             .frames
@@ -411,7 +646,31 @@ impl<T: Transport> Client<T> {
             .find(|(s, _)| *s == seq)
             .map(|(_, m)| *m)
             .ok_or("no_frame_mapping")?;
-        let events = plan::plan(&line, &mapping)?;
+        let events = if self.cfg.mode == Mode::Drive {
+            plan::plan_with_speed(&line, &mapping, self.cfg.action_speed, self.last_pointer)?
+        } else {
+            plan::plan(&line, &mapping)?
+        };
+        if let Some((gx, gy)) = events.iter().rev().find_map(|e| match *e {
+            plan::PlannedEvent::MouseMove { x, y } => Some((x, y)),
+            _ => None,
+        }) {
+            self.last_pointer = Some((gx, gy));
+            // Subtle progress indicator ring on the desktop overlay when acting.
+            if self.cfg.mode != Mode::DryRun
+                && let Some(handler) = self.overlay_handler.as_mut()
+            {
+                let _ = handler(OverlayOp::Add(OverlayItem {
+                    id: Some("_simmy_action".into()),
+                    shape: OverlayShape::Point { x: gx, y: gy },
+                    color: [245, 245, 247, 235],
+                    width: 2.5,
+                    label: None,
+                    keep: false,
+                    ttl_ms: 900,
+                }));
+            }
+        }
         if self.cfg.mode == Mode::DryRun {
             let planned: Vec<String> = events.iter().map(ToString::to_string).collect();
             return Ok(json!({ "via": "dry-run", "planned": planned }));
@@ -486,6 +745,47 @@ impl<T: Transport> Client<T> {
         Ok(json!({ "via": via }))
     }
 
+    /// `close "name"`: politely close an app's window(s) without raw input
+    /// events. A session with a Private target app closes only that app.
+    /// Dry-run plans it; acting delegates to the platform launcher.
+    fn close_app(&mut self, name: &str) -> Result<Value, String> {
+        let app = |s: &str| s.trim().to_lowercase().trim_end_matches(".exe").to_string();
+        if let CaptureScope::Private { name: target, .. } = &self.cfg.scope
+            && app(name) != app(target)
+        {
+            return Err("off_target_app".into());
+        }
+        if self.cfg.mode == Mode::DryRun {
+            return Ok(json!({ "via": "dry-run", "planned": ["close"] }));
+        }
+        let via = self.b.launcher.close_app(name)?;
+        Ok(json!({ "via": via }))
+    }
+
+    fn run_draw(&mut self, c: &WireCommand, raw: &str) -> Result<Value, String> {
+        let Some(handler) = self.overlay_handler.as_mut() else {
+            return Ok(json!({ "via": "noop" }));
+        };
+        let seq = c.frame_seq.or(c.seq);
+        let mapping = seq
+            .and_then(|s| self.frames.iter().find(|(k, _)| *k == s).map(|(_, m)| *m))
+            .or_else(|| self.frames.back().map(|(_, m)| *m))
+            .unwrap_or(Mapping {
+                region: [0.0, 0.0, 1920.0, 1080.0],
+                frame: [1280, 720],
+            });
+        let resolved_el = c.element.as_ref().and_then(|r| {
+            self.tables
+                .iter()
+                .find(|(t, _)| *t == r.table)
+                .and_then(|(_, tbl)| tbl.iter().find(|e| e.n == Some(r.n)))
+                .cloned()
+        });
+        let op = draw::parse_draw_line(raw, &mapping, resolved_el.as_ref(), self.cfg.overlay_ttl_ms)?;
+        handler(op)?;
+        Ok(json!({ "via": "overlay" }))
+    }
+
     fn run_element(&mut self, c: &WireCommand, line: &Line) -> Result<Value, String> {
         let target = self.binding().ok_or("no_target_app")?;
         let r = c.element.as_ref().ok_or("bad_command: element line without a table")?;
@@ -551,14 +851,29 @@ impl<T: Transport> Client<T> {
     /// guide mode (the user keeps working elsewhere there). Esc twice applies
     /// in every mode. Both let go of whatever the agent holds.
     pub fn on_user_event(&mut self, e: UserEvent) -> Result<Decision, String> {
+        // Ignore Esc presses when typing inside Simmy's own input box (Skydive spec).
+        if matches!(e.kind, UserEventKind::KeyDown { escape: true })
+            && self
+                .input_focused
+                .as_ref()
+                .is_some_and(|f| f.load(Ordering::Relaxed))
+        {
+            return Ok(Decision::Ignore);
+        }
         let interrupts = !matches!(self.cfg.mode, Mode::Background | Mode::Guide);
         let busy = interrupts && (!self.in_flight.is_empty() || !self.b.input.held().is_empty());
         let d = self.arbiter.observe(e, busy);
         let scope = match d {
             Decision::Ignore => return Ok(d),
-            Decision::Interrupt => NackScope::UserInput,
+            Decision::Interrupt => {
+                self.paused_by_user = true;
+                self.emit_line("interrupted: user input detected (takeover)");
+                NackScope::UserInput
+            }
             Decision::KillAll => {
                 self.stopped = true;
+                self.b.capture.stop_capture();
+                self.emit_line("stopped: Esc pressed twice");
                 NackScope::Escape
             }
         };
@@ -590,9 +905,108 @@ impl<T: Transport> Client<T> {
     }
 }
 
-/// Exit, an error or a panic: never leave a key or button down.
+/// Exit, an error or a panic: never leave a capture stream open or a key/button down.
 impl<T: Transport> Drop for Client<T> {
     fn drop(&mut self) {
+        self.b.capture.stop_capture();
         let _ = self.release_input();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fakes::{self, FakeLauncher};
+    use crate::transport::mem_pair;
+
+    fn wire_cmd(line: &str, mode: Mode) -> WireCommand {
+        WireCommand {
+            cmd_id: "c1".into(),
+            line: line.into(),
+            frame_seq: None,
+            seq: None,
+            mode: Some(mode),
+            target: None,
+            element: None,
+        }
+    }
+
+    #[test]
+    fn stop_capture_is_exposed_and_called_on_drop() {
+        let (client_end, _brain_end) = mem_pair();
+        let (backends, handles) = fakes::backends(None);
+        let mut client = Client::new(ClientConfig::new("openskydive-windows/0.1"), client_end, backends);
+        assert_eq!(*handles.stops.borrow(), 0);
+        client.stop_capture();
+        assert_eq!(*handles.stops.borrow(), 1);
+        drop(client);
+        assert_eq!(*handles.stops.borrow(), 2);
+    }
+
+    #[test]
+    fn close_respects_mode_dry_run_and_private_target() {
+        let (client_end, _brain_end) = mem_pair();
+        let (mut backends, _handles) = fakes::backends(None);
+        let launcher = FakeLauncher::default();
+        let calls = launcher.calls.clone();
+        backends.launcher = Box::new(launcher);
+
+        // DryRun plans close without invoking launcher.
+        let mut dry = Client::new(ClientConfig::new("openskydive-windows/0.1"), client_end, backends);
+        let res = dry.run(&wire_cmd(r#"close "Notepad""#, Mode::DryRun)).unwrap();
+        assert_eq!(res, json!({ "via": "dry-run", "planned": ["close"] }));
+        assert!(calls.borrow().is_empty());
+
+        // Full-screen Background allows close.
+        let (client_end, _brain_end) = mem_pair();
+        let (mut backends, _handles) = fakes::backends(None);
+        let launcher = FakeLauncher::default();
+        let calls = launcher.calls.clone();
+        backends.launcher = Box::new(launcher);
+        let mut cfg = ClientConfig::new("openskydive-windows/0.1");
+        cfg.mode = Mode::Background;
+        let mut bg = Client::new(cfg, client_end, backends);
+        let res = bg.run(&wire_cmd(r#"close "Notepad""#, Mode::Background)).unwrap();
+        assert_eq!(res, json!({ "via": "fake-close" }));
+        assert_eq!(*calls.borrow(), ["close:Notepad"]);
+
+        // Drive mode with consent allows close.
+        let (client_end, _brain_end) = mem_pair();
+        let (mut backends, _handles) = fakes::backends(None);
+        let launcher = FakeLauncher::default();
+        let calls = launcher.calls.clone();
+        backends.launcher = Box::new(launcher);
+        let mut cfg = ClientConfig::new("openskydive-windows/0.1");
+        cfg.mode = Mode::Drive;
+        cfg.drive_consent = true;
+        let mut drive = Client::new(cfg, client_end, backends);
+        let res = drive.run(&wire_cmd(r#"close "Chrome""#, Mode::Drive)).unwrap();
+        assert_eq!(res, json!({ "via": "fake-close" }));
+        assert_eq!(*calls.borrow(), ["close:Chrome"]);
+
+        // Private mode enforces off_target_app on close.
+        let target = TargetBinding { pid: 10, start_time: 1 };
+        let (client_end, _brain_end) = mem_pair();
+        let (mut backends, _handles) = fakes::backends(Some(target));
+        let launcher = FakeLauncher::default();
+        let calls = launcher.calls.clone();
+        backends.launcher = Box::new(launcher);
+        let mut cfg = ClientConfig::new("openskydive-windows/0.1");
+        cfg.mode = Mode::Background;
+        cfg.scope = CaptureScope::Private {
+            display: 1,
+            binding: target,
+            name: "Notepad".into(),
+        };
+        let mut priv_client = Client::new(cfg, client_end, backends);
+        assert_eq!(
+            priv_client.run(&wire_cmd(r#"close "Chrome""#, Mode::Background)),
+            Err("off_target_app".into())
+        );
+        let res = priv_client
+            .run(&wire_cmd(r#"close "notepad.exe""#, Mode::Background))
+            .unwrap();
+        assert_eq!(res, json!({ "via": "fake-close" }));
+        assert_eq!(*calls.borrow(), ["close:notepad.exe"]);
     }
 }

@@ -6,7 +6,7 @@
 //! drag X1 Y1 X2 Y2    scroll X Y DX DY                       type "text"
 //! press KEY[+KEY]     hold KEY | release KEY                 wait MS
 //! press #N            type #N "text"                         focus #N
-//! open "App or folder"
+//! open "App or folder"  close "App"
 //! inspect/say/done/note/task/point ...   (no input: acknowledged as noop)
 //! ```
 //!
@@ -86,7 +86,17 @@ pub enum Line {
     Open {
         target: String,
     },
-    /// say, done, note, task, inspect, point: nothing is posted.
+    /// Politely close an app's window(s) by name. Posts no input events, but it
+    /// acts.
+    Close {
+        target: String,
+    },
+    /// Overlay drawing command (box, arrow, circle, step, label, card, answer,
+    /// point, pen, marker, erase, clear). Never posts OS input.
+    Draw {
+        raw: String,
+    },
+    /// say, done, note, task, inspect: nothing is posted.
     NoInput {
         verb: String,
     },
@@ -114,7 +124,7 @@ impl Line {
         }
     }
     pub fn posts_input(&self) -> bool {
-        !matches!(self, Line::NoInput { .. } | Line::Wait { .. })
+        !matches!(self, Line::NoInput { .. } | Line::Wait { .. } | Line::Draw { .. })
     }
 }
 
@@ -335,7 +345,18 @@ pub fn parse(line: &str) -> Result<Line, String> {
             }
             Line::Open { target }
         }
-        "inspect" | "say" | "done" | "note" | "task" | "point" => Line::NoInput { verb: verb.into() },
+        "close" => {
+            let target = unquote(quoted)?;
+            if target.trim().is_empty()
+                || target.chars().count() > MAX_OPEN_CHARS
+                || target.chars().any(char::is_control)
+            {
+                return Err("close needs an app name".into());
+            }
+            Line::Close { target }
+        }
+        "inspect" | "say" | "done" | "note" | "task" => Line::NoInput { verb: verb.into() },
+        other if crate::draw::is_draw_verb(other) => Line::Draw { raw: line.to_string() },
         "" => return Err("empty line".into()),
         other => return Err(format!("unknown verb {other}")),
     })
@@ -474,6 +495,20 @@ mod tests {
             }
         );
         assert!(open.posts_input(), "open acts, so the mode gate applies");
+    }
+
+    #[test]
+    fn parses_close() {
+        let close = parse(r#"close "Notepad""#).unwrap();
+        assert_eq!(
+            close,
+            Line::Close {
+                target: "Notepad".into()
+            }
+        );
+        assert!(close.posts_input(), "close acts, so the mode gate applies");
+        assert!(parse(r#"close """#).is_err());
+        assert!(parse("close \"a\nb\"").is_err());
     }
 
     #[test]

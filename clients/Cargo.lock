@@ -2176,6 +2176,10 @@ name = "openskydive-desktop"
 version = "0.1.5"
 dependencies = [
  "eframe",
+ "openskydive-client-core",
+ "openskydive-windows",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

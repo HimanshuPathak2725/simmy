@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::backend::{Accessibility, AxAction, Backends, Capture, Frame, Input, NoAppLauncher};
+use crate::backend::{Accessibility, AppLauncher, AxAction, Backends, Capture, Frame, Input, NoAppLauncher};
 use crate::plan::{Held, PlannedEvent};
 use crate::privacy::{AxNode, CapturePlan, ProcessProbe, TargetBinding, WindowInfo};
 use crate::protocol::{AxElement, DisplayInfo, Mode};
@@ -21,6 +21,7 @@ pub struct FakeCapture {
     /// The owner the next frames report (Private mode). None = full screen.
     pub owner: Option<TargetBinding>,
     pub grabs: Rc<RefCell<u32>>,
+    pub stops: Rc<RefCell<u32>>,
 }
 
 impl FakeCapture {
@@ -36,6 +37,7 @@ impl FakeCapture {
             windows: Vec::new(),
             owner: None,
             grabs: Rc::new(RefCell::new(0)),
+            stops: Rc::new(RefCell::new(0)),
         }
     }
 }
@@ -72,6 +74,9 @@ impl Capture for FakeCapture {
             height: FIXTURE_SIZE[1],
             owner,
         })
+    }
+    fn stop_capture(&mut self) {
+        *self.stops.borrow_mut() += 1;
     }
 }
 
@@ -164,9 +169,27 @@ impl ProcessProbe for FakeProbe {
     }
 }
 
+/// Records `open_app` and `close_app` calls without touching real OS apps.
+#[derive(Default, Clone)]
+pub struct FakeLauncher {
+    pub calls: Rc<RefCell<Vec<String>>>,
+}
+
+impl AppLauncher for FakeLauncher {
+    fn open_app(&mut self, name: &str) -> Result<&'static str, String> {
+        self.calls.borrow_mut().push(format!("open:{name}"));
+        Ok("fake-open")
+    }
+    fn close_app(&mut self, name: &str) -> Result<&'static str, String> {
+        self.calls.borrow_mut().push(format!("close:{name}"));
+        Ok("fake-close")
+    }
+}
+
 /// Handles to inspect the fakes after they are boxed into `Backends`.
 pub struct FakeHandles {
     pub grabs: Rc<RefCell<u32>>,
+    pub stops: Rc<RefCell<u32>>,
     pub tree: Rc<RefCell<Vec<AxNode>>>,
     pub acted: Rc<RefCell<Vec<(String, AxAction)>>>,
     pub ax_reads: Rc<RefCell<Vec<TargetBinding>>>,
@@ -195,6 +218,7 @@ pub fn backends(target: Option<TargetBinding>) -> (Backends, FakeHandles) {
     let input = FakeInput::default();
     let handles = FakeHandles {
         grabs: capture.grabs.clone(),
+        stops: capture.stops.clone(),
         tree: ax.tree.clone(),
         acted: ax.acted.clone(),
         ax_reads: ax.reads.clone(),

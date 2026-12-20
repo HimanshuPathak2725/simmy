@@ -52,9 +52,11 @@ fn disclosure_with_note(a: &Args, has_app_note: bool) -> String {
         ""
     };
     format!(
-        "OpenSkydive is sharing {what} with the brain at {} until this run ends. \
+        "Simmy (OpenSkydive) is sharing {what} with the local brain at {} until this run ends. \
+         Screenshots go to Google Gemini Free Tier (generativelanguage.googleapis.com); Google may use \
+         Free Tier data to improve its products. Password fields are never read. \
          Windows draws a yellow border around what is shared. Press Esc twice to stop everything. \
-         Esc twice may not reach OpenSkydive while a window running as administrator has focus; \
+         Esc twice may not reach Simmy while a window running as administrator has focus; \
          click another window first, or close this terminal to stop.{note}",
         a.brain,
     )
@@ -72,6 +74,20 @@ pub fn main() -> i32 {
                 2
             }
         };
+    }
+    if args.first().is_some_and(|arg| arg == "apps") {
+        #[cfg(windows)]
+        {
+            for name in win::visible_app_names() {
+                println!("{name}");
+            }
+            return 0;
+        }
+        #[cfg(not(windows))]
+        {
+            eprintln!("error: apps listing runs on Windows only");
+            return 2;
+        }
     }
     let a = match runner::parse_args(&args) {
         Ok(a) => a,
@@ -158,6 +174,8 @@ mod tests {
     fn the_disclosure_names_what_is_shared() {
         let full = runner::parse_args(&["--fake".to_string()]).unwrap();
         assert!(disclosure(&full).contains("full screen"));
+        assert!(disclosure(&full).contains("Google Gemini Free Tier"));
+        assert!(disclosure(&full).contains("improve its products"));
         assert!(disclosure(&full).contains("Esc twice"));
         assert!(
             disclosure(&full).contains("running as administrator has focus"),

@@ -26,6 +26,7 @@ use windows::Win32::UI::Accessibility::{
     UIA_NamePropertyId, UIA_PROPERTY_ID, UIA_ProcessIdPropertyId, UIA_SelectionItemPatternId, UIA_TogglePatternId,
     UIA_ValuePatternId,
 };
+use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 use windows::core::BSTR;
 
 use super::probe;
@@ -197,6 +198,38 @@ impl Accessibility for WinAx {
         }
         let start = probe::memo_start_time();
         Ok(self.last.iter().map(|e| uia::to_ax(e, &start)).collect())
+    }
+
+    fn foreground_tree(
+        &mut self,
+        region: [f64; 4],
+        frame: [u32; 2],
+    ) -> Result<Option<(TargetBinding, Vec<AxNode>)>, String> {
+        // SAFETY: plain Win32 foreground window query.
+        let fg = unsafe { GetForegroundWindow() };
+        if fg.0.is_null() {
+            return Ok(None);
+        }
+        let (pid, root_hwnd) = probe::owner_of(fg);
+        if pid == 0 || pid == std::process::id() {
+            return Ok(None);
+        }
+        let Some(start_time) = probe::start_time(pid) else {
+            return Ok(None);
+        };
+        let binding = TargetBinding { pid, start_time };
+        self.store.clear();
+        self.last.clear();
+        // SAFETY: reading the foreground app's UIA tree with strict password exclusion.
+        let Ok(root) = (unsafe { self.uia.ElementFromHandleBuildCache(probe::hwnd(root_hwnd), &self.cache) }) else {
+            return Ok(None);
+        };
+        let mut e = self.read(&root, false, 0)?;
+        map_rects(&mut e, region, frame);
+        self.last.push(e);
+        let start = probe::memo_start_time();
+        let nodes = self.last.iter().map(|e| uia::to_ax(e, &start)).collect();
+        Ok(Some((binding, nodes)))
     }
 
     fn act(&mut self, target: TargetBinding, element: &AxElement, action: &AxAction) -> Result<&'static str, String> {

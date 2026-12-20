@@ -149,6 +149,89 @@ impl Held {
     }
 }
 
+/// User-configurable action / mouse speed (Deliberate, Balanced, Fast).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ActionSpeed {
+    Deliberate,
+    #[default]
+    Balanced,
+    Fast,
+}
+
+impl ActionSpeed {
+    /// Delay inserted around clicks / drags / keystrokes so users can watch and steer.
+    pub fn step_delay_ms(self) -> u64 {
+        match self {
+            ActionSpeed::Deliberate => 65,
+            ActionSpeed::Balanced => 15,
+            ActionSpeed::Fast => 0,
+        }
+    }
+    /// Number of interpolated move segments from the previous pointer position.
+    pub fn glide_steps(self) -> usize {
+        match self {
+            ActionSpeed::Deliberate => 6,
+            ActionSpeed::Balanced => 2,
+            ActionSpeed::Fast => 1,
+        }
+    }
+}
+
+/// Events for a pixel line with configurable speed and optional glide from `from`.
+pub fn plan_with_speed(
+    line: &Line,
+    map: &Mapping,
+    speed: ActionSpeed,
+    from: Option<(f64, f64)>,
+) -> Result<Vec<PlannedEvent>, String> {
+    let base = plan(line, map)?;
+    let delay = speed.step_delay_ms();
+    let steps = speed.glide_steps();
+    if delay == 0 && steps <= 1 {
+        return Ok(base);
+    }
+    let mut out = Vec::with_capacity(base.len() + steps * 2);
+    let mut prev = from;
+    for ev in base {
+        match ev {
+            PlannedEvent::MouseMove { x, y } => {
+                if let Some((px, py)) = prev
+                    && steps > 1
+                    && ((x - px).hypot(y - py) > 24.0)
+                {
+                    let seg_ms = (delay / steps as u64).max(6);
+                    for i in 1..steps {
+                        let t = i as f64 / steps as f64;
+                        out.push(PlannedEvent::MouseMove {
+                            x: px + (x - px) * t,
+                            y: py + (y - py) * t,
+                        });
+                        out.push(PlannedEvent::Sleep { ms: seg_ms });
+                    }
+                }
+                out.push(PlannedEvent::MouseMove { x, y });
+                if delay > 0 {
+                    out.push(PlannedEvent::Sleep { ms: delay / 2 });
+                }
+                prev = Some((x, y));
+            }
+            other => {
+                let add_after = delay > 0
+                    && matches!(
+                        other,
+                        PlannedEvent::MouseDown { .. } | PlannedEvent::MouseUp { .. } | PlannedEvent::Unicode { .. }
+                    );
+                out.push(other);
+                if add_after {
+                    out.push(PlannedEvent::Sleep { ms: delay });
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Events for a pixel line. Element lines go through accessibility instead.
 pub fn plan(line: &Line, map: &Mapping) -> Result<Vec<PlannedEvent>, String> {
     use PlannedEvent::*;
@@ -186,6 +269,8 @@ pub fn plan(line: &Line, map: &Mapping) -> Result<Vec<PlannedEvent>, String> {
         | Line::TypeElement { .. }
         | Line::FocusElement { .. }
         | Line::Open { .. }
+        | Line::Close { .. }
+        | Line::Draw { .. }
         | Line::NoInput { .. } => vec![],
     })
 }

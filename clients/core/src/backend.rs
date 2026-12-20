@@ -26,6 +26,9 @@ pub trait Capture {
     /// Windows: Windows.Graphics.Capture (per window in Private mode).
     /// Linux: X11 per-window capture, or the ScreenCast portal on Wayland.
     fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String>;
+    /// Immediately release active OS capture streams so capture indicators
+    /// (such as Windows's yellow screen-recording border) disappear at once.
+    fn stop_capture(&mut self) {}
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -43,6 +46,16 @@ pub trait Accessibility {
     /// Act on an element without the pointer (invoke, focus, set value).
     /// Returns the `observed.via` value: ax-press, ax-focus, ax-insert, ax-value.
     fn act(&mut self, target: TargetBinding, element: &AxElement, action: &AxAction) -> Result<&'static str, String>;
+    /// Full-screen mode: accessibility snapshot of the currently active foreground
+    /// window (excluding the client's own process and password fields). Never
+    /// invoked in Private mode, which strictly uses [`Self::tree`].
+    fn foreground_tree(
+        &mut self,
+        _region: [f64; 4],
+        _frame: [u32; 2],
+    ) -> Result<Option<(TargetBinding, Vec<AxNode>)>, String> {
+        Ok(None)
+    }
 }
 
 pub trait Input {
@@ -71,9 +84,12 @@ pub trait Input {
     }
 }
 
-/// Opens an application by its executable name without passing through a shell.
+/// Opens or politely closes an application by name without passing through a shell.
 pub trait AppLauncher {
     fn open_app(&mut self, name: &str) -> Result<&'static str, String>;
+    fn close_app(&mut self, _name: &str) -> Result<&'static str, String> {
+        Err("close_unsupported".into())
+    }
 }
 
 /// Default for clients that do not implement app launching yet.
