@@ -806,7 +806,7 @@ fn handle_brain_event(
                 )
             });
             if has_mutating && !s.paused && !s.client.stopped() {
-                let settle_ms = if has_open { 500 } else { 150 };
+                let settle_ms = if has_open { 650 } else { 220 };
                 thread::sleep(Duration::from_millis(settle_ms));
                 let _ = s.capture_frame();
             }

@@ -13,6 +13,8 @@
 //! none of those patterns). One action is chosen in `uia::plan_act`; never a
 //! password field.
 
+use std::path::Path;
+
 use openskydive_client_core::backend::{Accessibility, AxAction};
 use openskydive_client_core::privacy::{AxNode, TargetBinding};
 use openskydive_client_core::protocol::AxElement;
@@ -26,7 +28,7 @@ use windows::Win32::UI::Accessibility::{
     UIA_NamePropertyId, UIA_PROPERTY_ID, UIA_ProcessIdPropertyId, UIA_SelectionItemPatternId, UIA_TogglePatternId,
     UIA_ValuePatternId,
 };
-use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW};
 use windows::core::BSTR;
 
 use super::probe;
@@ -204,32 +206,68 @@ impl Accessibility for WinAx {
         &mut self,
         region: [f64; 4],
         frame: [u32; 2],
-    ) -> Result<Option<(TargetBinding, Vec<AxNode>)>, String> {
+    ) -> Result<Option<(TargetBinding, Option<String>, Vec<AxNode>)>, String> {
+        let own_pid = std::process::id();
+        // 1. Prefer the active foreground window when it is not Simmy itself.
+        // 2. When Simmy's floating bar currently holds focus (e.g. user just typed),
+        //    fall back to the topmost visible non-Simmy app window in Z-order!
+        let mut chosen: Option<(u32, isize, isize)> = None;
         // SAFETY: plain Win32 foreground window query.
         let fg = unsafe { GetForegroundWindow() };
-        if fg.0.is_null() {
-            return Ok(None);
+        if !fg.0.is_null() {
+            let (pid, root_hwnd) = probe::owner_of(fg);
+            if pid != 0 && pid != own_pid {
+                chosen = Some((pid, root_hwnd, fg.0 as isize));
+            }
         }
-        let (pid, root_hwnd) = probe::owner_of(fg);
-        if pid == 0 || pid == std::process::id() {
-            return Ok(None);
+        if chosen.is_none() {
+            for (raw_hwnd, info) in probe::windows() {
+                if info.owner.pid == 0 || info.owner.pid == own_pid {
+                    continue;
+                }
+                let (pid, root_hwnd) = probe::owner_of(probe::hwnd(raw_hwnd));
+                if pid == 0 || pid == own_pid {
+                    continue;
+                }
+                chosen = Some((pid, root_hwnd, raw_hwnd));
+                break;
+            }
         }
+        let Some((pid, root_hwnd, title_hwnd)) = chosen else {
+            return Ok(None);
+        };
         let Some(start_time) = probe::start_time(pid) else {
             return Ok(None);
         };
         let binding = TargetBinding { pid, start_time };
+
+        // Build concise active window label ("chrome — One Piece - YouTube - Google Chrome").
+        let proc_name = probe::image_path(pid)
+            .and_then(|p| Path::new(&p).file_stem().map(|s| s.to_string_lossy().to_string()))
+            .unwrap_or_default();
+        let mut tbuf = [0u16; 256];
+        // SAFETY: reading the visible top-level window's title.
+        let tlen = unsafe { GetWindowTextW(probe::hwnd(title_hwnd), &mut tbuf) };
+        let title = String::from_utf16_lossy(&tbuf[..tlen.max(0) as usize]).trim().to_string();
+        let label = match (proc_name.is_empty(), title.is_empty()) {
+            (false, false) => Some(format!("{proc_name} — {title}")),
+            (false, true) => Some(proc_name),
+            (true, false) => Some(title),
+            (true, true) => None,
+        };
+
         self.store.clear();
         self.last.clear();
-        // SAFETY: reading the foreground app's UIA tree with strict password exclusion.
+        // SAFETY: reading the active app's UIA tree with strict password exclusion.
         let Ok(root) = (unsafe { self.uia.ElementFromHandleBuildCache(probe::hwnd(root_hwnd), &self.cache) }) else {
-            return Ok(None);
+            return Ok(Some((binding, label, Vec::new())));
         };
         let mut e = self.read(&root, false, 0)?;
         map_rects(&mut e, region, frame);
         self.last.push(e);
         let start = probe::memo_start_time();
         let nodes = self.last.iter().map(|e| uia::to_ax(e, &start)).collect();
-        Ok(Some((binding, nodes)))
+        Ok(Some((binding, label, nodes)))
     }
 
     fn act(&mut self, target: TargetBinding, element: &AxElement, action: &AxAction) -> Result<&'static str, String> {

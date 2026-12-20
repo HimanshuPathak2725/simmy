@@ -15,8 +15,9 @@ use windows::core::{GUID, PWSTR, w};
 
 use crate::frame::{Bgra, to_bgr24};
 
-/// Same quality as the macOS client's frames.
-pub const QUALITY: f32 = 0.7;
+/// Crisp high-clarity JPEG quality so Gemini 3.8 Live (MEDIA_RESOLUTION_HIGH)
+/// reads small UI text, tabs, and code cleanly while keeping frames lightweight.
+pub const QUALITY: f32 = 0.82;
 
 pub struct Jpeg {
     factory: IWICImagingFactory,

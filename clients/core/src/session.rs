@@ -524,15 +524,18 @@ impl<T: Transport> Client<T> {
             }
             BrainEvent::AxQuery(q) => {
                 // Private mode: strictly only the bound target's elements.
-                // Full-screen mode: inspect the active foreground window (excluding Simmy
-                // itself and password fields) for instant ~25 ms pixel-exact targeting.
+                // Full-screen mode: inspect the active foreground window (or topmost
+                // non-Simmy window if Simmy's bar has focus), excluding password fields,
+                // for instant ~25 ms pixel-exact targeting & window context.
+                let mut fg_app: Option<String> = None;
                 let (elements, frame) = match (self.binding(), self.frames.back().map(|(_, m)| *m)) {
                     (Some(target), Some(m)) => {
                         let tree = self.b.ax.tree(target, m.region, m.frame)?;
                         (privacy::element_table(&tree, target, m.frame).0, Some(m.frame))
                     }
                     (None, Some(m)) => match self.b.ax.foreground_tree(m.region, m.frame) {
-                        Ok(Some((fg_binding, tree))) => {
+                        Ok(Some((fg_binding, label, tree))) => {
+                            fg_app = label;
                             (privacy::element_table(&tree, fg_binding, m.frame).0, Some(m.frame))
                         }
                         _ => (Vec::new(), None),
@@ -541,7 +544,7 @@ impl<T: Transport> Client<T> {
                 };
                 let app = match &self.cfg.scope {
                     CaptureScope::Private { name, .. } => Some(name.clone()),
-                    CaptureScope::FullScreen { .. } => None,
+                    CaptureScope::FullScreen { .. } => fg_app,
                 };
                 self.send(
                     ev::AX_RESULT,

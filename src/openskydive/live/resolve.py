@@ -23,7 +23,7 @@ from ..elements import ElementStore, ElementTable
 from ..providers.base import Message
 from ..types import Frame
 
-TEXT_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"}
+TEXT_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "field", "combobox"}
 BUTTON_ROLES = {
     "AXButton",
     "AXMenuButton",
@@ -33,6 +33,12 @@ BUTTON_ROLES = {
     "AXRadioButton",
     "AXTab",
     "AXMenuItem",
+    "button",
+    "link",
+    "checkbox",
+    "radio",
+    "tab",
+    "menuitem",
 }
 ROLE_WORDS: dict[str, set[str]] = {
     "field": TEXT_ROLES,
@@ -42,10 +48,10 @@ ROLE_WORDS: dict[str, set[str]] = {
     "searchbox": TEXT_ROLES,
     "bar": TEXT_ROLES,
     "button": BUTTON_ROLES,
-    "link": {"AXLink"},
-    "checkbox": {"AXCheckBox"},
-    "tab": {"AXTab", "AXRadioButton"},
-    "menu": {"AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXMenuBarItem"},
+    "link": {"AXLink", "link"},
+    "checkbox": {"AXCheckBox", "checkbox"},
+    "tab": {"AXTab", "AXRadioButton", "tab", "radio"},
+    "menu": {"AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXMenuBarItem", "menuitem"},
 }
 ORDINALS = {
     "first": 1,
@@ -96,8 +102,23 @@ STOP = {
     "press",
     "tap",
 }
+STATIC_TEXT_ROLES = {"AXStaticText", "text"}
 INTERACTIVE = (
-    TEXT_ROLES | BUTTON_ROLES | {"AXCell", "AXRow", "AXMenuBarItem", "AXDisclosureTriangle", "AXImage", "AXStaticText"}
+    TEXT_ROLES
+    | BUTTON_ROLES
+    | {
+        "AXCell",
+        "AXRow",
+        "AXMenuBarItem",
+        "AXDisclosureTriangle",
+        "AXImage",
+        "AXStaticText",
+        "cell",
+        "row",
+        "slider",
+        "image",
+        "text",
+    }
 )
 
 
@@ -144,7 +165,7 @@ def score_candidate(target_words: list[str], roles: set[str] | None, c: dict) ->
     role = c.get("role", "")
     if roles:
         s = s + 0.3 if role in roles else s * 0.5
-    if role == "AXStaticText":
+    if role in STATIC_TEXT_ROLES:
         s *= 0.8
     elif role not in INTERACTIVE:
         s *= 0.6
@@ -186,7 +207,7 @@ def match_ax(target: str, candidates: list[dict], threshold: float = 0.5) -> tup
     counts: dict[str, int] = {}
     for _, c in group:
         counts[c.get("role", "")] = counts.get(c.get("role", ""), 0) + 1
-    role = max(counts, key=lambda r: (counts[r], r in INTERACTIVE and r != "AXStaticText"))
+    role = max(counts, key=lambda r: (counts[r], r in INTERACTIVE and r not in STATIC_TEXT_ROLES))
     group = sorted(
         (c for _, c in group if c.get("role", "") == role), key=lambda c: (round(c.get("y", 0) / 8), c.get("x", 0))
     )
@@ -227,8 +248,9 @@ class ProviderGrounder:
             else f"in screenshot pixels (the screenshot is {frame.width}x{frame.height})"
         )
         prompt = (
-            f"Click the center of: {target}.\n"
-            f'Reply with exactly one line `click X Y` {units}, or `say "not found"` if it is not visible.'
+            f"Click the exact visual center of: {target}. "
+            f"Prefer clickable icons, buttons, fields, tabs, or thumbnails. "
+            f'Reply with exactly one line `click X Y` {units}, or `say "not found"` if not visible.'
         )
         msgs = [
             Message("system", "You are a GUI grounding model. Output one command line only."),
@@ -354,7 +376,7 @@ class Resolver:
         except TimeoutError:
             pass  # The table can be truncated or the client may not push one.
 
-    async def find(self, target: str, *, wait_s: float = 1.5) -> Found | None:
+    async def find(self, target: str, *, wait_s: float = 0.45) -> Found | None:
         """AX first (retrying briefly: the element may be about to appear),
         then the grounder."""
         t0 = time.perf_counter()

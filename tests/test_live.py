@@ -138,6 +138,8 @@ def test_openai_session_update_has_tools_and_vad():
         "scroll_screen",
         "open_app",
         "close_app",
+        "read_screen_elements",
+        "wait_for_screen",
         "annotate_screen",
         "act",
         "find",
@@ -456,14 +458,16 @@ def test_frame_pacing_fast_when_speaking_slow_when_idle():
         s, _ = local_session()
         await s.live_start()
         a = s.live
+        default_idle = a.frame_gap()
+        a.idle_gap_s = 3.0
         idle = a.frame_gap()
         a.last_voice_t = s.clock.now()
         talking = a.frame_gap()
         await s.live_stop()
-        return idle, talking
+        return default_idle, idle, talking
 
-    idle, talking = asyncio.run(run())
-    assert idle == 3.0 and talking == 1.0
+    default_idle, idle, talking = asyncio.run(run())
+    assert default_idle == 1.0 and idle == 3.0 and talking == 1.0
 
 
 def test_live_protocol_events_route_audio_and_stop():

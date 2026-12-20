@@ -31,7 +31,7 @@ from openskydive.live.agent import (
 from openskydive.live.base import LiveEvent
 from openskydive.live.fake import FakeLiveBackend
 from openskydive.live.gemini import GeminiLiveBackend
-from openskydive.live.resolve import Found
+from openskydive.live.resolve import Found, ProviderGrounder, Resolver, match_ax, score_candidate
 from openskydive.providers.base import ProviderError
 from openskydive.providers.fake import FakeProvider
 from openskydive.providers.gemini_live import GeminiLiveSession, LiveSessionConfig, build_setup_message
@@ -110,6 +110,8 @@ def test_live_prompt_identifies_as_simmy_and_keeps_all_tools():
         "scroll_screen(",
         "open_app(",
         "close_app(",
+        "read_screen_elements(",
+        "wait_for_screen(",
         "annotate_screen(",
     ):
         assert typed_tool in LIVE_PROMPT
@@ -674,14 +676,14 @@ def test_gemini_38_live_setup_omits_thinking_and_proactive_video_and_sets_blocki
     assert backend.model == "gemini-3.8-live"
     assert backend.name == "gemini-live:gemini-3.8-live"
     assert backend.config.silence_duration_ms == 550
-    assert backend.config.media_resolution == "MEDIA_RESOLUTION_MEDIUM"
+    assert backend.config.media_resolution == "MEDIA_RESOLUTION_HIGH"
     assert backend.config.tool_behavior == "BLOCKING"
     assert backend.config.proactive_video is False
     assert backend.config.thinking_level is None
 
     default_setup = build_setup_message(backend.model, backend.config, tools=TOOLS)["setup"]
     assert default_setup["model"] == "models/gemini-3.8-live"
-    assert default_setup["generationConfig"]["mediaResolution"] == "MEDIA_RESOLUTION_MEDIUM"
+    assert default_setup["generationConfig"]["mediaResolution"] == "MEDIA_RESOLUTION_HIGH"
     assert "thinkingConfig" not in default_setup["generationConfig"]
     assert "proactivity" not in default_setup
     assert default_setup["realtimeInputConfig"]["automaticActivityDetection"]["silenceDurationMs"] == 550
@@ -1378,3 +1380,248 @@ def test_gemini_live_backend_events_deduplicates_transcript_and_turn_complete_on
         ("error", "closed", False, False),
         ("closed", "", False, False),
     ]
+
+
+# ---------------------------------------------------------------------------
+# Windows UIA lowercase roles, Resolver defaults, active window capture,
+# zero stale frames on text/voice, read_screen_elements & wait_for_screen
+# ---------------------------------------------------------------------------
+
+
+def test_match_ax_windows_uia_lowercase_roles_and_static_text_penalty():
+    import inspect
+
+    win_candidates = [
+        {"id": "lbl-search", "role": "text", "title": "Search", "x": 10, "y": 10, "w": 60, "h": 20},
+        {"id": "btn-search", "role": "button", "title": "Search", "x": 220, "y": 10, "w": 80, "h": 28},
+        {"id": "addr-field", "role": "field", "title": "Address and search bar", "value": "youtube.com", "x": 40, "y": 48, "w": 400, "h": 28},
+        {"id": "tab-op", "role": "tab", "title": "One Piece - YouTube", "x": 10, "y": 0, "w": 180, "h": 30},
+        {"id": "lnk-signin", "role": "link", "title": "Sign in", "x": 500, "y": 12, "w": 70, "h": 24},
+        {"id": "mi-settings", "role": "menuitem", "title": "Settings", "x": 500, "y": 50, "w": 100, "h": 24},
+        {"id": "chk-dark", "role": "checkbox", "title": "Dark mode", "x": 500, "y": 80, "w": 110, "h": 24},
+        {"id": "cmb-quality", "role": "combobox", "title": "Quality", "x": 500, "y": 110, "w": 100, "h": 24},
+    ]
+
+    # Interactive Windows "button" wins cleanly over static "text" with identical title and receives zero penalty.
+    hit_btn = match_ax("Search", [win_candidates[0], win_candidates[1]])
+    assert hit_btn is not None
+    assert hit_btn[0]["id"] == "btn-search"
+    assert hit_btn[1] == 1.0
+    assert score_candidate(["search"], None, win_candidates[0]) == pytest.approx(0.8)
+    assert score_candidate(["search"], None, win_candidates[1]) == pytest.approx(1.0)
+
+    # Role-hinted queries match Windows UIA lowercase roles with full score (no penalty).
+    assert (match_ax("Search button", win_candidates) or ({}, 0))[0].get("id") == "btn-search"
+    assert (match_ax("Address bar", win_candidates) or ({}, 0))[0].get("id") == "addr-field"
+    assert (match_ax("One Piece tab", win_candidates) or ({}, 0))[0].get("id") == "tab-op"
+    assert (match_ax("Sign in link", win_candidates) or ({}, 0))[0].get("id") == "lnk-signin"
+    assert (match_ax("Settings menu", win_candidates) or ({}, 0))[0].get("id") == "mi-settings"
+    assert (match_ax("Dark mode checkbox", win_candidates) or ({}, 0))[0].get("id") == "chk-dark"
+    assert (match_ax("Quality field", win_candidates) or ({}, 0))[0].get("id") == "cmb-quality"
+
+    # Resolver.find default wait_s is 0.45 s so visual-only targets fall back quickly to ProviderGrounder.
+    sig = inspect.signature(Resolver.find)
+    assert sig.parameters["wait_s"].default == 0.45
+
+    # ProviderGrounder.locate prompt guides visual center clicking for controls/icons/thumbnails.
+    class _StubVisionProvider:
+        coordinate_space = "norm1000"
+        timing = None
+
+        def __init__(self) -> None:
+            self.prompt = ""
+
+        async def stream(self, msgs, images=None, max_tokens=0):
+            self.prompt = msgs[-1].content
+            yield "click 500 500"
+
+    g = ProviderGrounder.__new__(ProviderGrounder)
+    g.provider = _StubVisionProvider()
+    g.calls = g.input_tokens = g.output_tokens = 0
+    pt = asyncio.run(g.locate("One Piece thumbnail", Frame(_jpeg(1000, 800), 1000, 800, 0.0)))
+    assert pt == (500, 400)
+    assert "exact visual center" in g.provider.prompt
+    assert "thumbnails" in g.provider.prompt
+
+
+def test_session_ax_query_captures_active_window_name():
+    async def run():
+        s, ws = _make_ws_session()
+        assert s.ax_app is None
+
+        async def reply_with(payload: dict):
+            for _ in range(50):
+                queries = [e for e in ws.sent if e["type"] == "ax.query"]
+                if queries:
+                    qid = queries[-1]["data"]["query_id"]
+                    await s.receive(json.dumps({"type": "ax.result", "data": {"query_id": qid, **payload}}))
+                    return
+                await asyncio.sleep(0.005)
+
+        t1 = asyncio.create_task(
+            reply_with({"app": "Google Chrome", "elements": [{"role": "button", "title": "Reload", "x": 10, "y": 10, "w": 24, "h": 24}]})
+        )
+        els = await s.ax_query()
+        await t1
+        assert s.ax_app == "Google Chrome"
+        assert len(els) == 1
+
+        ws.sent.clear()
+        t2 = asyncio.create_task(reply_with({"app": "   ", "elements": []}))
+        await s.ax_query()
+        await t2
+        assert s.ax_app is None
+        await s.close()
+
+    asyncio.run(run())
+
+
+def test_live_agent_send_user_text_and_voice_activity_push_newest_frame_and_screen_context():
+    async def run():
+        s, ws = _make_ws_session()
+        await s.create({"mode": "drive", "drive_consent": True, "modes": ["dry-run", "drive"], "capabilities": ["ax.query"], "displays": []})
+
+        async def stub_ax_query():
+            s.ax_app = "Google Chrome"
+            return [
+                {"role": "tab", "title": "One Piece - YouTube", "x": 10, "y": 0, "w": 180, "h": 28},
+                {"role": "field", "title": "Address and search bar", "value": "youtube.com", "x": 20, "y": 36, "w": 260, "h": 24},
+                {"role": "button", "title": "Search", "x": 280, "y": 36, "w": 30, "h": 24},
+                {"role": "field", "title": "Password", "value": "super-secret", "secure": True, "x": 20, "y": 80, "w": 120, "h": 24},
+            ]
+
+        s.ax_query = stub_ax_query  # type: ignore[method-assign]
+        await s.live_start("fake:fixture")
+        agent: LiveAgent = s.live
+        for task in agent.loops:
+            task.cancel()
+        await asyncio.gather(*agent.loops, return_exceptions=True)
+        agent.loops.clear()
+
+        # Push a newer frame representing a window switch.
+        s.ring.push(Frame(_jpeg(320, 200, "navy"), 320, 200, s.clock.now() + 0.2), seq=5)
+
+        timeline: list[tuple] = []
+
+        async def spy_send_frame(frame: Frame, note: str = "", *, wait: bool = False) -> bool:
+            timeline.append(("send_frame", frame.seq, wait))
+            return True
+
+        async def spy_send_text(text: str) -> None:
+            timeline.append(("send_text", text))
+
+        agent.backend.send_frame = spy_send_frame  # type: ignore[method-assign]
+        agent.backend.send_text = spy_send_text  # type: ignore[method-assign]
+
+        try:
+            await agent.send_user_text("play the first video")
+            # Newest frame pushed BEFORE user text with [Current screen: ...] context.
+            assert timeline[0] == ("send_frame", 5, True)
+            assert timeline[1][0] == "send_text"
+            outbound = timeline[1][1]
+            assert outbound.startswith("[Current screen: ")
+            assert "Active window: Google Chrome" in outbound
+            assert 'tab "One Piece - YouTube"' in outbound
+            assert 'field "Address and search bar" = "youtube.com"' in outbound
+            assert 'button "Search"' in outbound
+            assert "super-secret" not in outbound
+            assert "Password" not in outbound
+            assert outbound.endswith("\nplay the first video")
+
+            # UI transcript receives clean user text without internal screen context prefix.
+            user_transcripts = [
+                e["data"]["text"]
+                for e in ws.sent
+                if e["type"] == "live.transcript" and e["data"].get("role") == "user"
+            ]
+            assert user_transcripts[-1] == "play the first video"
+
+            # Voice speech start schedules a non-blocking immediate push of the newest frame.
+            timeline.clear()
+            s.ring.push(Frame(_jpeg(320, 200, "teal"), 320, 200, s.clock.now() + 0.5), seq=6)
+            await agent._on_event(LiveEvent("activity", active=True))
+            if agent._bg_tasks:
+                await asyncio.gather(*list(agent._bg_tasks))
+            assert timeline == [("send_frame", 6, False)]
+        finally:
+            await s.close()
+
+    asyncio.run(run())
+
+
+def test_live_agent_read_screen_elements_and_wait_for_screen_tools():
+    async def run():
+        s, _ = _make_ws_session()
+        await s.create({"mode": "drive", "drive_consent": True, "modes": ["dry-run", "drive"], "capabilities": ["ax.query"], "displays": []})
+
+        async def stub_ax_query():
+            s.ax_app = "YouTube - Google Chrome"
+            return [
+                {"role": "tab", "title": "One Piece - YouTube", "x": 10, "y": 4, "w": 160, "h": 24},
+                {"role": "field", "title": "Search", "value": "One Piece", "x": 40, "y": 40, "w": 180, "h": 24},
+                {"role": "button", "title": "Search", "x": 230, "y": 40, "w": 50, "h": 24},
+                {"role": "link", "title": "One Piece Episode 1100", "x": 40, "y": 90, "w": 200, "h": 30},
+                {"role": "field", "title": "Account Password", "value": "secret123", "is_password": True, "x": 40, "y": 140, "w": 120, "h": 24},
+            ]
+
+        s.ax_query = stub_ax_query  # type: ignore[method-assign]
+        await s.live_start("fake:fixture")
+        agent: LiveAgent = s.live
+        for task in agent.loops:
+            task.cancel()
+        await asyncio.gather(*agent.loops, return_exceptions=True)
+        agent.loops.clear()
+
+        sent_frames: list[int] = []
+        tool_replies: list[tuple[str, str, dict]] = []
+
+        async def spy_send_frame(frame: Frame, note: str = "", *, wait: bool = False) -> bool:
+            sent_frames.append(frame.seq)
+            return True
+
+        async def spy_reply(call_id: str, name: str, result: dict) -> None:
+            tool_replies.append((call_id, name, result))
+
+        agent.backend.send_frame = spy_send_frame  # type: ignore[method-assign]
+        agent.backend.send_tool_result = spy_reply  # type: ignore[method-assign]
+
+        async def invoke(call_id: str, name: str, args: dict) -> dict:
+            await agent._on_event(LiveEvent("tool_call", call_id=call_id, name=name, args=args))
+            await asyncio.gather(*list(agent.tasks))
+            assert tool_replies[-1][0] == call_id
+            assert tool_replies[-1][1] == name
+            return tool_replies[-1][2]
+
+        try:
+            # 1) read_screen_elements returns active window + visible non-password elements.
+            all_res = await invoke("r1", "read_screen_elements", {})
+            assert all_res["ok"] is True
+            assert all_res["active_window"] == "YouTube - Google Chrome"
+            assert all_res["count"] == 4
+            assert 'field "Search" = "One Piece"' in all_res["elements"]
+            assert 'button "Search"' in all_res["elements"]
+            assert all("secret123" not in el and "Password" not in el for el in all_res["elements"])
+
+            # 2) read_screen_elements supports case-insensitive filter.
+            flt_res = await invoke("r2", "read_screen_elements", {"filter": "episode"})
+            assert flt_res["ok"] is True
+            assert flt_res["count"] == 1
+            assert flt_res["elements"] == ['link "One Piece Episode 1100"']
+
+            # 3) wait_for_screen clamps ms to 150..4000, pushes newest frame, and returns active_window + app_state.
+            async def _push_loaded_frame():
+                await asyncio.sleep(0.05)
+                s.ring.push(Frame(_jpeg(320, 200, "purple"), 320, 200, s.clock.now() + 0.1), seq=9)
+
+            asyncio.create_task(_push_loaded_frame())
+            wait_res = await invoke("w1", "wait_for_screen", {"ms": 10})
+            assert wait_res["ok"] is True
+            assert wait_res["waited_ms"] == 150
+            assert wait_res["screen_updated"] is True
+            assert wait_res["active_window"] == "YouTube - Google Chrome"
+            assert 'link "One Piece Episode 1100"' in wait_res.get("app_state", "")
+            assert sent_frames[-1] == 9
+        finally:
+            await s.close()
+
+    asyncio.run(run())

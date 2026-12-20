@@ -206,6 +206,7 @@ class Session:
         self.frame_guard = None  # optional per-frame privacy check (privacy.FrameGuard)
         self.ax_windows = []  # target window rects from the last ax.result, frame px
         self.ax_frame = None  # [w, h] of the frame those rects belong to
+        self.ax_app: str | None = None  # foreground active window/app name from the last ax.result
         self.elements = ElementStore()  # accessibility element tables (ax.elements)
         # Acting modes: earlier tasks and how they ended, oldest first, so
         # "make it bigger" or "go back to the game" means something. Part of
@@ -564,6 +565,7 @@ class Session:
                         self.target_app = new_target
                         self.ax_windows = []
                         self.ax_frame = None
+                        self.ax_app = None
                         self.elements = ElementStore()
                         if self.live is not None:
                             self.live.resolver.elements = self.elements if self.target_app and not self.local else None
@@ -1023,6 +1025,8 @@ class Session:
         wins = reply.get("windows")
         self.ax_windows = [r for r in wins if isinstance(r, list)] if isinstance(wins, list) else []
         self.ax_frame = reply.get("frame")
+        app = reply.get("app")
+        self.ax_app = app if isinstance(app, str) and app.strip() else None
         if self.frame_guard is not None:
             self.frame_guard.learn(self.ax_frame, self.ax_windows)
         return [e for e in reply.get("elements", []) if isinstance(e, dict)]

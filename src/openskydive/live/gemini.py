@@ -77,7 +77,7 @@ class GeminiLiveBackend:
         silence_ms: int | None = 550,
         proactive_video: bool = False,
         thinking_level: str | None = None,
-        media_resolution: str | None = "MEDIA_RESOLUTION_MEDIUM",
+        media_resolution: str | None = "MEDIA_RESOLUTION_HIGH",
         tool_behavior: str | None = "BLOCKING",
     ):
         if not api_key:

@@ -46,14 +46,15 @@ pub trait Accessibility {
     /// Act on an element without the pointer (invoke, focus, set value).
     /// Returns the `observed.via` value: ax-press, ax-focus, ax-insert, ax-value.
     fn act(&mut self, target: TargetBinding, element: &AxElement, action: &AxAction) -> Result<&'static str, String>;
-    /// Full-screen mode: accessibility snapshot of the currently active foreground
-    /// window (excluding the client's own process and password fields). Never
-    /// invoked in Private mode, which strictly uses [`Self::tree`].
+    /// Full-screen mode: accessibility snapshot of the active foreground
+    /// window (falling back to the topmost non-client window when the assistant
+    /// bar itself has focus, always excluding password fields). Returns
+    /// `(binding, active_window_label, nodes)`. Never invoked in Private mode.
     fn foreground_tree(
         &mut self,
         _region: [f64; 4],
         _frame: [u32; 2],
-    ) -> Result<Option<(TargetBinding, Vec<AxNode>)>, String> {
+    ) -> Result<Option<(TargetBinding, Option<String>, Vec<AxNode>)>, String> {
         Ok(None)
     }
 }
