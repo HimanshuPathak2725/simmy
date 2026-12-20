@@ -31,6 +31,7 @@ __all__ = [
     "Provider",
     "StreamTiming",
     "ProviderError",
+    "RateLimitError",
 ]
 
 
@@ -43,6 +44,21 @@ class ProviderError(RuntimeError):
         from ..redact import redact
 
         super().__init__(*(redact(a) if isinstance(a, str) else a for a in args))
+
+
+class RateLimitError(ProviderError):
+    """Raised on HTTP 429 rate limits or Free Tier quota exhaustion."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        retry_after_s: float | None = None,
+        quota_exhausted: bool = False,
+    ) -> None:
+        super().__init__(message)
+        self.retry_after_s = retry_after_s
+        self.quota_exhausted = quota_exhausted
 
 
 @dataclass

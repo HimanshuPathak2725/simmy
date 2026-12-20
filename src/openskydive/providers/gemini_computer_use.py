@@ -551,8 +551,13 @@ class GeminiComputerUseProvider:
 
 
 def create(model: str, config: Any) -> GeminiComputerUseProvider:
+    from ..config import ensure_gemini_base_url
+
+    base = config.base_url("gemini") or DEFAULT_BASE_URL
+    if getattr(config, "gemini_only", False):
+        ensure_gemini_base_url(base)
     return GeminiComputerUseProvider(
         model=model or DEFAULT_MODEL,
         api_key=config.api_key("gemini"),
-        base_url=config.base_url("gemini") or DEFAULT_BASE_URL,
+        base_url=base,
     )

@@ -57,12 +57,21 @@ def instantiate(module: Any, suffix: str, rest: str, config: Config, **extra: An
     raise ValueError(f"{module.__name__} has no create() or *{suffix} class")
 
 
+# Vendors permitted in Simmy's strict Gemini-only mode (plus `fake` for offline dry-run/tests).
+GEMINI_ONLY_VENDORS: frozenset[str] = frozenset({"gemini", "google", "gemini-live", "gemini-computer-use", "fake"})
+
+
 def get_provider(spec: str, config: Config | None = None) -> Provider:
     config = config or Config()
     vendor, model = split_spec(spec)
     mod_name = VENDORS.get(vendor)
     if mod_name is None:
         raise ValueError(f"unknown provider vendor {vendor!r}; known: {', '.join(sorted(VENDORS))}")
+    if getattr(config, "gemini_only", False) and vendor not in GEMINI_ONLY_VENDORS:
+        raise ValueError(
+            f"Simmy is restricted to Google Gemini Free Tier (gemini:*); provider {vendor!r} is disabled "
+            "(no third-party, local LLM, or paid fallback providers are allowed)."
+        )
     if not model and vendor not in (
         "fake",
         "chatgpt",

@@ -26,7 +26,7 @@ __all__ = [
     "DEFAULT_LIVE",
 ]
 
-DEFAULT_LIVE = "gemini-live:gemini-4-live"
+DEFAULT_LIVE = "gemini-live:gemini-3.8-live"
 LIVE_VENDORS = {
     "gemini-live": "gemini",
     "gemini": "gemini",
@@ -45,5 +45,7 @@ def make_backend(spec: str | None, config, **kw) -> LiveBackend:
     mod = LIVE_VENDORS.get(vendor)
     if mod is None:
         raise ValueError(f"unknown live provider {vendor!r}; known: {', '.join(sorted(LIVE_VENDORS))}")
+    if getattr(config, "gemini_only", False) and vendor not in {"gemini-live", "gemini", "fake"}:
+        raise ValueError(f"Simmy is restricted to Google Gemini Free Tier; live provider {vendor!r} is disabled.")
     module = importlib.import_module(f"{__name__}.{mod}")
     return module.create(model, config, **kw)

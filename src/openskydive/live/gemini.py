@@ -10,16 +10,31 @@ resumption (past the 10-minute socket cap and the 120 s idle close).
 from __future__ import annotations
 
 import base64
+import re
 from typing import Any, AsyncIterator, Sequence
 
+from ..providers.base import Message
 from ..providers.gemini_live import (
     DEFAULT_BASE_URL,
     GeminiLiveSession,
     LiveSessionConfig,
     ProviderError,
 )
+from ..redact import redact
 from ..types import Frame, ToolSpec
 from .base import LiveEvent, Usage, resample_pcm16
+
+FREE_TIER_LIVE_QUOTA_ERROR = (
+    "Google Gemini Free Tier quota/rate limit reached (HTTP 429 / RESOURCE_EXHAUSTED). "
+    "Simmy stopped instead of switching to any paid provider. Wait and retry."
+)
+
+
+def _is_quota_error(text: str = "", *, code: Any = None, status: Any = None) -> bool:
+    if code == 429 or str(code) == "429":
+        return True
+    upper = f"{status or ''} {text or ''}".upper()
+    return "RESOURCE_EXHAUSTED" in upper or "HTTP 429" in upper or re.search(r"\b429\b", upper) is not None
 
 
 def usage_from(meta: dict[str, Any]) -> Usage:
@@ -55,14 +70,15 @@ class GeminiLiveBackend:
 
     def __init__(
         self,
-        model: str = "gemini-4-live",
+        model: str = "gemini-3.8-live",
         *,
         api_key: str | None,
         base_url: str = DEFAULT_BASE_URL,
-        silence_ms: int | None = 300,
+        silence_ms: int | None = 550,
         proactive_video: bool = False,
         thinking_level: str | None = None,
-        media_resolution: str | None = "MEDIA_RESOLUTION_LOW",
+        media_resolution: str | None = "MEDIA_RESOLUTION_MEDIUM",
+        tool_behavior: str | None = "BLOCKING",
     ):
         if not api_key:
             raise ProviderError("no Gemini API key (set GEMINI_API_KEY)")
@@ -76,6 +92,7 @@ class GeminiLiveBackend:
             proactive_video=proactive_video,
             thinking_level=thinking_level,
             media_resolution=media_resolution,
+            tool_behavior=tool_behavior,
             max_reconnects=1_000_000,
         )
         self.session: GeminiLiveSession | None = None
@@ -90,7 +107,20 @@ class GeminiLiveBackend:
             system_instruction=system,
             tools=tools,
         )
-        await self.session.connect()
+        try:
+            await self.session.connect()
+        except Exception as exc:
+            raw = str(exc)
+            if _is_quota_error(raw):
+                raise ProviderError(FREE_TIER_LIVE_QUOTA_ERROR) from None
+            raise ProviderError(redact(raw, (self._key,))) from None
+
+    async def update_instructions(self, system: str, note: str) -> None:
+        if self.session is None:
+            return
+        self.session.system_instruction = system
+        if getattr(self.session, "_ws", None) is not None and note:
+            await self.session.send_client_content([Message("user", note)], turn_complete=False)
 
     @property
     def reconnects(self) -> int:
@@ -107,8 +137,12 @@ class GeminiLiveBackend:
         chunk = resample_pcm16(pcm, rate, self.audio_rate)
         await self.session.send_audio(chunk, sample_rate=self.audio_rate)
 
-    async def send_frame(self, frame: Frame, note: str = "") -> bool:
-        ok = await self.session.send_frame(frame, wait=False)
+    async def send_audio_end(self) -> None:
+        if self.session is not None:
+            await self.session.send_audio_end()
+
+    async def send_frame(self, frame: Frame, note: str = "", *, wait: bool = False) -> bool:
+        ok = await self.session.send_frame(frame, wait=wait)
         if ok:
             self.frames_sent += 1
         return ok
@@ -121,20 +155,40 @@ class GeminiLiveBackend:
 
     async def events(self) -> AsyncIterator[LiveEvent]:
         s = self.session
+        turn_closed = False
         while True:
             try:
                 msg = await s.recv_message()
             except ProviderError as exc:
-                yield LiveEvent("error", text=str(exc))
+                raw = str(exc)
+                text = FREE_TIER_LIVE_QUOTA_ERROR if _is_quota_error(raw) else redact(raw, (self._key,))
+                yield LiveEvent("error", text=text)
                 yield LiveEvent("closed")
                 return
             if "error" in msg:
                 err = msg["error"]
-                yield LiveEvent("error", text=str(err.get("status") or err.get("code") or "error"))
+                if isinstance(err, dict):
+                    code = err.get("code")
+                    status = err.get("status")
+                    detail = str(err.get("message") or "")
+                    if _is_quota_error(detail, code=code, status=status):
+                        yield LiveEvent("error", text=FREE_TIER_LIVE_QUOTA_ERROR)
+                        yield LiveEvent("closed")
+                        return
+                    text = redact(str(status or code or "error"), (self._key,))
+                else:
+                    raw = str(err or "error")
+                    if _is_quota_error(raw):
+                        yield LiveEvent("error", text=FREE_TIER_LIVE_QUOTA_ERROR)
+                        yield LiveEvent("closed")
+                        return
+                    text = redact(raw, (self._key,))
+                yield LiveEvent("error", text=text)
                 continue
             call = msg.get("toolCall")
             if isinstance(call, dict):
                 for fc in call.get("functionCalls") or []:
+                    turn_closed = False
                     yield LiveEvent(
                         "tool_call", call_id=str(fc.get("id", "")), name=fc.get("name", ""), args=fc.get("args") or {}
                     )
@@ -145,14 +199,21 @@ class GeminiLiveBackend:
                     yield LiveEvent("tool_cancel", args={"ids": ids})
             va = msg.get("voiceActivity")
             if isinstance(va, dict):
-                yield LiveEvent("activity", active=va.get("type") == "ACTIVITY_START")
+                active = va.get("type") == "ACTIVITY_START"
+                if active:
+                    turn_closed = False
+                yield LiveEvent("activity", active=active)
             sc = msg.get("serverContent")
             if isinstance(sc, dict):
                 tx = sc.get("inputTranscription")
                 if isinstance(tx, dict) and tx.get("text"):
+                    turn_closed = False
                     yield LiveEvent("transcript_in", text=tx["text"], final=bool(tx.get("finished")))
                 if sc.get("interrupted"):
+                    turn_closed = False
                     yield LiveEvent("interrupted")
+                out = sc.get("outputTranscription")
+                has_out_text = isinstance(out, dict) and bool(out.get("text"))
                 turn = sc.get("modelTurn")
                 if isinstance(turn, dict):
                     for part in turn.get("parts") or []:
@@ -160,13 +221,17 @@ class GeminiLiveBackend:
                             continue
                         inline = part.get("inlineData")
                         if isinstance(inline, dict) and inline.get("data"):
+                            turn_closed = False
                             yield LiveEvent("audio_out", audio=base64.b64decode(inline["data"]))
-                        if part.get("text"):
+                        if part.get("text") and not has_out_text:
+                            turn_closed = False
                             yield LiveEvent("transcript_out", text=part["text"])
-                out = sc.get("outputTranscription")
-                if isinstance(out, dict) and out.get("text"):
-                    yield LiveEvent("transcript_out", text=out["text"])
-                if sc.get("turnComplete") and sc.get("interactionStatus") != "IN_PROGRESS":
+                if has_out_text:
+                    turn_closed = False
+                    yield LiveEvent("transcript_out", text=out["text"], final=bool(out.get("finished")))
+                done_turn = bool(sc.get("turnComplete") or sc.get("generationComplete"))
+                if done_turn and sc.get("interactionStatus") != "IN_PROGRESS" and not turn_closed:
+                    turn_closed = True
                     yield LiveEvent("turn_complete")
             meta = msg.get("usageMetadata")
             if isinstance(meta, dict):
@@ -178,9 +243,14 @@ class GeminiLiveBackend:
 
 
 def create(model: str, config, **kw) -> GeminiLiveBackend:
+    from ..config import ensure_gemini_base_url
+
+    base = config.base_url("gemini") or DEFAULT_BASE_URL
+    if getattr(config, "gemini_only", False):
+        ensure_gemini_base_url(base)
     return GeminiLiveBackend(
-        model or "gemini-4-live",
+        model or "gemini-3.8-live",
         api_key=config.api_key("gemini"),
-        base_url=config.base_url("gemini") or DEFAULT_BASE_URL,
+        base_url=base,
         **kw,
     )

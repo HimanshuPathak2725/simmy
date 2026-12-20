@@ -39,12 +39,19 @@ DECIDERS: dict[str, str] = {
 }
 
 
+LOCAL_ONLY_DECIDERS: frozenset[str] = frozenset({"local", "heuristic", "none", "fake"})
+
+
 def get_decider(spec: str, config: Config | None = None) -> Decider:
     config = config or Config()
     kind, rest = split_spec(spec)
     mod_name = DECIDERS.get(kind)
     if mod_name is None:
         raise ValueError(f"unknown decider {kind!r}; known: {', '.join(sorted(DECIDERS))}")
+    if getattr(config, "gemini_only", False) and kind not in LOCAL_ONLY_DECIDERS:
+        raise ValueError(
+            f"Simmy uses deterministic local safety checks (decider=local) only; decider {kind!r} is disabled."
+        )
     try:
         module = importlib.import_module(f"{__name__}.{mod_name}")
     except ModuleNotFoundError as exc:

@@ -10,7 +10,7 @@ import httpx
 
 from ..config import _is_loopback
 from ..redact import redact
-from .base import ProviderError, StreamTiming
+from .base import ProviderError, RateLimitError, StreamTiming
 
 DEFAULT_TIMEOUT = httpx.Timeout(connect=10.0, read=60.0, write=30.0, pool=10.0)
 USER_AGENT = "openskydive/0.1"
@@ -89,6 +89,33 @@ async def _sse_data(resp: httpx.Response) -> AsyncIterator[str | None]:
     yield None
 
 
+def _parse_retry_after(headers: httpx.Headers) -> float | None:
+    raw = headers.get("retry-after")
+    if not raw:
+        return None
+    try:
+        secs = float(raw.strip())
+    except ValueError:
+        return None
+    return secs if secs >= 0 else None
+
+
+def _looks_quota_exhausted(detail: str) -> bool:
+    low = detail.lower()
+    return any(
+        token in low
+        for token in (
+            "per day",
+            "daily",
+            "limit: 0",
+            "generaterequestsperday",
+            "quota exceeded",
+            "billing",
+            "free_tier",
+        )
+    )
+
+
 async def sse_json(
     url: str,
     *,
@@ -104,7 +131,15 @@ async def sse_json(
             timing.mark_headers()
         if resp.status_code >= 400:
             body = await resp.aread()
-            raise ProviderError(f"HTTP {resp.status_code} from {httpx.URL(url).host}: {_safe_error_text(body)}")
+            detail = _safe_error_text(body)
+            msg = f"HTTP {resp.status_code} from {httpx.URL(url).host}: {detail}"
+            if resp.status_code == 429:
+                raise RateLimitError(
+                    msg,
+                    retry_after_s=_parse_retry_after(resp.headers),
+                    quota_exhausted=_looks_quota_exhausted(detail),
+                )
+            raise ProviderError(msg)
         pending: list[str] = []
         async for data in _sse_data(resp):
             if data is None:
@@ -135,5 +170,13 @@ async def post_json(
     c = client(base_url or _origin(url))
     resp = await c.post(url, headers=headers, json=payload, timeout=timeout or DEFAULT_TIMEOUT)
     if resp.status_code >= 400:
-        raise ProviderError(f"HTTP {resp.status_code} from {httpx.URL(url).host}: {_safe_error_text(resp.content)}")
+        detail = _safe_error_text(resp.content)
+        msg = f"HTTP {resp.status_code} from {httpx.URL(url).host}: {detail}"
+        if resp.status_code == 429:
+            raise RateLimitError(
+                msg,
+                retry_after_s=_parse_retry_after(resp.headers),
+                quota_exhausted=_looks_quota_exhausted(detail),
+            )
+        raise ProviderError(msg)
     return resp.json()
