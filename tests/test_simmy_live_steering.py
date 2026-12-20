@@ -2375,3 +2375,462 @@ def test_live_agent_draw_on_canvas_draws_house_and_blocks_guide_mode():
             await s.close()
 
     asyncio.run(run())
+
+
+# ---------------------------------------------------------------------------
+# High-IQ Zero-Cost Upgrades: Persistent Memory, Web Research, Dual-Brain
+# ---------------------------------------------------------------------------
+
+
+def test_tools_win_persistent_memory_roundtrip_secret_blocking_and_prompt_loading(monkeypatch, tmp_path):
+    from openskydive.live import tools_win
+    from openskydive.live.agent import (
+        MEMORY_SECTION_END,
+        MEMORY_SECTION_START,
+        build_live_prompt,
+    )
+
+    mem_file = tmp_path / "simmy_mem" / "memory.json"
+    monkeypatch.setenv("SIMMY_MEMORY_PATH", str(mem_file))
+    assert tools_win.memory_path() == mem_file
+    assert tools_win.load_memory() == {}
+
+    # 1) Save, reload, update (case-insensitive key replacement), and persist atomically.
+    r1 = tools_win.save_memory_fact("preferred_editor", "VS Code")
+    assert r1 == {"ok": True, "key": "preferred_editor", "value": "VS Code", "count": 1}
+    r2 = tools_win.save_memory_fact("project_dir", "workspace/simmy")
+    assert r2 == {"ok": True, "key": "project_dir", "value": "workspace/simmy", "count": 2}
+    r1_upd = tools_win.save_memory_fact("Preferred_Editor", "Visual Studio Code")
+    assert r1_upd["ok"] is True and r1_upd["count"] == 2
+    loaded = tools_win.load_memory()
+    assert loaded == {"project_dir": "workspace/simmy", "Preferred_Editor": "Visual Studio Code"}
+
+    # 2) Strictly refuse secrets, API keys, JWTs, passwords, and token keys.
+    for bad_key, bad_val in (
+        ("gemini_api_key", "not-even-pattern-matching"),
+        ("my_password", "hunter2"),
+        ("auth_token", "abc123xyz"),
+        ("note", FAKE_GEMINI_KEY),
+        ("note", "sk-proj-abc1234567890defghijk"),
+        ("note", "ghp_1234567890abcdefghij1234567890abcdef"),
+        ("note", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0In0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"),
+        ("note", "password=SuperSecretValue99"),
+    ):
+        denied = tools_win.save_memory_fact(bad_key, bad_val)
+        assert denied["ok"] is False, (bad_key, bad_val)
+        assert denied.get("blocked") is True, (bad_key, bad_val)
+
+    # Validation: empty or over-limit keys/values rejected cleanly.
+    assert tools_win.save_memory_fact("   ", "val")["ok"] is False
+    assert tools_win.save_memory_fact("k" * 65, "val")["ok"] is False
+    assert tools_win.save_memory_fact("key", "")["ok"] is False
+    assert tools_win.save_memory_fact("key", "v" * 301)["ok"] is False
+
+    # 3) Auto-loaded into build_live_prompt inside fenced untrusted section; custom instructions still end the prompt.
+    prompt = build_live_prompt("Always answer concisely.", mode="drive")
+    assert "[Remembered user preferences & context]" in prompt
+    assert MEMORY_SECTION_START in prompt and MEMORY_SECTION_END in prompt
+    assert "- Preferred_Editor: Visual Studio Code" in prompt
+    assert "- project_dir: workspace/simmy" in prompt
+    assert prompt.endswith(CUSTOM_INSTRUCTIONS_END)
+
+    # 4) UTF-8 BOM and corrupt JSON handled gracefully without throwing.
+    mem_file.write_bytes(b'\xef\xbb\xbf{"tone": "concise", "api_key": "should-skip"}\n')
+    bom_loaded = tools_win.load_memory()
+    assert bom_loaded == {"tone": "concise"}
+
+    mem_file.write_text("{corrupt json", encoding="utf-8")
+    assert tools_win.load_memory() == {}
+
+    # 5) 40-entry cap evicts oldest entry, format_memory_block stays <= 1200 chars, forget & clear work cleanly.
+    for i in range(45):
+        res = tools_win.save_memory_fact(f"fact_{i:02d}", f"value number {i:02d} " + ("x" * 30))
+        assert res["ok"] is True
+    capped = tools_win.load_memory()
+    assert len(capped) == 40
+    assert "fact_00" not in capped and "fact_44" in capped
+    block = tools_win.format_memory_block(capped)
+    assert len(block) <= 1200
+
+    f_one = tools_win.forget_memory_fact("fact_44")
+    assert f_one["ok"] is True and f_one["removed"] is True and f_one["count"] == 39
+    assert "fact_44" not in tools_win.load_memory()
+
+    f_all = tools_win.forget_memory_fact("*")
+    assert f_all["ok"] is True and f_all["cleared"] is True and f_all["count"] == 0
+    assert tools_win.load_memory() == {}
+
+
+def test_tools_win_web_research_ssrf_blocking_html_stripping_and_search():
+    import httpx
+    from openskydive.live import tools_win
+
+    async def run():
+        # 1) SSRF / private / loopback / metadata / embedded credentials / non-HTTP schemes strictly blocked.
+        called_urls: list[str] = []
+
+        def guard_handler(request: httpx.Request) -> httpx.Response:
+            called_urls.append(str(request.url))
+            if str(request.url) == "https://public.example.com/redir":
+                return httpx.Response(302, headers={"Location": "http://127.0.0.1:9000/secret"})
+            return httpx.Response(200, text="unexpected")
+
+        guard_transport = httpx.MockTransport(guard_handler)
+
+        for blocked_url in (
+            "http://localhost:8080/status",
+            "http://127.0.0.1/admin",
+            "http://10.0.0.5/internal",
+            "http://192.168.1.1/router",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://[::1]:8000/",
+            "file:///C:/Windows/win.ini",
+            "javascript:alert(1)",
+            "https://user:pass" + "@" + "example.com/private",
+        ):
+            res = await tools_win.web_research(blocked_url, transport=guard_transport)
+            assert res["ok"] is False, blocked_url
+            assert res.get("blocked") is True, (blocked_url, res)
+
+        assert called_urls == []
+
+        # Redirect to loopback is also blocked by request hook!
+        redir_res = await tools_win.web_research("https://public.example.com/redir", transport=guard_transport)
+        assert redir_res["ok"] is False
+        assert redir_res.get("blocked") is True
+
+        # 2) Public HTML page reader strips script/style/noscript/svg and collapses whitespace.
+        sample_html = """<!doctype html>
+        <html>
+          <head>
+            <title>  Simmy   Docs &amp; Guide </title>
+            <style>body { color: red; }</style>
+            <script>const secret = "ignore_me";</script>
+          </head>
+          <body>
+            <noscript>Enable JavaScript</noscript>
+            <svg><text>SVG_NOISE</text></svg>
+            <h1>Welcome to Simmy</h1>
+            <p>Fast   desktop   <b>intelligence</b>   with zero   extra cost.</p>
+          </body>
+        </html>"""
+
+        def page_handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "text/html; charset=utf-8"},
+                text=sample_html,
+            )
+
+        page_res = await tools_win.web_research(
+            "https://docs.example.com/guide",
+            max_chars=500,
+            transport=httpx.MockTransport(page_handler),
+        )
+        assert page_res["ok"] is True
+        assert page_res["mode"] == "page"
+        assert page_res["url"] == "https://docs.example.com/guide"
+        assert page_res["title"] == "Simmy Docs & Guide"
+        assert "Welcome to Simmy" in page_res["text"]
+        assert "Fast desktop intelligence with zero extra cost." in page_res["text"]
+        for stripped in ("ignore_me", "color: red", "Enable JavaScript", "SVG_NOISE"):
+            assert stripped not in page_res["text"]
+
+        # 3) Live search query parses DuckDuckGo Lite + Instant Answer JSON cleanly (max 6 results).
+        ddg_lite_html = """<html><body><table>
+          <tr><td><a class="result-link" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fdocs.python.org%2F3%2F">Python 3 Docs</a></td></tr>
+          <tr><td class="result-snippet">Official Python 3 documentation and tutorials.</td></tr>
+          <tr><td><a class="result-link" href="https://duckduckgo.com/y.js?ad=1">Sponsored Ad</a></td></tr>
+          <tr><td><a class="result-link" href="https://peps.python.org/pep-0008/">PEP 8 Style Guide</a></td></tr>
+          <tr><td class="result-snippet">Coding conventions for Python code.</td></tr>
+        </table></body></html>"""
+        ddg_instant_json = {
+            "Heading": "Python (programming language)",
+            "AbstractText": "Python is a high-level, general-purpose programming language.",
+            "AbstractURL": "https://en.wikipedia.org/wiki/Python_(programming_language)",
+            "RelatedTopics": [
+                {"Text": "CPython - Reference implementation", "FirstURL": "https://en.wikipedia.org/wiki/CPython"},
+            ],
+        }
+
+        def search_handler(request: httpx.Request) -> httpx.Response:
+            host = request.url.host
+            if host == "lite.duckduckgo.com":
+                return httpx.Response(200, headers={"Content-Type": "text/html"}, text=ddg_lite_html)
+            if host == "api.duckduckgo.com":
+                return httpx.Response(200, json=ddg_instant_json)
+            return httpx.Response(404)
+
+        search_res = await tools_win.web_research(
+            "python docs",
+            transport=httpx.MockTransport(search_handler),
+        )
+        assert search_res["ok"] is True
+        assert search_res["mode"] == "search"
+        assert search_res["query"] == "python docs"
+        assert "high-level, general-purpose" in search_res["summary"]
+        urls = [r["url"] for r in search_res["results"]]
+        assert "https://docs.python.org/3/" in urls
+        assert "https://peps.python.org/pep-0008/" in urls
+        assert all("y.js" not in u for u in urls)
+        assert len(search_res["results"]) <= 6
+        assert search_res["results"][0]["title"] == "Python 3 Docs"
+        assert "Official Python 3 documentation" in search_res["results"][0]["snippet"]
+
+        # 4) Network errors handled cleanly without raising.
+        def failing_handler(request: httpx.Request) -> httpx.Response:
+            raise httpx.ConnectError("offline")
+
+        err_res = await tools_win.web_research("python docs", transport=httpx.MockTransport(failing_handler))
+        assert err_res["ok"] is False
+        assert err_res["mode"] == "search"
+        assert err_res["error"]
+
+    asyncio.run(run())
+
+
+def test_tools_win_deep_reason_gemini_endpoint_fallback_and_429_stop():
+    import httpx
+    from openskydive.live import tools_win
+
+    official_base = "https://generativelanguage.googleapis.com/v1beta"
+
+    async def run():
+        # 1) Non-Gemini endpoint is strictly refused before any HTTP request is made.
+        http_calls: list[str] = []
+
+        def spy_transport(handler):
+            def _wrapped(request: httpx.Request) -> httpx.Response:
+                http_calls.append(str(request.url))
+                return handler(request)
+
+            return httpx.MockTransport(_wrapped)
+
+        for bad_base in (
+            "https://openrouter.ai/api/v1",
+            "http://generativelanguage.googleapis.com/v1beta",
+            "https://proxy.example.com/v1beta",
+        ):
+            blocked = await tools_win.deep_reason_gemini(
+                "Explain this traceback",
+                api_key=FAKE_GEMINI_KEY,
+                base_url=bad_base,
+                transport=spy_transport(lambda r: httpx.Response(200)),
+            )
+            assert blocked["ok"] is False
+            assert blocked.get("blocked") is True
+            assert http_calls == []
+
+        # 2) Primary model 503 -> clean fallback to gemini-3.5-flash-lite, stripping thought parts & sending inlineData.
+        seen_payloads: list[dict] = []
+        seen_headers: list[dict] = []
+
+        def fallback_handler(request: httpx.Request) -> httpx.Response:
+            seen_headers.append(dict(request.headers))
+            seen_payloads.append(json.loads(request.content.decode("utf-8")))
+            if "gemini-3.8-flash:generateContent" in str(request.url):
+                return httpx.Response(503, json={"error": {"code": 503, "status": "UNAVAILABLE", "message": "Overloaded"}})
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {"thought": True, "text": "internal scratchpad"},
+                                    {"text": "Fix line 42 by awaiting the coroutine."},
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+
+        res_fb = await tools_win.deep_reason_gemini(
+            "Why does this test fail?",
+            api_key=FAKE_GEMINI_KEY,
+            base_url=official_base,
+            image_jpeg=_jpeg(160, 100),
+            screen_context="Active window: VS Code | Controls: tab \"test_app.py\"",
+            transport=spy_transport(fallback_handler),
+        )
+        assert res_fb == {
+            "ok": True,
+            "model": "gemini-3.5-flash-lite",
+            "answer": "Fix line 42 by awaiting the coroutine.",
+        }
+        assert len(http_calls) == 2
+        assert seen_headers[0]["x-goog-api-key"] == FAKE_GEMINI_KEY
+        first_parts = seen_payloads[0]["contents"][0]["parts"]
+        assert first_parts[0]["inlineData"]["mimeType"] == "image/jpeg"
+        assert "[Screen context]" in first_parts[1]["text"]
+        assert "VS Code" in first_parts[1]["text"]
+        assert seen_payloads[0]["generationConfig"]["maxOutputTokens"] == 1024
+
+        # 3) Timeout on primary model also falls back cleanly to gemini-3.5-flash-lite.
+        http_calls.clear()
+
+        def timeout_then_ok(request: httpx.Request) -> httpx.Response:
+            if "gemini-3.8-flash:generateContent" in str(request.url):
+                raise httpx.ReadTimeout("timed out")
+            return httpx.Response(
+                200,
+                json={"candidates": [{"content": {"parts": [{"text": "Recovered on flash-lite."}]}}]},
+            )
+
+        res_to = await tools_win.deep_reason_gemini(
+            "Summarize this table",
+            api_key=FAKE_GEMINI_KEY,
+            base_url=official_base,
+            transport=spy_transport(timeout_then_ok),
+        )
+        assert res_to == {"ok": True, "model": "gemini-3.5-flash-lite", "answer": "Recovered on flash-lite."}
+        assert len(http_calls) == 2
+
+        # 4) HTTP 429 / RESOURCE_EXHAUSTED stops IMMEDIATELY without calling fallback model!
+        http_calls.clear()
+
+        def rate_limit_handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                429,
+                json={"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": f"Quota hit for {FAKE_GEMINI_KEY}"}},
+            )
+
+        res_429 = await tools_win.deep_reason_gemini(
+            "Debug this",
+            api_key=FAKE_GEMINI_KEY,
+            base_url=official_base,
+            transport=spy_transport(rate_limit_handler),
+        )
+        assert res_429 == {
+            "ok": False,
+            "rate_limited": True,
+            "error": "Google Gemini Free Tier rate limit reached (HTTP 429). Wait and retry.",
+        }
+        assert len(http_calls) == 1  # Stopped immediately on primary 429!
+        assert FAKE_GEMINI_KEY not in res_429["error"]
+
+    asyncio.run(run())
+
+
+def test_live_agent_deep_reason_web_research_and_memory_tools_and_guide_mode(monkeypatch, tmp_path):
+    from openskydive.live import tools_win
+    from openskydive.live.agent import MUTATING_LIVE_TOOLS
+
+    for tool_name in ("deep_reason", "web_research", "remember_fact", "forget_fact"):
+        assert tool_name not in MUTATING_LIVE_TOOLS
+        assert f"{tool_name}(" in LIVE_PROMPT
+
+    mem_file = tmp_path / "agent_memory.json"
+    monkeypatch.setenv("SIMMY_MEMORY_PATH", str(mem_file))
+    monkeypatch.setenv("GEMINI_API_KEY", FAKE_GEMINI_KEY)
+
+    async def run():
+        s, _ = _make_ws_session()
+        await s.create(
+            {
+                "mode": "guide",
+                "modes": ["dry-run", "guide", "drive"],
+                "capabilities": ["ax.query"],
+                "displays": [],
+            }
+        )
+
+        async def stub_ax_query():
+            s.ax_app = "Visual Studio Code"
+            return [
+                {"role": "tab", "title": "main.py", "x": 10, "y": 4, "w": 120, "h": 24},
+                {"role": "text", "title": "TypeError: NoneType is not subscriptable", "x": 20, "y": 80, "w": 260, "h": 24},
+            ]
+
+        s.ax_query = stub_ax_query  # type: ignore[method-assign]
+        await s.live_start("fake:fixture")
+        agent: LiveAgent = s.live
+        for task in agent.loops:
+            task.cancel()
+        await asyncio.gather(*agent.loops, return_exceptions=True)
+        agent.loops.clear()
+
+        tool_replies: list[tuple[str, str, dict]] = []
+
+        async def spy_reply(call_id: str, name: str, result: dict) -> None:
+            tool_replies.append((call_id, name, result))
+
+        agent.backend.send_tool_result = spy_reply  # type: ignore[method-assign]
+
+        captured_deep_calls: list[dict] = []
+
+        async def fake_deep_reason(
+            question: str,
+            *,
+            api_key: str,
+            base_url: str,
+            image_jpeg: bytes | None = None,
+            screen_context: str = "",
+            models=("gemini-3.8-flash", "gemini-3.5-flash-lite"),
+        ) -> dict:
+            captured_deep_calls.append(
+                {
+                    "question": question,
+                    "api_key": api_key,
+                    "base_url": base_url,
+                    "has_image": bool(image_jpeg),
+                    "screen_context": screen_context,
+                }
+            )
+            return {"ok": True, "model": "gemini-3.8-flash", "answer": "Check that `data` is not None before indexing."}
+
+        async def fake_web_research(query_or_url: str, max_chars: int = 4500) -> dict:
+            return {
+                "ok": True,
+                "mode": "search",
+                "query": query_or_url,
+                "results": [{"title": "Example", "url": "https://example.com", "snippet": "Clean result"}],
+                "summary": "Clean result",
+            }
+
+        monkeypatch.setattr(tools_win, "deep_reason_gemini", fake_deep_reason)
+        monkeypatch.setattr(tools_win, "web_research", fake_web_research)
+
+        async def invoke(call_id: str, name: str, args: dict) -> dict:
+            await agent._on_event(LiveEvent("tool_call", call_id=call_id, name=name, args=args))
+            await asyncio.gather(*list(agent.tasks))
+            assert tool_replies[-1][0] == call_id
+            assert tool_replies[-1][1] == name
+            return tool_replies[-1][2]
+
+        try:
+            # All 4 high-IQ tools work cleanly even in Guide mode!
+            r_deep = await invoke("d1", "deep_reason", {"question": "Explain the TypeError on screen"})
+            assert r_deep["ok"] is True
+            assert r_deep["model"] == "gemini-3.8-flash"
+            assert len(captured_deep_calls) == 1
+            assert captured_deep_calls[0]["has_image"] is True
+            assert captured_deep_calls[0]["api_key"] == FAKE_GEMINI_KEY
+            assert "Visual Studio Code" in captured_deep_calls[0]["screen_context"]
+            assert "TypeError: NoneType is not subscriptable" in captured_deep_calls[0]["screen_context"]
+
+            # include_screen=False skips attaching image and screen context.
+            r_deep_no_scr = await invoke(
+                "d2", "deep_reason", {"question": "Write a haiku about async Python", "include_screen": False}
+            )
+            assert r_deep_no_scr["ok"] is True
+            assert captured_deep_calls[1]["has_image"] is False
+            assert captured_deep_calls[1]["screen_context"] == ""
+
+            # web_research works in Guide mode.
+            r_web = await invoke("w1", "web_research", {"query_or_url": "pytest async fixtures"})
+            assert r_web["ok"] is True and r_web["mode"] == "search"
+
+            # remember_fact & forget_fact work in Guide mode and refresh agent.system_prompt.
+            r_rem = await invoke("m1", "remember_fact", {"key": "favorite_shell", "value": "PowerShell"})
+            assert r_rem["ok"] is True and r_rem["count"] == 1
+            assert "- favorite_shell: PowerShell" in agent.system_prompt
+
+            r_fgt = await invoke("m2", "forget_fact", {"key": "favorite_shell"})
+            assert r_fgt["ok"] is True and r_fgt["removed"] is True and r_fgt["count"] == 0
+            assert "favorite_shell" not in agent.system_prompt
+        finally:
+            await s.close()
+
+    asyncio.run(run())
