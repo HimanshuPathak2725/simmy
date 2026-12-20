@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=OpenSkydive
+Comment=Control desktop tasks with OpenSkydive
+Exec=AppRun desktop
+Icon=openskydive
+Terminal=false
+Categories=Utility;
