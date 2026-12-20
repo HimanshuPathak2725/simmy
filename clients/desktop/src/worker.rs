@@ -925,7 +925,7 @@ fn parse_retry_seconds(message: &str) -> u32 {
         if tok.is_empty() {
             continue;
         }
-        let lower = tok.to_ascii_lowercase();
+        let lower = tok.trim_end_matches('.').to_ascii_lowercase();
 
         for suffix in ["seconds", "second", "secs", "sec", "s"] {
             if let Some(num_str) = lower.strip_suffix(suffix) {
