@@ -55,6 +55,7 @@ Screen grounding & multi-step execution:
 
 Preferred typed desktop tools (every call is safety-checked locally):
 - click_element(target, button="left", double_click=false): click a visible button, link, tab, checkbox, or control by its visible name (e.g. "Press me", "Search Now", "File").
+- drag_and_drop(from_target, to_target="", dx=0, dy=0): perform continuous hold-and-drag gestures — drag and drop files/tabs/cards onto a destination (`to_target`), select ranges of text or spreadsheet cells by dragging across them, or resize windows/panes/sliders by dragging their edges or handles (`from_target` + `dx`/`dy` pixel offset).
 - type_text(text, target="", press_enter=false): type text into a named field (e.g. target="Name" or target="Search Query") or into the currently focused editor if target is omitted.
 - press_keys(keys): press a key or shortcut (e.g. "enter", "tab", "{_MOD}+l", "{_MOD}+t", "{_MOD}+w", "{_MOD}+f", "{_MOD}+s", "alt+tab").
 - scroll_screen(direction, amount=400, target=""): scroll "up", "down", "left", or "right".
@@ -90,6 +91,32 @@ TOOLS = [
                 "double_click": {"type": "boolean", "description": "Set true to double-click."},
             },
             "required": ["target"],
+        },
+    ),
+    ToolSpec(
+        "drag_and_drop",
+        "Hold left mouse button and smoothly drag from a visible start target to a visible destination target OR by a relative pixel offset (dx, dy). Use for dragging & dropping files/tabs/items, selecting ranges of text or spreadsheet cells, moving sliders, or resizing windows and split panes by dragging their edges/corners.",
+        {
+            "type": "object",
+            "properties": {
+                "from_target": {
+                    "type": "string",
+                    "description": "Visible start point to grab, e.g. 'notes.txt file', 'start of first line', 'cell A1', 'right border edge of Notepad window', or 'volume slider handle'.",
+                },
+                "to_target": {
+                    "type": "string",
+                    "description": "Optional visible destination to drop/release on, e.g. 'Archive folder', 'end of paragraph', or 'cell D5'. Omit when using dx/dy offset.",
+                },
+                "dx": {
+                    "type": "integer",
+                    "description": "Optional horizontal drag offset in screen pixels (positive=right, negative=left), e.g. 220 to widen a window edge or drag right.",
+                },
+                "dy": {
+                    "type": "integer",
+                    "description": "Optional vertical drag offset in screen pixels (positive=down, negative=up), e.g. 150 to drag downward.",
+                },
+            },
+            "required": ["from_target"],
         },
     ),
     ToolSpec(
@@ -251,6 +278,7 @@ MAX_CUSTOM_INSTRUCTIONS_CHARS = 2000
 
 MUTATING_LIVE_TOOLS = frozenset({
     "click_element",
+    "drag_and_drop",
     "type_text",
     "press_keys",
     "scroll_screen",
@@ -879,6 +907,7 @@ class LiveAgent:
         self.last_tool_t = t0
         handler = {
             "click_element": self.tool_click_element,
+            "drag_and_drop": self.tool_drag_and_drop,
             "type_text": self.tool_type_text,
             "press_keys": self.tool_press_keys,
             "scroll_screen": self.tool_scroll_screen,
@@ -1160,6 +1189,44 @@ class LiveAgent:
         self._ref(found)
         line = f"double {found.x} {found.y}" if double_click else f"click {found.x} {found.y} {button}"
         return await self._run_validated_lines([line])
+
+    async def tool_drag_and_drop(
+        self,
+        from_target: str = "",
+        to_target: str = "",
+        dx: int = 0,
+        dy: int = 0,
+    ) -> dict:
+        if blocked := self._guide_mode_block():
+            return blocked
+        src_desc = (from_target or "").strip()
+        dst_desc = (to_target or "").strip()
+        if not src_desc:
+            return {"ok": False, "error": "drag_and_drop requires from_target"}
+        try:
+            ox = int(dx or 0)
+            oy = int(dy or 0)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "drag_and_drop dx and dy must be integers"}
+        if not dst_desc and ox == 0 and oy == 0:
+            return {"ok": False, "error": "drag_and_drop requires either to_target or a non-zero dx/dy offset"}
+        start = await self.resolver.find(src_desc)
+        if start is None:
+            return {"ok": False, "error": f"could not find drag start {src_desc!r} on screen"}
+        self._ref(start)
+        if dst_desc:
+            end = await self.resolver.find(dst_desc)
+            if end is None:
+                return {"ok": False, "error": f"could not find drag destination {dst_desc!r} on screen"}
+            self._ref(end)
+            x2, y2 = end.x, end.y
+        else:
+            frame = self.s.ring.newest()
+            max_x = (frame.width - 2) if frame and frame.width > 2 else 1278
+            max_y = (frame.height - 2) if frame and frame.height > 2 else 718
+            x2 = max(1, min(max_x, start.x + ox))
+            y2 = max(1, min(max_y, start.y + oy))
+        return await self._run_validated_lines([f"drag {start.x} {start.y} {x2} {y2}"])
 
     async def tool_type_text(self, text: str = "", target: str = "", press_enter: bool = False) -> dict:
         if blocked := self._guide_mode_block():

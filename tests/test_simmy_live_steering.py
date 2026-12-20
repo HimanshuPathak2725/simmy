@@ -1625,3 +1625,62 @@ def test_live_agent_read_screen_elements_and_wait_for_screen_tools():
             await s.close()
 
     asyncio.run(run())
+
+
+def test_live_agent_drag_and_drop_file_selection_and_edge_resize():
+    async def run():
+        s, _ = _make_ws_session()
+        await s.create({"mode": "drive", "drive_consent": True, "modes": ["dry-run", "drive", "guide"], "displays": []})
+        await s.live_start("fake:fixture")
+        agent: LiveAgent = s.live
+        for task in agent.loops:
+            task.cancel()
+        await asyncio.gather(*agent.loops, return_exceptions=True)
+        agent.loops.clear()
+
+        dispatched: list[str] = []
+
+        async def stub_live_act(lines):
+            for line in lines:
+                parsed = parse_line(line, width=320, height=200)
+                assert isinstance(parsed, Command), f"invalid drag line: {line!r} -> {parsed!r}"
+            dispatched.extend(lines)
+            return [f"{line} (ok)" for line in lines]
+
+        locations = {
+            "report.pdf": Found(40, 50, "report.pdf", "ax", 5.0, target="report.pdf"),
+            "Archive folder": Found(240, 140, "Archive folder", "ax", 5.0, target="Archive folder"),
+            "right edge of Notepad": Found(290, 100, "right edge of Notepad", "grounder:gemini", 20.0, target="right edge of Notepad"),
+        }
+
+        async def fake_find(target: str, *, wait_s: float = 0.45) -> Found | None:
+            return locations.get(target)
+
+        s.live_act = stub_live_act  # type: ignore[method-assign]
+        agent.resolver.find = fake_find  # type: ignore[method-assign]
+
+        try:
+            # 1) File drag-and-drop (target -> target)
+            r1 = await agent.tool_drag_and_drop(from_target="report.pdf", to_target="Archive folder")
+            assert r1["ok"] is True
+            assert dispatched[-1] == "drag 40 50 240 140"
+
+            # 2) Window edge resize / text-range drag via dx/dy offset, clamped cleanly inside 320x200 frame
+            r2 = await agent.tool_drag_and_drop(from_target="right edge of Notepad", dx=100, dy=-20)
+            assert r2["ok"] is True
+            assert dispatched[-1] == "drag 290 100 318 80"
+
+            # 3) Missing destination & zero offset rejected clearly
+            r3 = await agent.tool_drag_and_drop(from_target="report.pdf")
+            assert r3["ok"] is False
+            assert "to_target" in r3["error"]
+
+            # 4) Guide mode blocks mutating drag cleanly
+            s.mode = "guide"
+            r4 = await agent.tool_drag_and_drop(from_target="report.pdf", to_target="Archive folder")
+            assert r4["ok"] is False
+            assert r4["mode"] == "guide"
+        finally:
+            await s.close()
+
+    asyncio.run(run())

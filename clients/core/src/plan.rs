@@ -176,6 +176,17 @@ impl ActionSpeed {
             ActionSpeed::Fast => 1,
         }
     }
+    /// Smooth drag interpolation steps & per-step cadence so Windows OLE
+    /// drag-and-drop (`DoDragDrop`), text/cell range selection, and Win32
+    /// window edge resize (`WM_NCHITTEST` + `WM_ENTERSIZEMOVE`) always engage
+    /// reliably regardless of speed setting.
+    pub fn drag_steps_and_ms(self) -> (usize, u64) {
+        match self {
+            ActionSpeed::Deliberate => (18, 18),
+            ActionSpeed::Balanced => (12, 12),
+            ActionSpeed::Fast => (8, 8),
+        }
+    }
 }
 
 /// Events for a pixel line with configurable speed and optional glide from `from`.
@@ -185,6 +196,50 @@ pub fn plan_with_speed(
     speed: ActionSpeed,
     from: Option<(f64, f64)>,
 ) -> Result<Vec<PlannedEvent>, String> {
+    // Continuous drags always need multi-step interpolation + hover/press/drop
+    // settle pauses so Windows File Explorer, text/cell selection, and window
+    // edge resizing reliably cross SM_CXDRAG/SM_CYDRAG and highlight drop targets.
+    if let Line::Drag { x1, y1, x2, y2 } = line {
+        let (sx, sy) = map.to_global(*x1, *y1)?;
+        let (ex, ey) = map.to_global(*x2, *y2)?;
+        let (drag_steps, step_ms) = speed.drag_steps_and_ms();
+        let mut out = Vec::with_capacity(drag_steps * 2 + 12);
+        if let Some((px, py)) = from
+            && speed.glide_steps() > 1
+            && (sx - px).hypot(sy - py) > 24.0
+        {
+            let gs = speed.glide_steps();
+            let g_ms = (speed.step_delay_ms() / gs as u64).max(6);
+            for i in 1..gs {
+                let t = i as f64 / gs as f64;
+                out.push(PlannedEvent::MouseMove {
+                    x: px + (sx - px) * t,
+                    y: py + (sy - py) * t,
+                });
+                out.push(PlannedEvent::Sleep { ms: g_ms });
+            }
+        }
+        // 1. Arrive & settle at grab point (lets resize cursors / hover activate).
+        out.push(PlannedEvent::MouseMove { x: sx, y: sy });
+        out.push(PlannedEvent::Sleep { ms: 35 });
+        // 2. Press & hold left button before moving so drag gesture latches.
+        out.push(PlannedEvent::MouseDown { button: Button::Left });
+        out.push(PlannedEvent::Sleep { ms: 55 });
+        // 3. Smoothly sweep across all intermediate points (text/cells/dropzones/edges).
+        for i in 1..=drag_steps {
+            let t = i as f64 / drag_steps as f64;
+            out.push(PlannedEvent::MouseMove {
+                x: sx + (ex - sx) * t,
+                y: sy + (ey - sy) * t,
+            });
+            out.push(PlannedEvent::Sleep { ms: step_ms });
+        }
+        // 4. Pause at destination so drop targets highlight & resize frames settle, then release.
+        out.push(PlannedEvent::Sleep { ms: 65 });
+        out.push(PlannedEvent::MouseUp { button: Button::Left });
+        return Ok(out);
+    }
+
     let base = plan(line, map)?;
     let delay = speed.step_delay_ms();
     let steps = speed.glide_steps();
@@ -350,5 +405,31 @@ mod tests {
         assert_eq!(h.keys(), ["shift"]);
         h.clear();
         assert!(h.is_empty() && h.release_events().is_empty());
+    }
+
+    #[test]
+    fn plans_smooth_continuous_drag_kinematics() {
+        let drag = parse("drag 100 100 500 300").unwrap();
+        for (speed, min_moves) in [
+            (ActionSpeed::Fast, 9),
+            (ActionSpeed::Balanced, 13),
+            (ActionSpeed::Deliberate, 19),
+        ] {
+            let evs = plan_with_speed(&drag, &MAP, speed, None).unwrap();
+            let moves: Vec<_> = evs
+                .iter()
+                .filter(|e| matches!(e, PlannedEvent::MouseMove { .. }))
+                .collect();
+            assert!(moves.len() >= min_moves, "expected smooth drag moves for {speed:?}, got {}", moves.len());
+            let down_idx = evs
+                .iter()
+                .position(|e| matches!(e, PlannedEvent::MouseDown { button: Button::Left }))
+                .unwrap();
+            let up_idx = evs
+                .iter()
+                .position(|e| matches!(e, PlannedEvent::MouseUp { button: Button::Left }))
+                .unwrap();
+            assert!(down_idx > 0 && up_idx > down_idx + 10);
+        }
     }
 }

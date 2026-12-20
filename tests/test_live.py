@@ -133,6 +133,7 @@ def test_openai_session_update_has_tools_and_vad():
     s = b.session_update("sys", TOOLS)["session"]
     assert {t["name"] for t in s["tools"]} == {
         "click_element",
+        "drag_and_drop",
         "type_text",
         "press_keys",
         "scroll_screen",
