@@ -525,3 +525,112 @@ pub fn setting_row(ui: &mut Ui, title: &str, subtitle: Option<&str>, p: Palette,
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), right);
     });
 }
+
+/// Crisp pulsing pure-monochrome activity dot for live action status.
+pub fn paint_pulsing_dot(painter: &egui::Painter, center: Pos2, p: Palette, time: f64) {
+    let pulse = 0.5 + 0.5 * (time as f32 * 4.5).sin();
+    let halo_r = 4.2_f32 + 1.8_f32 * pulse;
+    let halo_alpha = (24.0 + 48.0 * pulse) as u8;
+    let halo = Color32::from_rgba_unmultiplied(p.fg.r(), p.fg.g(), p.fg.b(), halo_alpha);
+    painter.circle_filled(center, halo_r, halo);
+    painter.circle_filled(center, 2.8_f32, p.fg);
+}
+
+/// Live monochrome 1-line action status indicator (pulsing dot + concise status text).
+pub fn action_status_pill(ui: &mut Ui, status: &str, p: Palette, time: f64) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 7.0;
+        let (dot_rect, _) = ui.allocate_exact_size(vec2(12.0, 16.0), Sense::hover());
+        if ui.is_rect_visible(dot_rect) {
+            paint_pulsing_dot(ui.painter(), dot_rect.center(), p, time);
+        }
+        let snippet: String = status.chars().take(74).collect();
+        ui.label(
+            egui::RichText::new(snippet)
+                .font(FontId::proportional(12.0))
+                .color(p.fg_secondary),
+        );
+    });
+}
+
+/// Monochrome capsule countdown pill shown when Google Gemini Free Tier hits HTTP 429.
+pub fn cooldown_pill(ui: &mut Ui, remaining_s: u64, reason: &str, p: Palette) {
+    let frame_resp = egui::Frame::new()
+        .fill(p.surface)
+        .stroke(Stroke::new(1.0_f32, p.hairline_strong))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(egui::Margin::symmetric(9, 2))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 5.0;
+                let (dot_rect, _) = ui.allocate_exact_size(vec2(8.0, 14.0), Sense::hover());
+                if ui.is_rect_visible(dot_rect) {
+                    ui.painter()
+                        .circle_stroke(dot_rect.center(), 3.0_f32, Stroke::new(1.2_f32, p.fg_secondary));
+                }
+                ui.label(
+                    egui::RichText::new(format!("Free Tier cooldown · {remaining_s}s"))
+                        .font(semibold(11.5))
+                        .color(p.fg),
+                );
+                ui.label(
+                    egui::RichText::new("— retrying shortly")
+                        .font(FontId::proportional(11.5))
+                        .color(p.fg_muted),
+                );
+            });
+        });
+    if !reason.is_empty() {
+        let _ = frame_resp.response.on_hover_text(reason);
+    }
+}
+
+/// Raycast / Spotlight-style inset monochrome command row for the `/` Command Palette.
+pub fn palette_command_row(
+    ui: &mut Ui,
+    command: &str,
+    description: &str,
+    selected: bool,
+    p: Palette,
+) -> Response {
+    let width = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 22.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        if selected {
+            ui.painter().rect_filled(rect, CornerRadius::same(7), p.surface);
+            ui.painter().rect_stroke(
+                rect,
+                CornerRadius::same(7),
+                Stroke::new(1.0_f32, p.hairline),
+                StrokeKind::Inside,
+            );
+            let bar = Rect::from_center_size(Pos2::new(rect.left() + 4.5, rect.center().y), vec2(2.0, 10.0));
+            ui.painter().rect_filled(bar, CornerRadius::same(1), p.fg);
+        } else if resp.hovered() {
+            ui.painter().rect_filled(rect, CornerRadius::same(7), p.elevated);
+        }
+
+        let cmd_color = if selected || resp.hovered() {
+            p.fg
+        } else {
+            p.fg_secondary
+        };
+        let desc_color = if selected { p.fg_secondary } else { p.fg_muted };
+
+        ui.painter().text(
+            Pos2::new(rect.left() + 12.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            command,
+            semibold(12.5),
+            cmd_color,
+        );
+        ui.painter().text(
+            Pos2::new(rect.right() - 10.0, rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            description,
+            FontId::proportional(12.0),
+            desc_color,
+        );
+    }
+    resp
+}

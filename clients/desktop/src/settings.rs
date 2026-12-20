@@ -82,9 +82,9 @@ pub struct SimmySettings {
     pub overlays_enabled: bool,
     pub overlay_ttl_s: f32,
     pub voice_enabled: bool,
-    /// Suppress microphone forwarding while Simmy is speaking out of laptop
-    /// speakers (plus acoustic tail) to prevent self-echo repetition loops.
-    /// Turn off when wearing headphones for simultaneous voice barge-in.
+    /// Adaptive speaker-echo suppression while Simmy speaks out of laptop
+    /// speakers (with loud-voice barge-in) to prevent self-echo loops.
+    /// Turn off when wearing headphones for unfiltered simultaneous barge-in.
     pub echo_guard: bool,
     /// Use Gemini Live (`gemini-3.8-live`) as the primary real-time audiovisual
     /// conversational & computer-use engine, keeping `gemini-3.5-flash-lite`

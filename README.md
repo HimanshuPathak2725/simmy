@@ -43,25 +43,37 @@ Read this before running Simmy on real screens:
 
 ## Windows Desktop Experience
 
+- **Luxury Monochrome macOS-Style Floating UI (Dark & Light):**
+  - Pure Obsidian Dark & Alabaster Light floating command bar with native Segoe UI Variable typography, native Windows 11 DWM rounded corners (`DWMWA_WINDOW_CORNER_PREFERENCE`), and Simmy's bespoke obsidian squircle icon embedded cleanly across the EXE, System Tray, Start Menu, and Windows Installed Apps.
+  - Stays capture-excluded (`WDA_EXCLUDEFROMCAPTURE`) and expands smoothly into a Conversation drawer, inset macOS-style Settings panel, or First-launch Onboarding checklist.
+  - **Live Monochrome Status & Free-Tier Cooldown Pill:** Displays a pulsing monochrome action status indicator (`Opening Chrome…`, `Snapping window (left)…`, `Dragging…`) while Simmy acts, or a clean countdown pill (`Free Tier cooldown · Ns — retrying shortly`) if Google Gemini Free Tier hits HTTP 429.
+- **Raycast / Spotlight `/` Quick-Action Command Palette:**
+  - Type `/` in the floating bar to expand an instant monochrome command palette with live filtering, `↑↓` keyboard navigation, `Enter` to run, and `Esc` to dismiss:
+    - `/tile` — Tile top two open windows side by side
+    - `/screen` — Explain the current screen and best next step
+    - `/clipboard` — Read, polish, and write back improved clipboard text
+    - `/guide` — Highlight & teach the active app with overlays (zero clicks)
+    - `/find` — Find recent files across Desktop, Documents, and Downloads
+    - `/health` — Check battery, RAM, and top memory-using apps
+    - `/media` — Play / Pause media playback
+    - `/clear` — Instantly clear overlays and chat history
 - **Native Windows Shell Integration:**
   - **Start Menu entry** (`Simmy`) and **System Tray icon** (`Shell_NotifyIconW`) with left-click toggle and right-click menu: `Open / Hide Simmy`, `Toggle Voice (Gemini Live)`, `Pause / Resume`, `Clear Overlays`, `Settings…`, and `Quit Simmy`.
   - **Configurable, conflict-aware global shortcut:** Default `Ctrl+Shift+Space` (rebindable live in Settings; reports conflicts immediately if another application already owns the hotkey).
   - **Single-instance guard:** Re-launching `simmy-desktop.exe` wakes and focuses your existing Simmy bar instead of spawning duplicate processes.
   - **Windows Job Object supervision:** The local loopback Python brain is assigned to a `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` Job Object, guaranteeing zero orphaned Python processes even after a crash or Task Manager kill.
   - **Optional Windows login autostart:** Controlled explicitly from Settings (`HKCU\...\Run\Simmy` with `--minimized`), **OFF by default**.
-- **Compact Always-on-Top Floating Command Bar:**
-  - Frameless, draggable top-center pill that stays capture-excluded (`WDA_EXCLUDEFROMCAPTURE`) and expands smoothly into a Conversation drawer, Settings panel, or First-launch Onboarding checklist.
-  - **Hide-to-tray without losing your task:** Clicking Hide (or closing the window / pressing your global shortcut) hides the bar to the tray while active tasks and voice keep running. Use **Quit Simmy** in the tray menu to exit completely.
-  - **Focus Policy (Settings):** Choose **Automatic** (return focus to your previous app after Enter), **Keep focus in Simmy** (keep typing follow-ups while Simmy operates apps in Background mode), or **Keep focus in target app** (`WS_EX_NOACTIVATE` so Simmy never steals focus unless summoned by hotkey).
-- **Primary Real-Time Audiovisual & Computer-Use Engine (Google Gemini 3.8 Live):**
-  - Streams 24 kHz mono PCM16 audio via native Win32 `winmm` plus 1 FPS screen frames to **`gemini-3.8-live`** on Free Tier (zero idle screen capture when no task or Live session is active).
-  - Typed Windows desktop tools (`click_element`, `type_text`, `press_keys`, `scroll_screen`, `open_app`, `close_app`, `annotate_screen`) prefer Windows UI Automation `#N` controls with zero cursor movement, run as synchronous `BLOCKING` calls, and push a freshly captured screen frame (plus non-password UIA state) into Gemini Live before answering `toolResponse`.
-  - **Instant barge-in flush** (`waveOutReset` cuts playback immediately when you interrupt), **mic-mute VAD flush** (`input.audio.end` -> `audioStreamEnd`), **independent Mic Mute vs Stop**, **seamless voice ↔ text mid-task steering**, and **automatic Gemini-only fallback** to `gemini:gemini-3.5-flash-lite` (also retained strictly for visual pixel grounding when Windows UIA misses).
+  - **Hide-to-tray & Focus Policy:** Hide to tray without interrupting active work, and choose **Automatic**, **Keep focus in Simmy**, or **Keep focus in target app** (`WS_EX_NOACTIVATE`) in Settings.
+- **Primary Real-Time Audiovisual & Computer-Use Engine (Google Gemini 3.8 Live) + Beyond-Skydive OS Superpowers:**
+  - Streams 24 kHz mono PCM16 audio via native Win32 `winmm` plus 1 FPS screen frames to **`gemini-3.8-live`** on Free Tier (zero idle screen capture, with **instant WGC yellow-border release** when idle or hidden).
+  - **Continuous Drag & Smooth Kinematics:** Supports `drag_and_drop` with smooth multi-step pointer kinematics for dragging files, selecting text/spreadsheet ranges, and resizing window edges, alongside UIA `#N`-first `click_element`, `type_text`, `press_keys`, `scroll_screen`, `open_app`, `close_app`, and `annotate_screen`.
+  - **Native Windows OS Superpowers:** Zero-latency deterministic tools for `list_open_windows`, `focus_window`, `arrange_window` (left/right half, quadrants, center, maximize tiling), `open_url`, `web_search`, safe `clipboard_read` / `clipboard_write`, safe local `search_files` / `read_text_file`, live `system_info` (battery, RAM, top processes), and `media_control` (play/pause, next, previous, volume/mute).
+  - **Adaptive Speaker Echo Guard & Instant Barge-In:** Prevents laptop speakers from looping back into your mic while still allowing **loud-voice barge-in** (toggle off on headphones), paired with `< 50 ms` `waveOutReset` playback flush, mic-mute VAD flush (`audioStreamEnd`), seamless voice ↔ text mid-task steering, and automatic Gemini-only fallback to `gemini:gemini-3.5-flash-lite`.
 - **Native Transparent Click-Through Desktop Overlays:**
   - Dedicated multi-monitor, per-monitor DPI v2 Win32 layered window (`UpdateLayeredWindow`, `WS_EX_TRANSPARENT`, `WDA_EXCLUDEFROMCAPTURE`) that never steals focus or intercepts clicks.
-  - Supports `box`, `circle`, `ellipse`, `arrow`, `line`, `step`, `point`, `label`, `card`, `answer`, `pen`, `marker`, and `clear`, with configurable auto-fade TTL and a Settings **Test overlay** / **Clear** control.
+  - Supports `box`, `circle`, `ellipse`, `arrow`, `line`, `step`, `point`, `label`, `card`, `answer`, `pen`, `marker`, and `clear`, with configurable auto-fade TTL and a Settings **Test** / **Clear** control.
 - **First-Launch Onboarding & Persistent Settings:**
-  - Guided first-launch check for `GEMINI_API_KEY`, Free Tier privacy disclosure, Windows permissions, hotkey status, audio devices, and loopback brain health (re-openable anytime with `--onboarding`).
+  - Guided first-launch check for `GEMINI_API_KEY`, Free Tier privacy disclosure, hotkey status, audio devices, and loopback brain health (re-openable anytime with `--onboarding`).
   - Preferences persist in `%APPDATA%\Simmy\settings.json` (never storing API keys); per-app Private mode notes persist in `%APPDATA%\OpenSkydive\app-notes.json`.
 
 ---

@@ -17,7 +17,7 @@ use openskydive_client_core::transport::WsTransport;
 use openskydive_client_core::{Client, ClientConfig};
 
 #[cfg(windows)]
-use openskydive_windows::win::audio::{MicStream, SpeakerStream};
+use openskydive_windows::win::audio::{MicStream, SpeakerStream, pcm16_rms};
 #[cfg(windows)]
 use openskydive_windows::win::overlay::OverlayHandle;
 #[cfg(windows)]
@@ -126,6 +126,11 @@ pub enum WorkerEvent {
     },
     UserTakeover,
     EmergencyStop,
+    ActionStatus(String),
+    Cooldown {
+        seconds: u32,
+        reason: String,
+    },
 }
 
 pub struct SessionWorker {
@@ -206,6 +211,7 @@ struct ActiveSession {
     last_voice_out_ms: Arc<AtomicU64>,
     epoch: Instant,
     speaker_guard_until: Option<Instant>,
+    barge_in_streak: u8,
     live_on: bool,
     live_provider: String,
     task_active: bool,
@@ -239,6 +245,7 @@ impl ActiveSession {
             sp.flush();
         }
         self.speaker_guard_until = None;
+        self.barge_in_streak = 0;
         self.last_voice_out_ms.store(0, Ordering::Relaxed);
     }
 
@@ -343,6 +350,7 @@ fn run_windows_worker(
                     overlay.clear();
                     voice_active.store(false, Ordering::Relaxed);
                     mic_level.store(0, Ordering::Relaxed);
+                    let _ = ev_tx.send(WorkerEvent::ActionStatus(String::new()));
                     let _ = ev_tx.send(WorkerEvent::State(AgentState::Disconnected));
                 }
                 WorkerCmd::StopCapture => {
@@ -371,6 +379,7 @@ fn run_windows_worker(
                         s.params.echo_guard = enabled;
                         if !enabled {
                             s.speaker_guard_until = None;
+                            s.barge_in_streak = 0;
                         }
                     }
                 }
@@ -406,6 +415,7 @@ fn run_windows_worker(
                         }
                         // User typed a new request/steering instruction -> cut off any prior speech cleanly.
                         s.flush_speaker();
+                        let _ = ev_tx.send(WorkerEvent::ActionStatus(String::new()));
                         if let Err(e) = s.capture_frame() {
                             let _ = ev_tx.send(WorkerEvent::Log(format!("Capture warning: {e}")));
                         }
@@ -596,6 +606,7 @@ fn run_windows_worker(
                                 error: None,
                             });
                         }
+                        let _ = ev_tx.send(WorkerEvent::ActionStatus(String::new()));
                         let _ = ev_tx.send(WorkerEvent::EmergencyStop);
                         let _ = ev_tx.send(WorkerEvent::State(AgentState::Paused));
                     }
@@ -608,6 +619,7 @@ fn run_windows_worker(
                         s.paused = true;
                         s.paused_at = Some(Instant::now());
                         s.stop_capture_now();
+                        let _ = ev_tx.send(WorkerEvent::ActionStatus(String::new()));
                         let _ = ev_tx.send(WorkerEvent::State(AgentState::Paused));
                     }
                 }
@@ -660,6 +672,7 @@ fn run_windows_worker(
                         provider: String::new(),
                         error: None,
                     });
+                    let _ = ev_tx.send(WorkerEvent::ActionStatus(String::new()));
                     let _ = ev_tx.send(WorkerEvent::EmergencyStop);
                     let _ = ev_tx.send(WorkerEvent::State(AgentState::Paused));
                 }
@@ -671,6 +684,7 @@ fn run_windows_worker(
                     if s.mic.is_none() {
                         s.stop_capture_now();
                     }
+                    let _ = ev_tx.send(WorkerEvent::ActionStatus(String::new()));
                     let _ = ev_tx.send(WorkerEvent::UserTakeover);
                     let _ = ev_tx.send(WorkerEvent::State(AgentState::Paused));
                 }
@@ -697,21 +711,59 @@ fn run_windows_worker(
                 }));
             }
 
-            // Pump microphone PCM16 24 kHz chunks to Gemini Live with laptop speaker Echo Guard.
+            // Pump microphone PCM16 24 kHz chunks to Gemini Live with adaptive speaker
+            // Echo Guard and hands-free loud-voice barge-in.
             if disconnect_reason.is_none() && s.live_on && s.mic.is_some() {
                 let echo_guarded = s.is_echo_guarded();
-                if let Some(mic) = &s.mic {
-                    let chunks = mic.drain();
-                    if echo_guarded {
-                        // Discard speaker acoustic bleed so Simmy never hears itself and loops!
-                        mic_level.store(0, Ordering::Relaxed);
-                    } else {
-                        mic_level.store(mic.level().to_bits(), Ordering::Relaxed);
-                        for chunk in chunks {
+                let (chunks, live_mic_lvl) = match &s.mic {
+                    Some(mic) => (mic.drain(), mic.level()),
+                    None => (Vec::new(), 0.0),
+                };
+                if echo_guarded {
+                    let sp_lvl = s.speaker.as_ref().map(|sp| sp.output_level()).unwrap_or(0.0);
+                    let thresh = (sp_lvl * 1.9 + 0.05).max(0.16);
+                    let mut barged_in = false;
+                    let mut last_sent_rms = 0.0f32;
+                    for chunk in chunks {
+                        if barged_in {
+                            last_sent_rms = pcm16_rms(&chunk);
                             if let Err(e) = s.client.send_audio(&chunk) {
                                 disconnect_reason = Some(e);
                                 break;
                             }
+                            continue;
+                        }
+                        let chunk_rms = pcm16_rms(&chunk);
+                        if chunk_rms >= thresh {
+                            s.barge_in_streak = s.barge_in_streak.saturating_add(1);
+                            if s.barge_in_streak >= 2 {
+                                // ~80 ms of clear near-field human speech over speakers -> instant barge-in!
+                                s.flush_speaker();
+                                s.barge_in_streak = 0;
+                                barged_in = true;
+                                last_sent_rms = chunk_rms;
+                                if let Err(e) = s.client.send_audio(&chunk) {
+                                    disconnect_reason = Some(e);
+                                    break;
+                                }
+                            }
+                        } else {
+                            // Discard normal speaker bleed below threshold so Simmy never loops on its own voice.
+                            s.barge_in_streak = 0;
+                        }
+                    }
+                    if barged_in {
+                        mic_level.store(last_sent_rms.to_bits(), Ordering::Relaxed);
+                    } else {
+                        mic_level.store(0, Ordering::Relaxed);
+                    }
+                } else {
+                    s.barge_in_streak = 0;
+                    mic_level.store(live_mic_lvl.to_bits(), Ordering::Relaxed);
+                    for chunk in chunks {
+                        if let Err(e) = s.client.send_audio(&chunk) {
+                            disconnect_reason = Some(e);
+                            break;
                         }
                     }
                 }
@@ -747,7 +799,7 @@ fn run_windows_worker(
                         Ok(None) => break,
                         Ok(Some(ev)) => {
                             got_event = true;
-                            handle_brain_event(s, ev, &ev_tx, &voice_active, &mic_level);
+                            handle_brain_event(s, ev, &ev_tx, &voice_active, &mic_level, &wake_ui);
                         }
                         Err(e) => {
                             disconnect_reason = Some(e);
@@ -774,11 +826,163 @@ fn run_windows_worker(
             }
             voice_active.store(false, Ordering::Relaxed);
             mic_level.store(0, Ordering::Relaxed);
+            let _ = ev_tx.send(WorkerEvent::ActionStatus(String::new()));
             let _ = ev_tx.send(WorkerEvent::Disconnected(reason));
             let _ = ev_tx.send(WorkerEvent::State(AgentState::Disconnected));
             wake_ui();
         }
     }
+}
+
+#[cfg(windows)]
+fn extract_first_quoted_or_arg(rest: &str) -> Option<&str> {
+    let rest = rest.trim();
+    if rest.is_empty() {
+        return None;
+    }
+    if let Some(after_quote) = rest.strip_prefix('"') {
+        if let Some(end) = after_quote.find('"') {
+            let val = after_quote[..end].trim();
+            if !val.is_empty() {
+                return Some(val);
+            }
+        }
+    }
+    rest.split_whitespace().next().filter(|s| !s.is_empty())
+}
+
+#[cfg(windows)]
+fn describe_action_line(line: &str) -> String {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return "Working…".to_string();
+    }
+    let mut parts = trimmed.splitn(2, char::is_whitespace);
+    let verb = parts.next().unwrap_or("").to_ascii_lowercase();
+    let rest = parts.next().unwrap_or("").trim();
+
+    match verb.as_str() {
+        "open" => match extract_first_quoted_or_arg(rest) {
+            Some(name) => format!("Opening {name}…"),
+            None => "Opening app…".to_string(),
+        },
+        "close" => match extract_first_quoted_or_arg(rest) {
+            Some(name) => format!("Closing {name}…"),
+            None => "Closing app…".to_string(),
+        },
+        "url" => "Opening link in browser…".to_string(),
+        "focus_win" => match extract_first_quoted_or_arg(rest) {
+            Some(name) => format!("Switching to {name}…"),
+            None => "Switching window…".to_string(),
+        },
+        "arrange" => {
+            let layout = if let Some(after_open) = rest.strip_prefix('"') {
+                after_open
+                    .find('"')
+                    .and_then(|end| after_open[end + 1..].split_whitespace().next())
+            } else {
+                let mut toks = rest.split_whitespace();
+                let first = toks.next();
+                toks.next().or(first)
+            };
+            match layout {
+                Some(l) if !l.is_empty() => format!("Snapping window ({l})…"),
+                _ => "Snapping window…".to_string(),
+            }
+        }
+        "media" => match rest.split_whitespace().next() {
+            Some(act) if !act.is_empty() => format!("Media control ({act})…"),
+            _ => "Media control…".to_string(),
+        },
+        "drag" => "Dragging…".to_string(),
+        "click" | "double" => "Clicking…".to_string(),
+        "press" => {
+            if rest.starts_with('#') {
+                "Clicking…".to_string()
+            } else {
+                "Pressing shortcut…".to_string()
+            }
+        }
+        "type" => "Typing…".to_string(),
+        "scroll" => "Scrolling…".to_string(),
+        "box" | "circle" | "arrow" | "step" | "answer" => "Drawing overlay…".to_string(),
+        _ => "Working…".to_string(),
+    }
+}
+
+#[cfg(windows)]
+fn parse_retry_seconds(message: &str) -> u32 {
+    const DEFAULT_SECS: u32 = 15;
+    let tokens: Vec<&str> = message
+        .split(|c: char| {
+            c.is_whitespace() || matches!(c, ':' | ',' | ';' | '"' | '\'' | '(' | ')' | '[' | ']' | '{' | '}')
+        })
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    for (i, raw) in tokens.iter().enumerate() {
+        let tok = raw.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.');
+        if tok.is_empty() {
+            continue;
+        }
+        let lower = tok.to_ascii_lowercase();
+
+        for suffix in ["seconds", "second", "secs", "sec", "s"] {
+            if let Some(num_str) = lower.strip_suffix(suffix) {
+                let num_str = num_str.trim_end_matches('.');
+                if !num_str.is_empty() && num_str.chars().all(|c| c.is_ascii_digit() || c == '.') {
+                    if let Ok(val) = num_str.parse::<f64>() {
+                        if val.is_finite() && val >= 0.1 {
+                            return (val.ceil() as u32).clamp(1, 300);
+                        }
+                    }
+                }
+            }
+        }
+
+        let num_tok = lower.trim_end_matches('.');
+        if !num_tok.is_empty() && num_tok.chars().all(|c| c.is_ascii_digit() || c == '.') {
+            if let Ok(val) = num_tok.parse::<f64>() {
+                if val.is_finite() && val >= 0.1 {
+                    let next_is_sec = tokens.get(i + 1).is_some_and(|next| {
+                        let n = next
+                            .trim_matches(|c: char| !c.is_ascii_alphanumeric())
+                            .to_ascii_lowercase();
+                        matches!(n.as_str(), "s" | "sec" | "secs" | "second" | "seconds")
+                    });
+                    let prev_is_retry_after = i > 0 && {
+                        let p = tokens[i - 1]
+                            .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+                            .to_ascii_lowercase();
+                        matches!(p.as_str(), "retry-after" | "retry_after" | "retrydelay" | "retry_delay")
+                    };
+                    if next_is_sec || prev_is_retry_after {
+                        return (val.ceil() as u32).clamp(1, 300);
+                    }
+                }
+            }
+        }
+    }
+    DEFAULT_SECS
+}
+
+#[cfg(windows)]
+fn detect_rate_limit_cooldown(code: &str, message: &str) -> Option<(u32, String)> {
+    let lower_msg = message.to_ascii_lowercase();
+    let is_rate_limit = code.eq_ignore_ascii_case("rate_limit")
+        || message.contains("429")
+        || lower_msg.contains("resource_exhausted")
+        || lower_msg.contains("free tier quota");
+    if !is_rate_limit {
+        return None;
+    }
+    let seconds = parse_retry_seconds(message);
+    let reason = if message.trim().is_empty() {
+        "Gemini rate limit reached".to_string()
+    } else {
+        message.trim().to_string()
+    };
+    Some((seconds, reason))
 }
 
 #[cfg(windows)]
@@ -788,25 +992,56 @@ fn handle_brain_event(
     ev_tx: &Sender<WorkerEvent>,
     voice_active: &Arc<AtomicBool>,
     mic_level: &Arc<AtomicU32>,
+    wake_ui: &Arc<dyn Fn() + Send + Sync>,
 ) {
     match ev {
         BrainEvent::Commands(cmds) => {
             s.last_activity_at = Instant::now();
-            // Immediately capture & stream a fresh post-action desktop frame so
-            // Gemini 3.8 Live sees the real Windows UI change before speaking!
-            let has_open = cmds
+            if let Some(primary) = cmds
                 .cmds
                 .iter()
-                .any(|c| c.line.trim_start().to_ascii_lowercase().starts_with("open "));
+                .find(|c| {
+                    let first = c.line.trim_start().split_whitespace().next().unwrap_or("");
+                    !matches!(
+                        first.to_ascii_lowercase().as_str(),
+                        "say" | "done" | "note" | "task" | "inspect" | "label" | "clear"
+                    )
+                })
+                .or_else(|| cmds.cmds.first())
+            {
+                let _ = ev_tx.send(WorkerEvent::ActionStatus(describe_action_line(&primary.line)));
+                wake_ui();
+            }
+            // Immediately capture & stream a fresh post-action desktop frame so
+            // Gemini 3.8 Live sees the real Windows UI change before speaking!
+            let has_window_change = cmds.cmds.iter().any(|c| {
+                let lower = c.line.trim_start().to_ascii_lowercase();
+                lower.starts_with("open ")
+                    || lower.starts_with("url ")
+                    || lower.starts_with("focus_win ")
+                    || lower.starts_with("arrange ")
+            });
             let has_mutating = cmds.cmds.iter().any(|c| {
                 let first = c.line.trim_start().split_whitespace().next().unwrap_or("");
                 !matches!(
                     first.to_ascii_lowercase().as_str(),
-                    "say" | "done" | "note" | "task" | "inspect" | "box" | "circle" | "arrow" | "step" | "label" | "answer" | "clear"
+                    "say"
+                        | "done"
+                        | "note"
+                        | "task"
+                        | "inspect"
+                        | "box"
+                        | "circle"
+                        | "arrow"
+                        | "step"
+                        | "label"
+                        | "answer"
+                        | "clear"
+                        | "media"
                 )
             });
             if has_mutating && !s.paused && !s.client.stopped() {
-                let settle_ms = if has_open { 650 } else { 220 };
+                let settle_ms = if has_window_change { 450 } else { 220 };
                 thread::sleep(Duration::from_millis(settle_ms));
                 let _ = s.capture_frame();
             }
@@ -842,6 +1077,7 @@ fn handle_brain_event(
                     if s.mic.is_none() {
                         s.stop_capture_now();
                     }
+                    let _ = ev_tx.send(WorkerEvent::ActionStatus(String::new()));
                     let _ = ev_tx.send(WorkerEvent::State(if s.mic.is_some() {
                         AgentState::Listening
                     } else {
@@ -853,6 +1089,7 @@ fn handle_brain_event(
                     if s.mic.is_none() {
                         s.stop_capture_now();
                     }
+                    let _ = ev_tx.send(WorkerEvent::ActionStatus(String::new()));
                     let _ = ev_tx.send(WorkerEvent::State(if s.mic.is_some() {
                         AgentState::Listening
                     } else {
@@ -896,6 +1133,7 @@ fn handle_brain_event(
             if tr.role == "agent" && is_final {
                 // Turn completed cleanly — allow idle WGC capture release when mic is off.
                 s.task_active = false;
+                let _ = ev_tx.send(WorkerEvent::ActionStatus(String::new()));
                 let _ = ev_tx.send(WorkerEvent::State(if s.mic.is_some() {
                     AgentState::Listening
                 } else {
@@ -916,7 +1154,11 @@ fn handle_brain_event(
             }
         }
         BrainEvent::Error(e) => {
+            let _ = ev_tx.send(WorkerEvent::ActionStatus(String::new()));
             let _ = ev_tx.send(WorkerEvent::Log(format!("Brain ({}): {}", e.code, e.message)));
+            if let Some((seconds, reason)) = detect_rate_limit_cooldown(&e.code, &e.message) {
+                let _ = ev_tx.send(WorkerEvent::Cooldown { seconds, reason });
+            }
             if e.code != "audio" {
                 s.task_active = false;
                 if s.mic.is_none() {
@@ -1034,6 +1276,7 @@ fn open_session(
         last_voice_out_ms: Arc::new(AtomicU64::new(0)),
         epoch: Instant::now(),
         speaker_guard_until: None,
+        barge_in_streak: 0,
         live_on: false,
         live_provider: String::new(),
         task_active: false,
@@ -1043,4 +1286,67 @@ fn open_session(
         paused_at: None,
         last_frame_at: Instant::now() - Duration::from_secs(5),
     })
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn describe_action_line_covers_all_verbs() {
+        assert_eq!(describe_action_line(r#"open "Chrome""#), "Opening Chrome…");
+        assert_eq!(describe_action_line(r#"close "Notepad""#), "Closing Notepad…");
+        assert_eq!(
+            describe_action_line(r#"url "https://example.com""#),
+            "Opening link in browser…"
+        );
+        assert_eq!(
+            describe_action_line(r#"focus_win "Visual Studio Code""#),
+            "Switching to Visual Studio Code…"
+        );
+        assert_eq!(
+            describe_action_line(r#"arrange "Chrome" left"#),
+            "Snapping window (left)…"
+        );
+        assert_eq!(
+            describe_action_line("media play_pause"),
+            "Media control (play_pause)…"
+        );
+        assert_eq!(describe_action_line("drag 100 200 300 400"), "Dragging…");
+        assert_eq!(describe_action_line("click 120 340"), "Clicking…");
+        assert_eq!(describe_action_line("double 120 340"), "Clicking…");
+        assert_eq!(describe_action_line("press #5"), "Clicking…");
+        assert_eq!(describe_action_line("press ctrl+c"), "Pressing shortcut…");
+        assert_eq!(describe_action_line(r#"type #2 "hello""#), "Typing…");
+        assert_eq!(describe_action_line("scroll down 4"), "Scrolling…");
+        assert_eq!(describe_action_line(r#"box 10 20 30 40 "btn""#), "Drawing overlay…");
+        assert_eq!(describe_action_line("arrow 1 2 3 4"), "Drawing overlay…");
+        assert_eq!(describe_action_line("answer 10 20 \"42\""), "Drawing overlay…");
+        assert_eq!(describe_action_line("unknown_cmd foo"), "Working…");
+    }
+
+    #[test]
+    fn detect_rate_limit_cooldown_parses_retry_and_defaults() {
+        assert_eq!(detect_rate_limit_cooldown("audio", "mic hiccup"), None);
+
+        let (s1, _) = detect_rate_limit_cooldown(
+            "rate_limit",
+            "HTTP 429 RESOURCE_EXHAUSTED: Please retry in 12.4s.",
+        )
+        .unwrap();
+        assert_eq!(s1, 13);
+
+        let (s2, _) = detect_rate_limit_cooldown(
+            "brain",
+            "Free Tier quota exceeded — try again in 25 seconds.",
+        )
+        .unwrap();
+        assert_eq!(s2, 25);
+
+        let (s3, _) = detect_rate_limit_cooldown("brain", "Error 429: RESOURCE_EXHAUSTED").unwrap();
+        assert_eq!(s3, 15);
+
+        let (s4, _) = detect_rate_limit_cooldown("rate_limit", r#"{"retryDelay":"28s"}"#).unwrap();
+        assert_eq!(s4, 28);
+    }
 }

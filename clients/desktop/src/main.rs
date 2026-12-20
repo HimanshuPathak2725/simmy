@@ -45,10 +45,10 @@ mod windows_app {
         self, FocusPolicy, PERMITTED_LIVE_MODELS, PERMITTED_PLANNER_MODELS, SimmySettings, ThemeMode,
     };
     use crate::ui_kit::{
-        Palette, apply_luxury_theme, ghost_pill_button, hairline, icon_button, inset_card, install_luxury_fonts,
-        mac_segmented, mac_toggle, paint_chat_icon, paint_close_icon, paint_mic_icon, paint_minus_icon,
-        paint_simmy_mark, paint_sliders_icon, paint_stop_icon, paint_waveform, primary_pill_button, semibold,
-        setting_row, simmy_viewport_icon,
+        Palette, action_status_pill, apply_luxury_theme, cooldown_pill, ghost_pill_button, hairline, icon_button,
+        inset_card, install_luxury_fonts, mac_segmented, mac_toggle, paint_chat_icon, paint_close_icon,
+        paint_mic_icon, paint_minus_icon, paint_simmy_mark, paint_sliders_icon, paint_stop_icon, paint_waveform,
+        palette_command_row, primary_pill_button, semibold, setting_row, simmy_viewport_icon,
     };
     use crate::worker::{
         AgentState, SessionParams, SessionWorker, WorkerCmd, WorkerEvent, submit_confirm_reply,
@@ -58,11 +58,62 @@ mod windows_app {
     const BAR_WIDTH: f32 = 640.0;
     const BAR_HEIGHT_IDLE: f32 = 58.0;
     const BAR_HEIGHT_SUBTITLE: f32 = 86.0;
+    const PALETTE_HEIGHT: f32 = 278.0;
     const DRAWER_HEIGHT: f32 = 360.0;
     const SETTINGS_HEIGHT: f32 = 528.0;
     const ONBOARDING_HEIGHT: f32 = 442.0;
     const MODAL_HEIGHT: f32 = 310.0;
     const BRAIN_URL: &str = "ws://127.0.0.1:8765/v1/session";
+
+    #[derive(Clone, Copy)]
+    struct SlashCommand {
+        name: &'static str,
+        description: &'static str,
+        prompt: Option<&'static str>,
+    }
+
+    const SLASH_COMMANDS: &[SlashCommand] = &[
+        SlashCommand {
+            name: "/tile",
+            description: "Tile side by side",
+            prompt: Some("List my open windows and snap the top two side by side (left and right)."),
+        },
+        SlashCommand {
+            name: "/screen",
+            description: "Explain this screen",
+            prompt: Some("Look at my current screen and summarize what I'm looking at and the most helpful next step."),
+        },
+        SlashCommand {
+            name: "/clipboard",
+            description: "Polish clipboard",
+            prompt: Some("Read my clipboard, improve its clarity/grammar, copy the polished version back to my clipboard, and tell me what you changed."),
+        },
+        SlashCommand {
+            name: "/guide",
+            description: "Teach me this app",
+            prompt: Some("Using screen overlays (annotate_screen), highlight the main controls on this app and explain how to use it without clicking anything."),
+        },
+        SlashCommand {
+            name: "/find",
+            description: "Find recent files",
+            prompt: Some("Search my Desktop, Documents, and Downloads for my most recent files and list them."),
+        },
+        SlashCommand {
+            name: "/health",
+            description: "PC health & lag check",
+            prompt: Some("Check my system battery, RAM usage, and top memory-using apps, and tell me if anything is slowing my PC down."),
+        },
+        SlashCommand {
+            name: "/media",
+            description: "Play / Pause media",
+            prompt: Some("Toggle play/pause on my media right now."),
+        },
+        SlashCommand {
+            name: "/clear",
+            description: "Clear overlays & chat",
+            prompt: None,
+        },
+    ];
 
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum ActivePanel {
@@ -204,6 +255,10 @@ mod windows_app {
         input_focused: Arc<AtomicBool>,
 
         draft: String,
+        palette_selected: usize,
+        last_palette_query: String,
+        action_status: String,
+        cooldown_until: Option<(Instant, String)>,
         hotkey_draft: String,
         hotkey_status: String,
         note_app_draft: String,
@@ -299,6 +354,10 @@ mod windows_app {
                 request_input_focus: !start_minimized && panel == ActivePanel::Compact,
                 input_focused,
                 draft: String::new(),
+                palette_selected: 0,
+                last_palette_query: String::new(),
+                action_status: String::new(),
+                cooldown_until: None,
                 hotkey_draft,
                 hotkey_status: "Active".into(),
                 note_app_draft: "notepad".into(),
@@ -455,6 +514,13 @@ mod windows_app {
         fn submit_text(&mut self, text: String) {
             let trimmed = text.trim().to_string();
             if trimmed.is_empty() {
+                return;
+            }
+            if let Some(&cmd) = SLASH_COMMANDS
+                .iter()
+                .find(|c| c.name.eq_ignore_ascii_case(&trimmed))
+            {
+                self.run_slash_command(cmd);
                 return;
             }
             if !self.settings.onboarding_complete {
@@ -735,6 +801,7 @@ mod windows_app {
                         self.session_needs_reconnect = true;
                         self.live_on = false;
                         self.mic_on = false;
+                        self.action_status.clear();
                         self.push_log(format!("Disconnected: {why}"));
                     }
                     WorkerEvent::State(st) => {
@@ -805,15 +872,33 @@ mod windows_app {
                         self.summon_or_toggle(true);
                     }
                     WorkerEvent::UserTakeover => {
+                        self.action_status.clear();
                         self.push_log("Paused — you have control.");
                     }
                     WorkerEvent::EmergencyStop => {
                         self.mic_on = false;
                         self.pending_confirm = None;
                         self.live_agent_partial.clear();
+                        self.action_status.clear();
                         self.push_log("Stopped.");
                     }
+                    WorkerEvent::ActionStatus(s) => {
+                        self.action_status = s;
+                    }
+                    WorkerEvent::Cooldown { seconds, reason } => {
+                        if seconds == 0 {
+                            self.cooldown_until = None;
+                        } else {
+                            self.cooldown_until = Some((Instant::now() + Duration::from_secs(seconds as u64), reason));
+                        }
+                    }
                 }
+            }
+
+            if let Some((deadline, _)) = &self.cooldown_until
+                && Instant::now() >= *deadline
+            {
+                self.cooldown_until = None;
             }
 
             if !self.is_busy()
@@ -844,9 +929,78 @@ mod windows_app {
                 )
         }
 
+        fn active_cooldown(&self) -> Option<(u64, &str)> {
+            let (deadline, reason) = self.cooldown_until.as_ref()?;
+            let now = Instant::now();
+            if *deadline > now {
+                let rem = deadline
+                    .saturating_duration_since(now)
+                    .as_millis()
+                    .div_ceil(1000) as u64;
+                Some((rem.max(1), reason.as_str()))
+            } else {
+                None
+            }
+        }
+
+        fn is_palette_open(&self) -> bool {
+            self.panel == ActivePanel::Compact
+                && self.pending_confirm.is_none()
+                && !self.pending_drive_consent
+                && self.draft.starts_with('/')
+        }
+
+        fn filtered_commands(&self) -> Vec<SlashCommand> {
+            let query = self.draft.trim_start_matches('/').trim().to_ascii_lowercase();
+            if query.is_empty() {
+                return SLASH_COMMANDS.to_vec();
+            }
+            let mut prefix_matches = Vec::new();
+            let mut other_matches = Vec::new();
+            for &cmd in SLASH_COMMANDS {
+                let name_no_slash = cmd.name.trim_start_matches('/');
+                if name_no_slash.starts_with(&query) {
+                    prefix_matches.push(cmd);
+                } else if name_no_slash.contains(&query)
+                    || cmd.description.to_ascii_lowercase().contains(&query)
+                {
+                    other_matches.push(cmd);
+                }
+            }
+            prefix_matches.extend(other_matches);
+            prefix_matches
+        }
+
+        fn run_slash_command(&mut self, cmd: SlashCommand) {
+            self.draft.clear();
+            self.palette_selected = 0;
+            self.last_palette_query.clear();
+            match cmd.prompt {
+                Some(prompt) => {
+                    self.submit_text(prompt.to_string());
+                }
+                None => {
+                    if let Some(w) = &self.worker {
+                        w.send(WorkerCmd::ClearOverlays);
+                    }
+                    if let Some(ov) = &self.overlay {
+                        ov.clear();
+                    }
+                    self.chat.clear();
+                    self.live_agent_partial.clear();
+                    self.live_user_partial.clear();
+                    self.last_subtitle_at = None;
+                    self.action_status.clear();
+                    self.push_log("Cleared overlays and chat history.");
+                }
+            }
+        }
+
         fn has_subtitle_strip(&self) -> bool {
             let ov_count = self.overlay.as_ref().map(|o| o.active_count()).unwrap_or(0);
-            !self.live_agent_partial.is_empty()
+            self.active_cooldown().is_some()
+                || !self.action_status.is_empty()
+                || !self.live_agent_partial.is_empty()
                 || !self.live_user_partial.is_empty()
                 || self.agent_state == AgentState::Paused
                 || self.live_error.is_some()
@@ -865,7 +1019,9 @@ mod windows_app {
             }
             match self.panel {
                 ActivePanel::Compact => {
-                    if self.has_subtitle_strip() {
+                    if self.is_palette_open() {
+                        PALETTE_HEIGHT
+                    } else if self.has_subtitle_strip() {
                         BAR_HEIGHT_SUBTITLE
                     } else {
                         BAR_HEIGHT_IDLE
@@ -890,6 +1046,39 @@ mod windows_app {
             let busy = self.is_busy();
             let now = ctx.input(|i| i.time);
 
+            // Handle `/` Command Palette keyboard navigation before TextEdit consumes arrow/Enter keys
+            if self.is_palette_open() {
+                if self.draft != self.last_palette_query {
+                    self.last_palette_query = self.draft.clone();
+                    self.palette_selected = 0;
+                }
+                let matches = self.filtered_commands();
+                if !matches.is_empty() && self.palette_selected >= matches.len() {
+                    self.palette_selected = 0;
+                }
+                if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+                    self.draft.clear();
+                    self.palette_selected = 0;
+                    self.last_palette_query.clear();
+                } else if !matches.is_empty() {
+                    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)) {
+                        self.palette_selected = (self.palette_selected + 1) % matches.len();
+                    } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)) {
+                        self.palette_selected = if self.palette_selected == 0 {
+                            matches.len() - 1
+                        } else {
+                            self.palette_selected - 1
+                        };
+                    } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+                        let cmd = matches[self.palette_selected];
+                        self.run_slash_command(cmd);
+                    }
+                }
+            } else if !self.last_palette_query.is_empty() || self.palette_selected != 0 {
+                self.last_palette_query.clear();
+                self.palette_selected = 0;
+            }
+
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
 
@@ -913,7 +1102,7 @@ mod windows_app {
                             egui::RichText::new(if self.mic_on {
                                 "Listening… or type to steer"
                             } else {
-                                "Ask Simmy anything…"
+                                "Ask Simmy anything… or type / for quick actions"
                             })
                             .color(p.fg_muted),
                         )
@@ -1088,12 +1277,17 @@ mod windows_app {
                 }
             });
 
-            // Conditional ultra-clean 1-line subtitle strip ONLY when needed
-            if self.panel == ActivePanel::Compact && self.has_subtitle_strip() {
+            // Conditional ultra-clean 1-line subtitle strip ONLY when needed (and palette is closed)
+            if self.panel == ActivePanel::Compact && !self.is_palette_open() && self.has_subtitle_strip() {
                 ui.add_space(5.0);
+                let cooldown_display = self.active_cooldown().map(|(rem, r)| (rem, r.to_string()));
                 ui.horizontal(|ui| {
                     ui.add_space(40.0);
-                    if !self.live_agent_partial.is_empty() {
+                    if let Some((rem, reason)) = cooldown_display {
+                        cooldown_pill(ui, rem, &reason, p);
+                    } else if !self.action_status.is_empty() {
+                        action_status_pill(ui, &self.action_status, p, now);
+                    } else if !self.live_agent_partial.is_empty() {
                         let snippet: String = self.live_agent_partial.chars().take(84).collect();
                         ui.label(egui::RichText::new(snippet).font(FontId::proportional(12.0)).color(p.fg_secondary));
                     } else if !self.live_user_partial.is_empty() {
@@ -1126,13 +1320,89 @@ mod windows_app {
                             if ui.small_button("Clear overlay").clicked() {
                                 if let Some(w) = &self.worker {
                                     w.send(WorkerCmd::ClearOverlays);
-                                } else if let Some(ov) = &self.overlay {
+                                }
+                                if let Some(ov) = &self.overlay {
                                     ov.clear();
                                 }
                             }
                         });
                     }
                 });
+            }
+        }
+
+        fn draw_command_palette(&mut self, ui: &mut egui::Ui) {
+            let p = self.palette();
+            let matches = self.filtered_commands();
+            if !matches.is_empty() && self.palette_selected >= matches.len() {
+                self.palette_selected = 0;
+            }
+
+            let mut clicked_cmd: Option<SlashCommand> = None;
+
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 1.5;
+
+                // Razor-thin top hairline separating floating bar from Spotlight palette
+                let (div_rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 3.0), Sense::hover());
+                if ui.is_rect_visible(div_rect) {
+                    let y = div_rect.center().y;
+                    ui.painter().line_segment(
+                        [Pos2::new(div_rect.left(), y), Pos2::new(div_rect.right(), y)],
+                        Stroke::new(1.0_f32, p.hairline),
+                    );
+                }
+
+                if matches.is_empty() {
+                    ui.add_space(76.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            egui::RichText::new("No matching quick actions — press Enter to ask Simmy directly")
+                                .font(FontId::proportional(12.0))
+                                .color(p.fg_muted),
+                        );
+                    });
+                    ui.add_space(78.0);
+                } else {
+                    for (idx, cmd) in matches.iter().enumerate() {
+                        let selected = idx == self.palette_selected;
+                        let resp = palette_command_row(ui, cmd.name, cmd.description, selected, p);
+                        if resp.clicked() {
+                            clicked_cmd = Some(*cmd);
+                        }
+                    }
+                    let missing = SLASH_COMMANDS.len().saturating_sub(matches.len());
+                    if missing > 0 {
+                        ui.add_space(missing as f32 * 23.5);
+                    }
+                }
+
+                ui.add_space(3.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(10.0);
+                    ui.label(
+                        egui::RichText::new("↑↓ navigate · Enter run · Esc close")
+                            .font(FontId::proportional(11.0))
+                            .color(p.fg_muted),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_space(10.0);
+                        let count_label = if matches.len() == 1 {
+                            "1 action".to_string()
+                        } else {
+                            format!("{} actions", matches.len())
+                        };
+                        ui.label(
+                            egui::RichText::new(count_label)
+                                .font(FontId::proportional(11.0))
+                                .color(p.fg_muted),
+                        );
+                    });
+                });
+            });
+
+            if let Some(cmd) = clicked_cmd {
+                self.run_slash_command(cmd);
             }
         }
 
@@ -1506,7 +1776,7 @@ mod windows_app {
                         setting_row(
                             ui,
                             "Speaker Echo Guard",
-                            Some("Prevents laptop speakers repeating into your mic (off on headphones)"),
+                            Some("Adaptive speaker-echo suppression with loud-voice barge-in (off on headphones)"),
                             p,
                             |ui| {
                                 if mac_toggle(ui, &mut self.settings.echo_guard, p).changed() {
@@ -1851,7 +2121,11 @@ mod windows_app {
                     } else {
                         self.draw_floating_bar(ui, ctx);
                         match self.panel {
-                            ActivePanel::Compact => {}
+                            ActivePanel::Compact => {
+                                if self.is_palette_open() {
+                                    self.draw_command_palette(ui);
+                                }
+                            }
                             ActivePanel::Conversation => self.draw_conversation_panel(ui),
                             ActivePanel::Settings => self.draw_settings(ui, ctx),
                             ActivePanel::Onboarding => {}
@@ -1860,12 +2134,15 @@ mod windows_app {
                 });
 
             self.draw_modals(ctx);
+            self.sync_window_size(ctx);
 
             if self.visible {
                 let repaint = if self.mic_on {
                     Duration::from_millis(50)
-                } else if self.is_busy() || self.pending_confirm.is_some() {
+                } else if self.is_busy() || !self.action_status.is_empty() || self.pending_confirm.is_some() {
                     Duration::from_millis(100)
+                } else if self.cooldown_until.is_some() {
+                    Duration::from_millis(250)
                 } else if !self.brain_connected {
                     Duration::from_secs(1)
                 } else {
