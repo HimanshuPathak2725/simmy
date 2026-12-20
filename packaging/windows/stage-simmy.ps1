@@ -136,6 +136,10 @@ Set-Content -LiteralPath (Join-Path $DistInfo "METADATA") -Encoding UTF8 -Value 
 Set-Content -LiteralPath (Join-Path $DistInfo "INSTALLER") -Encoding ASCII -Value "simmy-installer"
 $BinInSite = Join-Path $SitePackages "bin"
 if (Test-Path -LiteralPath $BinInSite) { Remove-Item -LiteralPath $BinInSite -Recurse -Force }
+# Remove unused third-party helper executables from site-packages (e.g. pywin32's
+# Pythonwin.exe / pythonservice.exe) so the bundle ships strictly PSF-signed
+# python.exe and pythonw.exe with zero unsigned executables.
+Get-ChildItem -Path $SitePackages -Recurse -Filter "*.exe" -File | Remove-Item -Force
 
 Write-Host "3/3 Compiling neutral bytecode, staging launchers, and verifying integrity"
 Get-ChildItem -Path $SitePackages -Recurse -Filter "direct_url.json" | Remove-Item -Force
