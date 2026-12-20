@@ -1,168 +1,234 @@
-<h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/openskydive-logo-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="assets/openskydive-logo-light.png">
-    <img src="assets/openskydive-logo-light.png" alt="Open Skydive" width="320">
-  </picture>
-</h1>
+# Simmy
 
-<p align="center"><b>Say what you want. Your Mac does it.</b></p>
+**An open-source, strictly ₹0, Gemini-only Windows desktop AI assistant built on [Open Skydive](LICENSE).**
 
-<p align="center"><img src="assets/openskydive-cover.png" alt="Open Skydive: a voice-and-screen agent for macOS, Windows and Linux" width="720"></p>
+Simmy lives as a lightweight, always-on-top floating command bar and Windows system tray companion. Its primary real-time audiovisual conversational & computer-use engine is **Google Gemini 3.8 Live (`gemini-3.8-live`)**, watching your screen (or one app window you choose) at 1 FPS, talking and listening live over native Win32 audio, and driving Windows via typed UI Automation tools — with **`gemini:gemini-3.5-flash-lite`** retained strictly for visual pixel grounding when Windows UIA misses and as a zero-cost Gemini-only fallback planner. Simmy draws native transparent click-through guidance overlays across multi-monitor DPI setups, validates every action through a deterministic local safety gate, and executes safely on Windows using native Win32/WinRT and UI Automation APIs.
 
-Open Skydive is an open-source voice-and-screen agent. It watches your screen, listens to you (or reads what you type), and drives the mouse and keyboard to get the job done. It works with the model you already have: an API key from OpenAI, Anthropic, Google, OpenRouter or DeepSeek, a model running on your own machine, or your existing **ChatGPT** or **Claude** subscription through the Codex and Claude Code command-line tools, with no API key at all.
+> **Upstream attribution & license:** Simmy is built on **Open Skydive** (MIT License), which grew from **Freefall** (`https://github.com/walidboulanouar/freefall`). Both upstream copyright notices are preserved verbatim in [LICENSE](LICENSE).
 
-> **Also from the same maker: [Suparagent](https://github.com/Anil-matcha/suparagent)**, a free, open-source Grok bot alternative. A workspace for AI coworkers: create named agents, give each a job and workspace, and keep conversations, memory, routines and approvals in one place. Any model, no restrictions, desktop app or self-hosted. [Try it at suparagent.ai](https://suparagent.ai).
+---
 
-## Install
+## Core Design Principles
 
-macOS 14 or later, Apple silicon.
+### 1. Strict ₹0 / Google Gemini Free Tier Policy
 
-1. Download `OpenSkydive-macOS.dmg` from the [latest release](../../releases/latest) and drag the app to Applications.
-2. The app is not notarized yet, so macOS blocks the first launch. Open **System Settings > Privacy & Security** and choose **Open Anyway** (or right-click the app and pick **Open**). You only do this once.
-3. Follow onboarding: grant Screen Recording, Accessibility and Input Monitoring, pick a model, and run the dry run.
+Simmy is intentionally locked to **Google Gemini Free Tier** (`gemini_only = True` by default):
 
-From source (Command Line Tools and Python 3.11+ or `uv`; no Xcode needed):
+- **Primary real-time audiovisual & computer-use engine:** `gemini-live:gemini-3.8-live` via Google Gemini Live API (`BLOCKING` typed Windows desktop tools with post-action frame feedback, 1 FPS video, bidirectional native Win32 voice, `550 ms` VAD end-of-speech silence). Permitted Live allow-list: `gemini-3.8-live` *(default)*, `gemini-4-live`, `gemini-live-1`, `gemini-3.1-flash-live-preview`, `gemini-2.5-flash-native-audio-latest`.
+- **Visual pixel grounder & zero-cost fallback planner:** `gemini:gemini-3.5-flash-lite` via Google's official HTTPS endpoint (`https://generativelanguage.googleapis.com/v1beta`), retained strictly for visual pixel grounding when Windows UI Automation misses and as the automatic Gemini-only fallback planner if Live disconnects or is unavailable.
+- **Default safety decider:** `local` (deterministic offline safety rules — zero paid LLM judge calls)
+- **Default speech-to-text (CLI):** `gemini:gemini-3.5-flash-lite` (Gemini inline audio transcription over HTTPS — zero local speech weights)
+- **No paid fallbacks or gateways:** Non-Gemini cloud providers (OpenAI, Anthropic, OpenRouter, DeepSeek, third-party proxies) and local LLM servers are refused by policy. Settings sanitize saved model names back to the permitted Gemini allow-list. Only `fake:demo` is additionally allowed for offline dry-runs and automated tests.
+- **Honest quota behavior:** On a short transient HTTP 429 (`Retry-After <= 8s`), Simmy retries at most once. If your Google AI Studio Free Tier quota is exhausted (`RESOURCE_EXHAUSTED` or longer 429), Simmy **stops immediately** instead of silently switching providers.
 
-```bash
-git clone <this repository> && cd open-skydive
-make app                  # brain in .venv plus the app bundle
-open app/build/OpenSkydive.app
-make demo                 # scripted dry run, no key needed
-make doctor               # what is missing, in plain words
+### 2. Hardware & Storage Constraints (Zero Local AI Models)
+
+Simmy is engineered for thin-and-light Windows laptops with limited SSD space, limited RAM, and no dedicated GPU:
+
+- **Zero local AI weights or inference engines:** No Ollama, no LM Studio, no vLLM, no Whisper / `faster-whisper` / `ctranslate2`, no Parakeet / Canary, no `onnxruntime`, no `onnx-asr`, no `numpy`, and no PyTorch.
+- **Minimal install footprint:** Only the pinned pure-Python core brain dependencies plus compact native Rust Windows binaries (`simmy-desktop.exe`, `openskydive-windows.exe`).
+- **Native Win32 audio:** Real-time desktop voice uses built-in Windows `winmm.dll` directly — no PortAudio, no extra Python audio packages, and zero local speech model downloads (`openskydive-speech-model.cmd` refuses downloads and points to Gemini).
+
+### 3. Free Tier Data-Usage & Privacy Disclosure
+
+Read this before running Simmy on real screens:
+
+- **Google Gemini Free Tier data policy:** Screenshots (full screen or the selected app in Private mode), accessibility text from the selected app, task prompts, and optional voice audio are sent over HTTPS/WSS only to Google (`generativelanguage.googleapis.com`). **Google may use Gemini API Free Tier inputs and outputs to improve its products.** Do not run Simmy on confidential, medical, banking, or sensitive personal windows unless you accept Google's Free Tier terms.
+- **Self-excluded from screen capture:** Simmy marks both its floating command bar and transparent overlay window with `WDA_EXCLUDEFROMCAPTURE` so it never recursively captures its own UI or annotations.
+- **Password fields are never read or sent:** On Windows, UI Automation checks `IsPassword` before reading any control value. Password fields and controls underneath them are never read, cached, transmitted, or targeted by element commands.
+- **API keys never hit disk or logs:** `GEMINI_API_KEY` is read from environment variables at call time, never written into `%APPDATA%\Simmy\settings.json` or `config.toml`, never printed by `simmy doctor` or setup/launch scripts, and never logged in errors or JSONL traces.
+- **No remote telemetry:** Run logs (`runs/*.jsonl`) stay strictly local on your machine. Note that local JSONL logs record prompts, typed text, and planned commands — keep `runs/` private.
+
+---
+
+## Windows Desktop Experience
+
+- **Native Windows Shell Integration:**
+  - **Start Menu entry** (`Simmy`) and **System Tray icon** (`Shell_NotifyIconW`) with left-click toggle and right-click menu: `Open / Hide Simmy`, `Toggle Voice (Gemini Live)`, `Pause / Resume`, `Clear Overlays`, `Settings…`, and `Quit Simmy`.
+  - **Configurable, conflict-aware global shortcut:** Default `Ctrl+Shift+Space` (rebindable live in Settings; reports conflicts immediately if another application already owns the hotkey).
+  - **Single-instance guard:** Re-launching `simmy-desktop.exe` wakes and focuses your existing Simmy bar instead of spawning duplicate processes.
+  - **Windows Job Object supervision:** The local loopback Python brain is assigned to a `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` Job Object, guaranteeing zero orphaned Python processes even after a crash or Task Manager kill.
+  - **Optional Windows login autostart:** Controlled explicitly from Settings (`HKCU\...\Run\Simmy` with `--minimized`), **OFF by default**.
+- **Compact Always-on-Top Floating Command Bar:**
+  - Frameless, draggable top-center pill that stays capture-excluded (`WDA_EXCLUDEFROMCAPTURE`) and expands smoothly into a Conversation drawer, Settings panel, or First-launch Onboarding checklist.
+  - **Hide-to-tray without losing your task:** Clicking Hide (or closing the window / pressing your global shortcut) hides the bar to the tray while active tasks and voice keep running. Use **Quit Simmy** in the tray menu to exit completely.
+  - **Focus Policy (Settings):** Choose **Automatic** (return focus to your previous app after Enter), **Keep focus in Simmy** (keep typing follow-ups while Simmy operates apps in Background mode), or **Keep focus in target app** (`WS_EX_NOACTIVATE` so Simmy never steals focus unless summoned by hotkey).
+- **Primary Real-Time Audiovisual & Computer-Use Engine (Google Gemini 3.8 Live):**
+  - Streams 24 kHz mono PCM16 audio via native Win32 `winmm` plus 1 FPS screen frames to **`gemini-3.8-live`** on Free Tier (zero idle screen capture when no task or Live session is active).
+  - Typed Windows desktop tools (`click_element`, `type_text`, `press_keys`, `scroll_screen`, `open_app`, `close_app`, `annotate_screen`) prefer Windows UI Automation `#N` controls with zero cursor movement, run as synchronous `BLOCKING` calls, and push a freshly captured screen frame (plus non-password UIA state) into Gemini Live before answering `toolResponse`.
+  - **Instant barge-in flush** (`waveOutReset` cuts playback immediately when you interrupt), **mic-mute VAD flush** (`input.audio.end` -> `audioStreamEnd`), **independent Mic Mute vs Stop**, **seamless voice ↔ text mid-task steering**, and **automatic Gemini-only fallback** to `gemini:gemini-3.5-flash-lite` (also retained strictly for visual pixel grounding when Windows UIA misses).
+- **Native Transparent Click-Through Desktop Overlays:**
+  - Dedicated multi-monitor, per-monitor DPI v2 Win32 layered window (`UpdateLayeredWindow`, `WS_EX_TRANSPARENT`, `WDA_EXCLUDEFROMCAPTURE`) that never steals focus or intercepts clicks.
+  - Supports `box`, `circle`, `ellipse`, `arrow`, `line`, `step`, `point`, `label`, `card`, `answer`, `pen`, `marker`, and `clear`, with configurable auto-fade TTL and a Settings **Test overlay** / **Clear** control.
+- **First-Launch Onboarding & Persistent Settings:**
+  - Guided first-launch check for `GEMINI_API_KEY`, Free Tier privacy disclosure, Windows permissions, hotkey status, audio devices, and loopback brain health (re-openable anytime with `--onboarding`).
+  - Preferences persist in `%APPDATA%\Simmy\settings.json` (never storing API keys); per-app Private mode notes persist in `%APPDATA%\OpenSkydive\app-notes.json`.
+
+---
+
+## Architecture Separation
+
+Simmy separates responsibilities into four explicit layers:
+
+| Layer | Where | What it does |
+|---|---|---|
+| **Perception & Shell** | `clients/windows/src/win/`, `clients/desktop/` (Rust + Win32/WinRT) | Captures full screen or one bound app's windows (PID + process creation time) via `Windows.Graphics.Capture` + D3D11 + WIC JPEG (change-gated and downscaled). Reads non-password UI controls via `IUIAutomation`. Hosts the floating bar, system tray, global hotkey, native `winmm` audio, and transparent multi-monitor overlay. |
+| **Cognition** | `src/openskydive/brain/`, `src/openskydive/live/gemini.py`, `src/openskydive/providers/gemini.py` (Python) | Loopback-only WebSocket brain (`ws://127.0.0.1:8765/v1/session`). Streams real-time audio + 1 FPS video to **Gemini 3.8 Live (`gemini-3.8-live`)** as the primary audiovisual conversational & computer-use engine (`BLOCKING` typed Windows tools + post-action frame feedback), retaining **Gemini (`gemini:gemini-3.5-flash-lite`)** strictly for visual pixel grounding when Windows UIA misses and as zero-cost Gemini-only fallback over HTTPS. |
+| **Safety** | `src/openskydive/safety/`, `src/openskydive/decide/local.py`, `clients/core/` | Every command passes deterministic local checks before execution: hard-denies destructive Windows/Unix shell commands (`del`, `rd`, `diskpart`, `format`, `reg delete`, `vssadmin delete`, `powershell -enc`, `iex`, `shutdown`, `rm -rf`, `sudo`, etc.) and flags irreversible/high-risk actions (sending, deleting, paying, credentials, `Shift+Delete`, line breaks). Low-level hooks (`WH_KEYBOARD_LL`/`WH_MOUSE_LL`) enforce **Esc ×2** stop and **user takeover**. |
+| **Execution** | `clients/windows/src/` (`uia.rs`, `background.rs`, `keys.rs`, `win/overlay.rs`), `src/openskydive/act/` | Executes strictly according to the selected mode: Dry-run (injects nothing), Guide (transparent click-through overlays & spoken/text explanations only), Background (UIA patterns + targeted window messages without moving your pointer), or Drive (`SendInput` with `EVENT_TAG`, modifier guard, and guaranteed key release). |
+
+For the deep-dive Windows architecture, mode/safety matrix, per-user MSI build guide, and known Windows limitations (including UIPI), see **[docs/WINDOWS_SIMMY.md](docs/WINDOWS_SIMMY.md)**.
+
+---
+
+## Quick Start on Windows
+
+### Option A: Verified Per-User Windows MSI Installer (Zero Admin Elevation)
+
+Use the verified per-user **PSF-signed embeddable Python MSI** (`clients/windows/packaging/out/Simmy-0.1.5-x64.msi`, built with `clients/windows/packaging/build-msi.ps1`). It bundles an official Python Software Foundation (PSF)-signed Windows embeddable CPython 3.11+ archive (`python-*-embed-amd64.zip`, Smart-App-Control-friendly) with pinned pure-Python core wheels only and zero local AI runtimes, and installs directly as a normal Windows user — **no UAC administrator elevation is required**:
+
+```powershell
+# Set your Google AI Studio Free Tier key once (User environment):
+[Environment]::SetEnvironmentVariable("GEMINI_API_KEY", "<your-key>", "User")
+
+# Install per-user into %LocalAppData%\Programs\Simmy:
+msiexec /i Simmy-0.1.5-x64.msi
 ```
 
-## Choosing a model
+- Opens from **Start Menu → Simmy** or by typing `simmy` in a new terminal (`simmy` launches the floating desktop app; `simmy doctor` / `simmy run ...` runs the bundled CLI).
+- Uninstall cleanly via Windows **Settings → Apps → Installed apps → Simmy** or `msiexec /x Simmy-0.1.5-x64.msi`. Uninstall removes `%LocalAppData%\Programs\Simmy` cleanly **without touching** `%APPDATA%\Simmy\settings.json` or `%APPDATA%\OpenSkydive\app-notes.json`.
 
-Pick one in onboarding or Settings, or on the command line with `--provider vendor:model`:
+### Option B: Run or Build from Source
 
-| You have | Use |
+#### Prerequisites
+
+- **Windows 10/11 (x64)**
+- **Python 3.11+** (or `uv`)
+- **A free Google AI Studio API key** (`GEMINI_API_KEY`, strictly ₹0 — no billing required)
+- **Rust 1.85+** (only needed if building the native desktop/client binaries from source)
+
+#### 1. Set your `GEMINI_API_KEY` (once, User environment)
+
+In PowerShell (replace `<your-key>` with your Google AI Studio Free Tier key; never commit keys to git or `.env` files):
+
+```powershell
+[Environment]::SetEnvironmentVariable("GEMINI_API_KEY", "<your-key>", "User")
+```
+
+#### 2. Run reproducible Windows setup
+
+From the repository root in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\setup-simmy-windows.ps1
+```
+
+This verifies Python 3.11+, creates `.venv`, installs **only** the minimal core dependencies (`-e .`, zero local AI runtimes), checks `GEMINI_API_KEY` presence without printing it, runs `doctor`, and reports disk usage for `.venv\` and `dist\`.
+
+#### 3. Build native Windows binaries into `dist\` (from source)
+
+Use Smart-App-Control-friendly release flags (`OPT_LEVEL=s`, `LTO=false`, `STRIP=debuginfo`) for unsigned local Windows 11 builds:
+
+```powershell
+$env:CARGO_PROFILE_RELEASE_OPT_LEVEL = "s"
+$env:CARGO_PROFILE_RELEASE_LTO = "false"
+$env:CARGO_PROFILE_RELEASE_STRIP = "debuginfo"
+cargo build --locked --release --manifest-path clients\Cargo.toml `
+  -p openskydive-windows --bin openskydive-windows --bin openskydive-fixture `
+  -p openskydive-desktop --bin openskydive-desktop
+
+New-Item -ItemType Directory -Force dist | Out-Null
+Copy-Item clients\target\release\openskydive-desktop.exe dist\simmy-desktop.exe
+Copy-Item clients\target\release\openskydive-windows.exe dist\openskydive-windows.exe
+Copy-Item clients\target\release\openskydive-fixture.exe dist\openskydive-fixture.exe
+```
+
+#### 4. Launch the Simmy Windows Desktop App
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\launch-simmy.ps1
+```
+
+`launch-simmy.ps1` loads `GEMINI_API_KEY` from your Windows User/Machine environment (without printing it), verifies `dist\simmy-desktop.exe` exists, and starts the Simmy floating bar and system tray icon. Simmy automatically starts and supervises the local Gemini-only brain inside a Windows Job Object and terminates it cleanly when you quit.
+
+### Modes & Emergency Controls
+
+| Mode | What it does |
 |---|---|
-| A ChatGPT plan | `chatgpt:` (runs your signed-in Codex CLI, `codex login`) |
-| A Claude plan | `claudecode:` (runs your signed-in Claude Code CLI, `claude auth login`) |
-| An API key | `openai:`, `anthropic:`, `gemini:`, `openrouter:`, `deepseek:` |
-| Nothing to send to the cloud | `ollama:`, `lmstudio:`, `vllm:` or any OpenAI-compatible server |
-| Just curious | `fake:` / Demo, a scripted model that never acts |
+| **Dry-run** *(default)* | Captures and plans steps, prints what Simmy would do, and injects **nothing**. |
+| **Guide** | Explains and draws click-through transparent overlays (`box`, `circle`, `ellipse`, `arrow`, `line`, `step`, `point`, `label`, `card`, `answer`, `pen`, `marker`) on screen without clicking or typing. |
+| **Background** *(one app)* | Operates inside one selected app (pick from the running-apps dropdown) via UI Automation and window messages while your mouse pointer stays untouched. |
+| **Drive** | Uses real mouse and keyboard (`SendInput`) with modifier guards and held-key release. In the Simmy GUI, requires checking the explicit **Drive consent** checkbox before starting (`--drive-consent`); sensitive/irreversible actions pause for an interactive **Approve once / Deny (Safe default)** dialog with automatic timeout-to-deny. Standalone headless CLI runs refuse `--mode drive` without `--drive-consent` and deny unconfirmed risky steps. |
 
-The plan-based options only run the other tool's command line. Open Skydive never reads its credentials, never passes it an API key, and runs it with every tool switched off so the model can only write commands.
+- **Emergency Stop (`Esc` twice):** Pressing **Esc** twice within 1 second outside Simmy's text box (or clicking **Stop** in the bar) stops tasks, flushes voice playback, clears overlays, and releases all held keys and buttons. *(Note: due to Windows UIPI, click a non-administrator window first if an elevated admin window has focus.)*
+- **User Takeover:** Moving the mouse or pressing keys while Simmy is actively driving interrupts the run and releases held input (optional Settings toggle safely resumes readiness after 3 s idle).
 
-## Using it
+### Useful CLI Commands
 
-```bash
-openskydive doctor                                       # permissions, keys, models
-openskydive run --dry-run --text "open Safari and search for flights"
-openskydive run --live --text "scroll down"              # real input; asks first
-openskydive run --live --check-steps --text "find and open a settings page" # verify each action before continuing
-openskydive run --voice --provider claudecode:           # talk instead of type
-openskydive replay runs/                                 # timing table of the last run
-openskydive mcp                                          # let other agents use it
-```
-
-The MCP server offers both `openskydive_act` (validated command lines) and
-typed controls such as `openskydive_click`, `openskydive_type_text`,
-`openskydive_press`, `openskydive_scroll`, and `openskydive_drag`. Each uses the
-same mode checks and safety gate. Set **Settings > Brain > Check each step in a
-multi-step task**, or pass `check_steps: true` to `openskydive_run_task`, to
-verify each action on the screen before the planner continues.
-
-The safety decision backend can be set with `--decider` or `decider` in
-`~/.config/openskydive/config.toml`:
-
-```bash
-openskydive run --decider gemini-decision:gemini-decision-2 --text "open Notepad"
-openskydive run --decider nemotron --text "open Notepad"  # local System One endpoint; text only
-```
-
-Gemini Decisions uses `GEMINI_API_KEY` and can inspect the current frame.
-Nemotron uses `base_urls.nemotron` (default `http://127.0.0.1:8000/v1`), needs
-no key, and never sends screenshots; it combines its risk score with the local
-safety check. Its visual Live `check` tool is unavailable. The macOS app names
-the configured decision backend in its data-sharing disclosure when it will
-receive data.
-
-On macOS, **Settings > Readiness** also records a private, machine-readable
-snapshot at `~/Library/Application Support/OpenSkydive/readiness.json`.
-`openskydive doctor` reads it to report OpenSkydive.app's own permissions and
-talk shortcut separately from the terminal's grants. The snapshot contains
-status categories only, not keys, model IDs, URLs, logs, requests, or screen
-content.
-
-In the app, hold the talk shortcut (Control+Space by default), speak, and release. Three modes:
-
-- **Dry-run** shows what it would do and sends nothing.
-- **Background** acts inside another app while your pointer stays where it is.
-- **Drive** uses the real mouse and keyboard.
-
-A fourth, **Guide**, explains and points at things on screen and never acts.
-
-### Download and manage on-device speech models
-
-In the macOS app, open **Settings > Voice**. Download a model, select **Use** to make it the speech-to-text provider, or remove it there. For an installed Windows MSI, use the bundled command from PowerShell:
+> **Windows 11 Smart App Control tip:** If Windows blocks unsigned `.venv\Scripts\simmy.exe` console-script shims, invoke the signed Python interpreter directly with `.\.venv\Scripts\python.exe -B -m openskydive.cli <command>` (or use `simmy <command>` from an MSI install, which delegates through `bin\simmy.cmd` to the bundled `python.exe -I -B -m openskydive.cli`).
 
 ```powershell
-openskydive-speech-model status
-openskydive-speech-model install parakeet:v3
-openskydive-speech-model remove parakeet:v3
+.\.venv\Scripts\python.exe -B -m openskydive.cli doctor                                  # Check displays, key presence, policy, brain
+.\.venv\Scripts\python.exe -B -m openskydive.cli run --dry-run --text "describe what is on screen"
+.\.venv\Scripts\python.exe -B -m openskydive.cli run --provider fake:demo --text "hello" # Offline dry-run, zero API calls
+.\.venv\Scripts\python.exe -B -m openskydive.cli run --live --text "scroll down"         # Real input; prompts for confirmation first
+.\.venv\Scripts\python.exe -B -m openskydive.cli serve                                   # Run loopback brain on ws://127.0.0.1:8765
+.\.venv\Scripts\python.exe -B -m openskydive.cli replay runs\                            # Inspect timing table of the latest run
 ```
 
-For a Windows source install, run these from the project folder instead:
+---
 
-```powershell
-.\.venv\Scripts\python.exe -m pip install -e ".[local-stt]"
-.\.venv\Scripts\python.exe -m openskydive.cli speech-model status
-.\.venv\Scripts\python.exe -m openskydive.cli speech-model install parakeet:v3
-.\.venv\Scripts\python.exe -m openskydive.cli speech-model remove parakeet:v3
-```
+## Test Safely First with `openskydive-fixture.exe`
 
-To select a downloaded model for Windows microphone input, run the packaged brain with `openskydive-run --live --voice --stt parakeet:v3` and pass your configured provider options. The launcher uses the bundled Python runtime and local speech engine.
+Before letting Simmy touch your personal apps, verify capture, Private mode, password-field exclusion, UI Automation, and `Esc` ×2 against the built-in controlled Win32 fixture app (`clients/windows/src/bin/fixture.rs`):
 
-On macOS and Linux, use the `openskydive speech-model` command instead. Windows also includes a desktop task window from the Start menu; the command-line client and speech-model command remain available for scripts and PowerShell.
+1. Start the fixture app (a borderless Win32 window with a **Name** field, a **Password** field containing a sentinel secret, and a **Press me** button; it auto-exits after 2 minutes):
+   ```powershell
+   .\dist\openskydive-fixture.exe
+   ```
+2. Run Simmy in **Dry-run** or **Background** mode targeting only `openskydive-fixture`:
+   - In the Simmy floating bar: open the Drawer, select **Dry run** (first) or **Background · one app**, pick `openskydive-fixture` as the target app, and ask it to type a name and click **Press me**.
+   - Or from PowerShell (with `simmy serve` running):
+     ```powershell
+     .\dist\openskydive-windows.exe --mode dry-run --private openskydive-fixture --text "type Ada in Name and click Press me"
+     ```
+3. Confirm that:
+   - Windows draws its yellow capture border strictly around the fixture window,
+   - The fixture's password secret never appears in output or `runs/*.jsonl`,
+   - Pressing **Esc twice** aborts cleanly.
 
-Available models are `parakeet:v3`, `canary:180m-flash`, `whisper:small` and `whisper:turbo`. Downloads range from about 250 MB to 1.1 GB. Files are saved under `~/.openskydive/models` on Windows and Linux, or `~/Library/Application Support/OpenSkydive/models` on macOS. Each file is checked against a pinned SHA-256 hash before it is accepted. After download, transcription runs locally and does not send audio to a speech provider.
+---
 
-The on-device runtime requires Python 3.12 or 3.13. A source install needs the `local-stt` extra; the macOS DMG includes it. A source install can add it with `pip install -e ".[local-stt]"`. Cloud speech remains selected until you choose an installed local model in Settings.
-
-## How it works
-
-1. A change-gated, downscaled stream of screenshots and your request go to the planner model.
-2. The planner writes one command per line, and each line runs as soon as it is complete.
-3. Every line passes the safety gate first, then the executor on your machine.
-4. Fresh frames come back and the loop continues until the planner says it is done.
-
-Commands: `move`, `click`, `double`, `drag`, `scroll`, `type`, `press`, `wait`, `open`, `say`, `done`, plus element-by-number actions and on-screen drawing for Guide mode. Coordinates are screenshot pixels, mapped to screen points for you. Plain requests such as "scroll down", "next tab" or "open Safari" skip the model entirely.
-
-## Safety
-
-- The command line is dry-run unless you pass `--live` and confirm.
-- Press **Esc twice** to stop everything. Touching the mouse or keyboard pauses it.
-- It asks before anything hard to undo: sending, deleting, paying, entering credentials.
-- Dangerous shell text is refused outright.
-- Password fields are never read or sent.
-- No telemetry. Run logs stay on your machine. To debug a run, read its JSONL file in `runs/`: it records the system prompt and context of each turn, the model's reply, and each command's verdict, deny reason and error. Frames go only to the provider you chose, so pick a local model if that is not acceptable.
-
-App-only notes are managed in **Settings > Privacy > Memory** on macOS. They are sent only when Private mode targets the matching app. The Windows client manages notes with `openskydive-windows notes set|list|remove` and applies them only when launched with the matching `--private APP` target.
-
-On Windows, open **OpenSkydive** from the Start menu. On Linux, launch the
-OpenSkydive AppImage from your desktop environment. The task window can start
-the bundled brain, preview a task in Dry run or Guide, and run Background mode
-inside one selected app. Background mode refuses steps that need a user
-confirmation; use the macOS app for its interactive confirmation flow.
-
-## Repository layout
+## Repository Layout
 
 | Path | What is there |
 |---|---|
-| `src/openskydive/` | The Python brain: planner loop, providers, safety gate, voice, MCP server |
-| `app/` | The macOS app (SwiftUI) and its client library |
-| `clients/` | Windows and Linux clients (Rust) |
-| `protocol/` | The wire protocol between the brain and the clients |
-| `scripts/` | DMG build, install and release helpers |
-| `tests/` | Python test suite (`make test`) |
+| `src/openskydive/` | Python brain: Gemini 3.8 Live (`gemini-3.8-live`) primary real-time audiovisual & computer-use agent, Gemini (`gemini:gemini-3.5-flash-lite`) visual pixel grounder & fallback planner, local safety gate, capture, voice, MCP server |
+| `clients/core/` | Shared Rust protocol, session, overlay draw parser, safety, and privacy state machine |
+| `clients/windows/` | Native Windows Rust client (`openskydive-windows`), Win32 shell/tray/overlay/audio modules (`clients/windows/src/win/`), Win32 fixture (`openskydive-fixture`), and per-user WiX 5 MSI packaging (`clients/windows/packaging/`) |
+| `clients/desktop/` | Native floating Windows desktop assistant (`simmy-desktop.exe` / `openskydive-desktop`), persistent settings, and session worker |
+| `scripts/` | Windows setup & launch scripts (`setup-simmy-windows.ps1`, `launch-simmy.ps1`) plus upstream helpers |
+| `docs/WINDOWS_SIMMY.md` | Full Windows guide: desktop UX, Gemini Live voice/video, overlays, per-user MSI build, mode/safety matrix, rate limits, and UIPI limitations |
+| `protocol/` | Wire protocol between the loopback brain and native clients |
+| `tests/` | Offline Python test suite (`pytest`) |
+
+---
 
 ## Contributing
 
-Run `make test` before opening a pull request. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+Run the offline Python test suite before opening a pull request:
 
-## License
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+.\.venv\Scripts\python.exe -m pytest
+```
 
-MIT. See [LICENSE](LICENSE), which also keeps the copyright notice of the code this project grew from.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md) for engineering rules and vulnerability disclosure.
+
+---
+
+## License & Attribution
+
+MIT License — see [LICENSE](LICENSE).
+
+Simmy is an open-source Windows assistant built on **Open Skydive**, which itself builds upon **Freefall** (`https://github.com/walidboulanouar/freefall`). All upstream MIT copyright and permission notices are preserved in [LICENSE](LICENSE).
