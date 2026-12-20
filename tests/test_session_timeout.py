@@ -2,8 +2,8 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from openskydive.config import Config
-from openskydive.server.session import Session
+from simmy.config import Config
+from simmy.server.session import Session
 
 
 def test_session_timeout_reports_a_stopped_task_with_a_timeout_reason():

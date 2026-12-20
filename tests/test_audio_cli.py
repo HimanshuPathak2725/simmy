@@ -5,10 +5,10 @@ import math
 
 import pytest
 
-from openskydive.audio import EnergyVAD, FakeSTT, VoicePipeline, read_wav, write_wav
-from openskydive.audio.sources import resample, wav_chunks
-from openskydive.cli import build_parser, main
-from openskydive.decide.fake import FakeDecider
+from simmy.audio import EnergyVAD, FakeSTT, VoicePipeline, read_wav, write_wav
+from simmy.audio.sources import resample, wav_chunks
+from simmy.cli import build_parser, main
+from simmy.decide.fake import FakeDecider
 
 RATE = 16000
 
@@ -82,7 +82,7 @@ def test_wav_roundtrip_and_resample(tmp_path):
 
 
 def test_resample_handles_odd_byte_slices_and_invalid_rates():
-    from openskydive.live.base import resample_pcm16
+    from simmy.live.base import resample_pcm16
 
     for fn in (resample, resample_pcm16):
         assert fn(b"", 16000, 24000) == b""
@@ -182,8 +182,8 @@ def test_voice_source_failure_is_reported_not_hung(monkeypatch):
     the source is a stub that raises."""
     import types
 
-    from openskydive import audio, cli
-    from openskydive.config import Config
+    from simmy import audio, cli
+    from simmy.config import Config
 
     async def broken_mic(*_a, **_k):
         raise RuntimeError("live mic needs the voice extra")
@@ -217,11 +217,11 @@ def test_openai_transcription_language(monkeypatch, tmp_path, setting, expected)
 
     import httpx
 
-    from openskydive.audio import stt as stt_mod
-    from openskydive.config import load_config
+    from simmy.audio import stt as stt_mod
+    from simmy.config import load_config
 
-    monkeypatch.delenv("OPENSKYDIVE_STT_LANGUAGE", raising=False)
-    monkeypatch.delenv("OPENSKYDIVE_OPENAI_BASE_URL", raising=False)
+    monkeypatch.delenv("SIMMY_STT_LANGUAGE", raising=False)
+    monkeypatch.delenv("SIMMY_OPENAI_BASE_URL", raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     config_file = tmp_path / "config.toml"
     config_file.write_text(
@@ -262,8 +262,8 @@ def test_gemini_stt_mocked(monkeypatch):
 
     import httpx
 
-    from openskydive.audio import stt as stt_mod
-    from openskydive.config import Config
+    from simmy.audio import stt as stt_mod
+    from simmy.config import Config
 
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     seen = {}
@@ -295,8 +295,8 @@ def _stt_capture(monkeypatch, spec, env=None):
 
     import httpx
 
-    from openskydive.audio import stt as stt_mod
-    from openskydive.config import Config
+    from simmy.audio import stt as stt_mod
+    from simmy.config import Config
 
     for name in ("OPENAI_API_KEY", "OPENAI_COMPATIBLE_API_KEY"):
         monkeypatch.delenv(name, raising=False)
@@ -344,8 +344,8 @@ def test_deepseek_stt_mocked(monkeypatch):
     import httpx
     import pytest
 
-    from openskydive.audio import stt as stt_mod
-    from openskydive.config import Config
+    from simmy.audio import stt as stt_mod
+    from simmy.config import Config
 
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
     seen = []
@@ -377,8 +377,8 @@ def test_deepseek_stt_refuses_audio_over_its_cap_before_sending(monkeypatch):
     import httpx
     import pytest
 
-    from openskydive.audio import stt as stt_mod
-    from openskydive.config import Config
+    from simmy.audio import stt as stt_mod
+    from simmy.config import Config
 
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
     seen = []
@@ -402,6 +402,6 @@ def test_deepseek_stt_refuses_audio_over_its_cap_before_sending(monkeypatch):
 
 
 def test_speech_model_command_has_a_handler():
-    from openskydive.cli import cmd_speech_model
+    from simmy.cli import cmd_speech_model
 
     assert build_parser().parse_args(["speech-model", "status"]).func is cmd_speech_model

@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from openskydive.bench_live import Bench
-from openskydive.config import Config
+from simmy.bench_live import Bench
+from simmy.config import Config
 
 
 class _Hub:
@@ -14,10 +14,10 @@ class _Hub:
 
 
 def test_client_up_closes_the_log_and_reaps_the_child_when_it_never_connects(tmp_path, monkeypatch):
-    fake = tmp_path / "openskydive"
+    fake = tmp_path / "simmy"
     fake.write_text("#!/bin/sh\nexit 3\n", encoding="utf-8")
     fake.chmod(0o755)
-    bench = Bench(Config(), openskydive=fake, fixture=tmp_path, out_dir=tmp_path)
+    bench = Bench(Config(), simmy=fake, fixture=tmp_path, out_dir=tmp_path)
     bench.hub = _Hub()
 
     opened = []

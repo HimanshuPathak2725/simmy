@@ -2,9 +2,9 @@ import json
 
 import pytest
 
-from openskydive.cli import main
-from openskydive.clock import ActionTiming
-from openskydive.telemetry import read_run
+from simmy.cli import main
+from simmy.clock import ActionTiming
+from simmy.telemetry import read_run
 
 
 def log_lines(*events: dict) -> str:

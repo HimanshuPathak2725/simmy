@@ -10,7 +10,7 @@ import asyncio
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from openskydive.providers._http import _origin, aclose_all, client, post_json, sse_json
+from simmy.providers._http import _origin, aclose_all, client, post_json, sse_json
 
 
 class _Handler(BaseHTTPRequestHandler):

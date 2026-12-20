@@ -4,9 +4,9 @@ side, open "Name" for the macOS app client, is in test_background_recovery.)"""
 
 import asyncio
 
-from openskydive.brain.loop import global_shortcut, same_app
-from openskydive.commands import parse_line
-from openskydive.decide.fake import FakeDecider
+from simmy.brain.loop import global_shortcut, same_app
+from simmy.commands import parse_line
+from simmy.decide.fake import FakeDecider
 
 from test_brain import make
 
@@ -145,8 +145,8 @@ def test_done_check_is_skipped_when_the_front_app_is_unknown_or_dry_run():
 
 
 def test_session_brain_knows_background_mode_and_the_reported_front_app():
-    from openskydive.config import Config
-    from openskydive.server.session import Session
+    from simmy.config import Config
+    from simmy.server.session import Session
 
     s = Session(Config(provider="fake:demo", decider="fake"))
     try:

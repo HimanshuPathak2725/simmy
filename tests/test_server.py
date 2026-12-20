@@ -12,14 +12,14 @@ from mcp.shared.memory import create_connected_server_and_client_session
 
 from ws_test_server import socket_dir, ws_connection
 
-from openskydive.config import Config
-from openskydive.mcp import build
-from openskydive.decide.fake import FakeDecider
-from openskydive.providers.fake import FakeProvider
-from openskydive.server import Hub
-from openskydive.server.session import HEADER, Session
-from openskydive.server.dispatch import WireGate, stale
-from openskydive.commands import parse_line
+from simmy.config import Config
+from simmy.mcp import build
+from simmy.decide.fake import FakeDecider
+from simmy.providers.fake import FakeProvider
+from simmy.server import Hub
+from simmy.server.session import HEADER, Session
+from simmy.server.dispatch import WireGate, stale
+from simmy.commands import parse_line
 
 # Use a shortcut that triggers the real platform's confirmation rule.
 DELETE = "press shift+delete" if sys.platform == "win32" else "press cmd+delete"
@@ -58,7 +58,7 @@ async def client(mode="dry-run", **create):
                 modes=["dry-run", "background", "drive"],
                 **create,
             )
-            await until(ws, "session.created", brain="openskydive/0.2")
+            await until(ws, "session.created", brain="simmy/0.2")
             await until(ws, "computer.label.updated", label="Listening")
             await ws.send(frame())
             await send(ws, "media.frame.meta", seq=17, display=7)
@@ -85,7 +85,7 @@ def test_streaming_and_audio(monkeypatch):
             await ready.wait()
             yield 'done "ok"'
 
-    monkeypatch.setattr("openskydive.server.session.get_provider", lambda *_: Planner())
+    monkeypatch.setattr("simmy.server.session.get_provider", lambda *_: Planner())
 
     async def run():
         async with client() as (ws, s):
@@ -215,7 +215,7 @@ def test_drive_consent_omitted_from_planner_hints():
 
 def test_stale_replans(monkeypatch):
     planner = FakeProvider(script=["click 2 3\npress space\n", 'done "new"'])
-    monkeypatch.setattr("openskydive.server.session.get_provider", lambda *_: planner)
+    monkeypatch.setattr("simmy.server.session.get_provider", lambda *_: planner)
 
     async def run():
         async with client() as (ws, s):
@@ -287,7 +287,7 @@ def test_brain_rejects_browser_origins_and_bad_handshakes(monkeypatch):
     from websockets.asyncio.client import connect
     from websockets.asyncio.server import serve as listen
     from websockets.exceptions import InvalidStatus, ConnectionClosedError
-    from openskydive import server
+    from simmy import server
 
     async def run():
         ready = asyncio.get_running_loop().create_future()
@@ -324,11 +324,11 @@ def test_http_auth(monkeypatch):
     import httpx
     import secrets
 
-    monkeypatch.delenv("OPENSKYDIVE_MCP_TOKEN", raising=False)
-    with pytest.raises(ValueError, match="OPENSKYDIVE_MCP_TOKEN"):
+    monkeypatch.delenv("SIMMY_MCP_TOKEN", raising=False)
+    with pytest.raises(ValueError, match="SIMMY_MCP_TOKEN"):
         build(http=True).streamable_http_app()
     token = secrets.token_hex(32)
-    monkeypatch.setenv("OPENSKYDIVE_MCP_TOKEN", token)
+    monkeypatch.setenv("SIMMY_MCP_TOKEN", token)
 
     async def run():
         app = build(http=True).streamable_http_app()
@@ -344,7 +344,7 @@ def test_http_auth(monkeypatch):
                 headers=[auth, ("Accept", "application/json, text/event-stream")],
                 json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
             )
-            assert response.status_code == 200 and "openskydive_observe" in response.text
+            assert response.status_code == 200 and "simmy_observe" in response.text
 
     asyncio.run(run())
 
@@ -359,29 +359,29 @@ def test_sdk_tools():
             tool_names = {t.name for t in tools}
             assert len(tools) == 17 and all(t.description and t.inputSchema for t in tools)
             assert {
-                "openskydive_click",
-                "openskydive_move_pointer",
-                "openskydive_drag",
-                "openskydive_type_text",
-                "openskydive_press",
-                "openskydive_scroll",
-                "openskydive_open_app",
-                "openskydive_close_app",
+                "simmy_click",
+                "simmy_move_pointer",
+                "simmy_drag",
+                "simmy_type_text",
+                "simmy_press",
+                "simmy_scroll",
+                "simmy_open_app",
+                "simmy_close_app",
             } <= tool_names
-            run_task_schema = next(t.inputSchema for t in tools if t.name == "openskydive_run_task")
+            run_task_schema = next(t.inputSchema for t in tools if t.name == "simmy_run_task")
             assert run_task_schema["properties"]["check_steps"]["type"] == "boolean"
-            assert (await c.call_tool("openskydive_observe", {})).content[1].mimeType == "image/jpeg"
-            assert (await c.call_tool("openskydive_set_mode", {"mode": "drive"})).isError
+            assert (await c.call_tool("simmy_observe", {})).content[1].mimeType == "image/jpeg"
+            assert (await c.call_tool("simmy_set_mode", {"mode": "drive"})).isError
             q = dict(name="ok", kind="predicate", instructions="Ready?")
-            assert "probability" in (await c.call_tool("openskydive_decide", {"questions": [q]})).content[0].text
-            assert "denied" in (await c.call_tool("openskydive_act", {"lines": ['type "sudo test"']})).content[0].text
-            assert (await c.call_tool("openskydive_act", {"lines": ["click 500 500"]})).isError
-            result = await c.call_tool("openskydive_run_task", {"text": "hello"})
+            assert "probability" in (await c.call_tool("simmy_decide", {"questions": [q]})).content[0].text
+            assert "denied" in (await c.call_tool("simmy_act", {"lines": ['type "sudo test"']})).content[0].text
+            assert (await c.call_tool("simmy_act", {"lines": ["click 500 500"]})).isError
+            result = await c.call_tool("simmy_run_task", {"text": "hello"})
             key = json.loads(result.content[0].text)["task_id"]
             await until(ws, "computer.commands")
-            assert not (await c.call_tool("openskydive_stop", {})).isError
-            assert "stopped" in (await c.call_tool("openskydive_task_status", {"id": key})).content[0].text
-            assert "hello" in (await c.call_tool("openskydive_tasks", {})).content[0].text
+            assert not (await c.call_tool("simmy_stop", {})).isError
+            assert "stopped" in (await c.call_tool("simmy_task_status", {"id": key})).content[0].text
+            assert "hello" in (await c.call_tool("simmy_tasks", {})).content[0].text
 
     asyncio.run(run())
 
@@ -389,9 +389,9 @@ def test_sdk_tools():
 def test_local_observe_uses_capture_settings(monkeypatch):
     from base64 import b64decode
 
-    from openskydive.capture.capturer import Capturer
-    from openskydive.capture.gate import downscale
-    from openskydive.types import DisplayGeometry
+    from simmy.capture.capturer import Capturer
+    from simmy.capture.gate import downscale
+    from simmy.types import DisplayGeometry
 
     screen = Image.new("RGB", (128, 96), "white")
     display = DisplayGeometry(1, 0, 0, 128, 96, 1)
@@ -406,8 +406,8 @@ def test_local_observe_uses_capture_settings(monkeypatch):
         self.capture_once()
         return self
 
-    monkeypatch.setattr("openskydive.capture.displays.pick_display", lambda _: display)
-    monkeypatch.setattr("openskydive.capture.backends.make_backend", lambda *_: Backend())
+    monkeypatch.setattr("simmy.capture.displays.pick_display", lambda _: display)
+    monkeypatch.setattr("simmy.capture.backends.make_backend", lambda *_: Backend())
     monkeypatch.setattr(Capturer, "start", capture_one)
 
     async def run():
@@ -420,7 +420,7 @@ def test_local_observe_uses_capture_settings(monkeypatch):
         )
         session = Session(cfg)
         async with create_connected_server_and_client_session(build(session)) as client:
-            result = await client.call_tool("openskydive_observe", {})
+            result = await client.call_tool("simmy_observe", {})
         assert not result.isError
         with Image.open(BytesIO(b64decode(result.content[1].data))) as image:
             assert image.size == (64, 48)
@@ -433,16 +433,16 @@ def test_local_observe_uses_capture_settings(monkeypatch):
 
 
 def test_fallback_starts_capture_and_simulates(monkeypatch, tmp_path):
-    from openskydive.mcp import Bridge
-    from openskydive.capture.capturer import Capturer
-    from openskydive.types import DisplayGeometry, Frame
+    from simmy.mcp import Bridge
+    from simmy.capture.capturer import Capturer
+    from simmy.types import DisplayGeometry, Frame
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("openskydive.mcp.socket_path", lambda _: "unused")
-    monkeypatch.setattr("openskydive.mcp.load_config", lambda: Config(provider="fake", decider="fake"))
+    monkeypatch.setattr("simmy.mcp.socket_path", lambda _: "unused")
+    monkeypatch.setattr("simmy.mcp.load_config", lambda: Config(provider="fake", decider="fake"))
     display = DisplayGeometry(1, 0, 0, 128, 96, 1)
-    monkeypatch.setattr("openskydive.capture.displays.pick_display", lambda _: display)
-    monkeypatch.setattr("openskydive.capture.backends.make_backend", lambda *_: None)
+    monkeypatch.setattr("simmy.capture.displays.pick_display", lambda _: display)
+    monkeypatch.setattr("simmy.capture.backends.make_backend", lambda *_: None)
 
     def fake_start(self):
         self.ring.push(Frame(frame()[13:], 128, 96, 0, display=display))
@@ -467,7 +467,7 @@ def test_fallback_starts_capture_and_simulates(monkeypatch, tmp_path):
 def test_confirmation_approval_and_task_events(monkeypatch):
     # A background task needs a non-scripted planner (fake: runs in dry-run only),
     # so stand one in under a real-looking spec.
-    monkeypatch.setattr("openskydive.server.session.get_provider", lambda *_: FakeProvider())
+    monkeypatch.setattr("simmy.server.session.get_provider", lambda *_: FakeProvider())
 
     async def run():
         async with client("background") as (ws, s):
@@ -534,7 +534,7 @@ def test_port_probes_do_not_log_handshake_tracebacks(monkeypatch):
     import logging
     from pathlib import Path
     from websockets.asyncio.server import serve as listen
-    from openskydive import server
+    from simmy import server
 
     records: list[logging.LogRecord] = []
 
@@ -624,7 +624,7 @@ def test_push_to_talk_over_the_cap_says_so_and_sends_nothing(monkeypatch):
     used to answer every extra chunk with "Invalid event or busy session".
     Now the rest is dropped quietly, the end says so plainly, and no audio
     leaves the Mac."""
-    from openskydive.audio import stt as stt_mod
+    from simmy.audio import stt as stt_mod
 
     sent = []
     monkeypatch.setattr(stt_mod, "client", lambda *_a, **_k: sent.append(1))  # any request would land here
@@ -640,7 +640,7 @@ def test_push_to_talk_over_the_cap_says_so_and_sends_nothing(monkeypatch):
             await send(ws, "input.audio.end")
             message = (await until(ws, "error", code="audio"))["message"]
             assert message == (
-                "That push to talk ran past 120 s, the most OpenSkydive transcribes at a time. "
+                "That push to talk ran past 120 s, the most Simmy transcribes at a time. "
                 "Nothing was sent. Say it in shorter parts, or type it."
             )
             # The next push to talk works again.

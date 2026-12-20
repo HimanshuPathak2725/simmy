@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+PackageIdentifier: HimanshuPathak2725.Simmy
+PackageVersion: __VERSION__
+InstallerLocale: en-US
+Platform:
+  - Windows.Desktop
+MinimumOSVersion: 10.0.19041.0
+InstallerType: wix
+Scope: user
+InstallModes:
+  - interactive
+  - silent
+  - silentWithProgress
+UpgradeBehavior: install
+Commands:
+  - simmy
+ReleaseDate: __RELEASE_DATE__
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/HimanshuPathak2725/simmy/releases/download/v__VERSION__/Simmy-__VERSION__-x64.msi
+    InstallerSha256: __MSI_SHA256__
+ManifestType: installer
+ManifestVersion: 1.6.0

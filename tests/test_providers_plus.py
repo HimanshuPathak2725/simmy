@@ -13,13 +13,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from openskydive import catalog
-from openskydive.cli import main
-from openskydive.config import Config, load_config
-from openskydive.providers import get_provider
-from openskydive.providers.base import Frame, Message, ProviderError, ToolSpec
-from openskydive.providers.openai_compatible import is_ollama
-from openskydive.providers.vercel import tool_call_line
+from simmy import catalog
+from simmy.cli import main
+from simmy.config import Config, load_config
+from simmy.providers import get_provider
+from simmy.providers.base import Frame, Message, ProviderError, ToolSpec
+from simmy.providers.openai_compatible import is_ollama
+from simmy.providers.vercel import tool_call_line
 
 KEY = "vck_test0000secret0000value0000"
 OR_KEY = "sk-or-v1-test0000secret0000value"
@@ -157,7 +157,7 @@ def tool_call_events(name="click", args='{"x": 120, "y": 340}'):
 
 def vercel_cfg(monkeypatch, server) -> Config:
     monkeypatch.setenv("AI_GATEWAY_API_KEY", KEY)
-    monkeypatch.setenv("OPENSKYDIVE_VERCEL_BASE_URL", server.url + "/v1")
+    monkeypatch.setenv("SIMMY_VERCEL_BASE_URL", server.url + "/v1")
     return Config(gemini_only=False)
 
 
@@ -213,7 +213,7 @@ def test_tool_call_lines_follow_the_declared_argument_order():
 
 
 def test_run_dry_run_with_vercel_against_the_fake_gateway(offline, server, monkeypatch, tmp_path, capsys):
-    """Done check: `openskydive run --provider vercel:<model>` plans in dry run
+    """Done check: `simmy run --provider vercel:<model>` plans in dry run
     through the fake gateway (tool call turn, then a text turn)."""
     from test_voice_local import _fake_capture
 
@@ -225,7 +225,7 @@ def test_run_dry_run_with_vercel_against_the_fake_gateway(offline, server, monke
     )
     server.routes[("POST", "/v1/chat/completions")] = lambda body: sse(*next(turns))
     vercel_cfg(monkeypatch, server)
-    monkeypatch.setattr("openskydive.act.backend.live_backend", lambda: pytest.fail("unexpected live input"))
+    monkeypatch.setattr("simmy.act.backend.live_backend", lambda: pytest.fail("unexpected live input"))
     conf = tmp_path / "c.toml"
     conf.write_text(
         f"gemini_only = false\ndata_dir = {json.dumps(str(tmp_path))}\nruns_dir = {json.dumps(str(tmp_path / 'runs'))}\n"
@@ -310,8 +310,8 @@ VERCEL_BODY = {
 
 
 def catalog_cfg(monkeypatch, server, tmp_path) -> Config:
-    monkeypatch.setenv("OPENSKYDIVE_OPENROUTER_BASE_URL", server.url + "/api/v1")
-    monkeypatch.setenv("OPENSKYDIVE_VERCEL_BASE_URL", server.url + "/v1")
+    monkeypatch.setenv("SIMMY_OPENROUTER_BASE_URL", server.url + "/api/v1")
+    monkeypatch.setenv("SIMMY_VERCEL_BASE_URL", server.url + "/v1")
     server.routes[("GET", "/api/v1/models")] = lambda _: (200, "application/json", json.dumps(OR_BODY).encode())
     server.routes[("GET", "/v1/models")] = lambda _: (200, "application/json", json.dumps(VERCEL_BODY).encode())
     return Config(data_dir=str(tmp_path))
@@ -365,13 +365,13 @@ def test_catalog_cache_fresh_stale_and_offline_fallback(offline, server, monkeyp
 
 
 def test_catalog_with_no_network_and_no_cache_is_a_plain_error(offline, monkeypatch, tmp_path):
-    monkeypatch.setenv("OPENSKYDIVE_OPENROUTER_BASE_URL", "http://127.0.0.1:9/api/v1")  # discard port: refused
+    monkeypatch.setenv("SIMMY_OPENROUTER_BASE_URL", "http://127.0.0.1:9/api/v1")  # discard port: refused
     with pytest.raises(catalog.CatalogError, match="no cached copy"):
         catalog.load("openrouter", Config(data_dir=str(tmp_path)))
 
 
 def test_models_command_lists_only_qualifying_models(offline, server, monkeypatch, tmp_path, capsys):
-    """Done check: `openskydive models --provider openrouter --vision --tools`."""
+    """Done check: `simmy models --provider openrouter --vision --tools`."""
     catalog_cfg(monkeypatch, server, tmp_path)
     conf = tmp_path / "c.toml"
     conf.write_text(f"data_dir = {json.dumps(str(tmp_path))}\n")
@@ -446,7 +446,7 @@ def test_ollama_is_detected_by_spec_or_its_loopback_port():
 
 
 def test_doctor_lists_the_vercel_key_by_name_only(monkeypatch, capsys):
-    from openskydive import cli
+    from simmy import cli
 
     monkeypatch.setenv("AI_GATEWAY_API_KEY", KEY)
     monkeypatch.setattr(cli, "_perm_checks", lambda: [])
@@ -460,7 +460,9 @@ def test_doctor_lists_the_vercel_key_by_name_only(monkeypatch, capsys):
     monkeypatch.setattr(cli, "pointer_check", lambda cfg: ("off", None))
     monkeypatch.setattr(cli, "voice_check", lambda cfg: ("fake", None))
     monkeypatch.setattr(cli, "chatgpt_plan_check", lambda cfg: ("none", None))
-    monkeypatch.setattr(cli, "load_config", lambda *a, **k: Config(provider="vercel:openai/gpt-6-luna", gemini_only=False))
+    monkeypatch.setattr(
+        cli, "load_config", lambda *a, **k: Config(provider="vercel:openai/gpt-6-luna", gemini_only=False)
+    )
     assert main(["doctor"]) == 0
     out = capsys.readouterr().out
     assert "vercel" in out and "found in $AI_GATEWAY_API_KEY" in out and KEY not in out
@@ -468,7 +470,7 @@ def test_doctor_lists_the_vercel_key_by_name_only(monkeypatch, capsys):
 
 
 def test_vercel_key_shape_is_redacted():
-    from openskydive.redact import redact
+    from simmy.redact import redact
 
     assert redact("bad key vck_AbCdEf0123456789xyz here") == "bad key [redacted] here"
 

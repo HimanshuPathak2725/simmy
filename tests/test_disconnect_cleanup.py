@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from websockets.exceptions import ConnectionClosedOK
 
-from openskydive.config import Config
-from openskydive.server.session import Session
+from simmy.config import Config
+from simmy.server.session import Session
 
 
 def test_closing_a_disconnected_session_releases_resources_without_sending():

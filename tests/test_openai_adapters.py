@@ -5,13 +5,13 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 
-from openskydive.decide.base import Question
-from openskydive.decide.jev import JevDecider
-from openskydive.decide.openai_decisions import OpenAIDecisions
-from openskydive.decide.structured import StructuredDecider
-from openskydive.providers.base import Frame, Message, ProviderError, ToolSpec
-from openskydive.providers.openai_realtime import OpenAIRealtime
-from openskydive.providers.openai_responses import OpenAIResponses
+from simmy.decide.base import Question
+from simmy.decide.jev import JevDecider
+from simmy.decide.openai_decisions import OpenAIDecisions
+from simmy.decide.structured import StructuredDecider
+from simmy.providers.base import Frame, Message, ProviderError, ToolSpec
+from simmy.providers.openai_realtime import OpenAIRealtime
+from simmy.providers.openai_responses import OpenAIResponses
 
 FRAME = Frame(b"abc", 2, 1, 0)
 QUESTIONS = [
@@ -27,7 +27,7 @@ def mock_http(handler):
     # Decisions uses the pooled client from providers._http; Jev opens its own.
     with (
         patch("httpx.AsyncClient", return_value=client),
-        patch("openskydive.decide.openai_decisions.client", return_value=client),
+        patch("simmy.decide.openai_decisions.client", return_value=client),
     ):
         yield client
 
@@ -104,9 +104,9 @@ class AdapterTests(IsolatedAsyncioTestCase):
         self.assertEqual(result[0].probability, 0.7)
 
     def test_jev_openrouter_spec_is_opt_in(self):
-        from openskydive.cli import _key_vendor
-        from openskydive.config import Config
-        from openskydive.decide import get_decider
+        from simmy.cli import _key_vendor
+        from simmy.config import Config
+        from simmy.decide import get_decider
 
         cfg = Config(gemini_only=False)
         d = get_decider("jev:openrouter:typesafe/jev-1.14", cfg)
@@ -180,7 +180,7 @@ class AdapterTests(IsolatedAsyncioTestCase):
             '{"type":"response.output_text.delta","delta":"OK"}',
             '{"type":"response.done","response":{"status":"completed"}}',
         ]
-        with patch("openskydive.providers.openai_realtime.connect") as connect:
+        with patch("simmy.providers.openai_realtime.connect") as connect:
             connect.return_value.__aenter__.return_value = ws
             stream = OpenAIRealtime(api_key="test").stream([], images=[FRAME], audio=audio())
             self.assertEqual([x async for x in stream], ["OK"])

@@ -1,9 +1,10 @@
-"""The CI gate's own checks (scripts/ci/gate.py) and the Windows skip list (tests/conftest.py)."""
+"""The CI gate's own checks (scripts/ci/gate.py) and manifest renderer."""
 
 from __future__ import annotations
 
 import ast
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -112,24 +113,47 @@ def load_script(name):
     return mod
 
 
-def test_release_fills_the_cask_version_and_sha256():
-    fill = load_script("fill_cask").fill
-    cask = 'cask "openskydive" do\n  version "0.0.0"\n  sha256 "' + "0" * 64 + '"\nend\n'
-    out = fill(cask, "1.2.3", "ab" * 32)
-    assert '  version "1.2.3"' in out and '  sha256 "' + "ab" * 32 + '"' in out
-    for bad in (("v1.2.3", "ab" * 32), ("1.2.3", "xyz"), ("1.2.3", "AB" * 32)):
+def test_render_manifests_generates_valid_winget_and_scoop(tmp_path):
+    rm = load_script("render_manifests")
+    msi_sha = "a" * 64
+    zip_sha = "b" * 64
+    rc = rm.main(
+        [
+            "--version",
+            "0.2.0",
+            "--msi-sha256",
+            msi_sha,
+            "--zip-sha256",
+            zip_sha,
+            "--release-date",
+            "2026-12-20",
+            "--out-dir",
+            str(tmp_path),
+        ]
+    )
+    assert rc == 0
+    winget_dir = tmp_path / "winget" / "HimanshuPathak2725" / "Simmy" / "0.2.0"
+    installer_yaml = (winget_dir / "HimanshuPathak2725.Simmy.installer.yaml").read_text(encoding="utf-8")
+    assert "PackageVersion: 0.2.0" in installer_yaml
+    assert f"InstallerSha256: {msi_sha.upper()}" in installer_yaml
+    assert "Simmy-0.2.0-x64.msi" in installer_yaml
+    assert "__VERSION__" not in installer_yaml
+
+    scoop = json.loads((tmp_path / "simmy.json").read_text(encoding="utf-8"))
+    assert scoop["version"] == "0.2.0"
+    assert scoop["architecture"]["64bit"]["hash"] == zip_sha
+    assert scoop["architecture"]["64bit"]["url"].endswith("/v0.2.0/Simmy-0.2.0-x64-portable.zip")
+
+
+def test_render_manifests_rejects_bad_inputs(tmp_path):
+    rm = load_script("render_manifests")
+    for bad_args in (
+        ["--version", "v0.2.0", "--msi-sha256", "a" * 64, "--zip-sha256", "b" * 64, "--out-dir", str(tmp_path)],
+        ["--version", "0.2.0", "--msi-sha256", "xyz", "--zip-sha256", "b" * 64, "--out-dir", str(tmp_path)],
+        ["--version", "0.2.0", "--msi-sha256", "a" * 64, "--zip-sha256", "b" * 32, "--out-dir", str(tmp_path)],
+    ):
         with pytest.raises(SystemExit):
-            fill(cask, *bad)
-    with pytest.raises(SystemExit):
-        fill(cask.replace('  version "0.0.0"\n', ""), "1.2.3", "ab" * 32)
-
-
-def test_the_real_cask_can_be_filled():
-    cask = ROOT / "packaging" / "homebrew" / "openskydive.rb"
-    if not cask.is_file():
-        pytest.skip("no cask in this tree (the public export has none)")
-    out = load_script("fill_cask").fill(cask.read_text(), "1.2.3", "cd" * 32)
-    assert 'version "1.2.3"' in out and "0" * 64 not in out
+            rm.main(bad_args)
 
 
 def test_windows_skip_list_names_only_tests_that_exist():

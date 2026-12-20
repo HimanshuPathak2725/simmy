@@ -13,28 +13,28 @@ from contextlib import contextmanager
 import httpx
 import pytest
 
-from openskydive import cli
-from openskydive import config as config_mod
-from openskydive.audio import local_speech
-from openskydive.audio import stt as stt_mod
-from openskydive.audio.stt import FakeSTT, GeminiTranscription, make_stt
-from openskydive.cli import GEMINI_PRIVACY_DISCLOSURE, serve_notes
-from openskydive.config import CWD_CONFIG_UNTRUSTED, Config, load_config
-from openskydive.decide import get_decider
-from openskydive.decide.base import Question
-from openskydive.decide.fake import FakeDecider
-from openskydive.decide.local import LocalDecider
-from openskydive.live import make_backend
-from openskydive.live.fake import FakeLiveBackend
-from openskydive.live.gemini import GeminiLiveBackend
-from openskydive.providers import _http, gemini_computer_use, gemini_live, get_provider
-from openskydive.providers.base import Frame, Message, RateLimitError
-from openskydive.providers.fake import FakeProvider
-from openskydive.providers.gemini import GeminiProvider
-from openskydive.providers.gemini_computer_use import GeminiComputerUseProvider
-from openskydive.providers.gemini_live import GeminiLiveProvider
+from simmy import cli
+from simmy import config as config_mod
+from simmy.audio import local_speech
+from simmy.audio import stt as stt_mod
+from simmy.audio.stt import FakeSTT, GeminiTranscription, make_stt
+from simmy.cli import GEMINI_PRIVACY_DISCLOSURE, serve_notes
+from simmy.config import CWD_CONFIG_UNTRUSTED, Config, load_config
+from simmy.decide import get_decider
+from simmy.decide.base import Question
+from simmy.decide.fake import FakeDecider
+from simmy.decide.local import LocalDecider
+from simmy.live import make_backend
+from simmy.live.fake import FakeLiveBackend
+from simmy.live.gemini import GeminiLiveBackend
+from simmy.providers import _http, gemini_computer_use, gemini_live, get_provider
+from simmy.providers.base import Frame, Message, RateLimitError
+from simmy.providers.fake import FakeProvider
+from simmy.providers.gemini import GeminiProvider
+from simmy.providers.gemini_computer_use import GeminiComputerUseProvider
+from simmy.providers.gemini_live import GeminiLiveProvider
 
-FAKE_GEMINI_KEY = "AIzaSyFakeTestKey0123456789abcdefghijklm"
+FAKE_GEMINI_KEY = "AIza" + "SyFakeTestKey0123456789abcdefghijklm"
 FRAME = Frame(b"\xff\xd8\xff\xd9", 640, 480, 0.0)
 MSGS = [Message("system", "sys"), Message("user", "click the button")]
 
@@ -228,7 +228,7 @@ def test_live_make_backend_allows_gemini_live_and_fake_by_default(monkeypatch: p
 )
 def test_non_google_gemini_base_url_refused_everywhere(bad_url: str, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("GEMINI_API_KEY", FAKE_GEMINI_KEY)
-    monkeypatch.delenv("OPENSKYDIVE_GEMINI_BASE_URL", raising=False)
+    monkeypatch.delenv("SIMMY_GEMINI_BASE_URL", raising=False)
     cfg = Config()
     cfg.base_urls["gemini"] = bad_url
 
@@ -257,7 +257,7 @@ def test_non_google_gemini_base_url_refused_everywhere(bad_url: str, monkeypatch
 
 
 # ---------------------------------------------------------------------------
-# Untrusted ./openskydive.toml cannot weaken gemini_only
+# Untrusted ./simmy.toml cannot weaken gemini_only
 # ---------------------------------------------------------------------------
 
 
@@ -265,11 +265,11 @@ def test_untrusted_cwd_config_cannot_set_gemini_only_false(
     tmp_path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
     assert "gemini_only" in CWD_CONFIG_UNTRUSTED
-    monkeypatch.delenv("OPENSKYDIVE_GEMINI_ONLY", raising=False)
-    monkeypatch.delenv("OPENSKYDIVE_PROVIDER", raising=False)
+    monkeypatch.delenv("SIMMY_GEMINI_ONLY", raising=False)
+    monkeypatch.delenv("SIMMY_PROVIDER", raising=False)
     monkeypatch.setattr(config_mod, "CONFIG_PATHS", [tmp_path / "no-user-config.toml", config_mod.CWD_CONFIG])
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "openskydive.toml").write_text(
+    (tmp_path / "simmy.toml").write_text(
         'gemini_only = false\nprovider = "openai:gpt-6-luna"\nfps = 2.0\n',
         encoding="utf-8",
     )
@@ -280,16 +280,16 @@ def test_untrusted_cwd_config_cannot_set_gemini_only_false(
     assert cfg.fps == 2.0
     err = capsys.readouterr().err
     assert "gemini_only" in err
-    assert "openskydive.toml" in err
+    assert "simmy.toml" in err
 
 
 def test_untrusted_cwd_config_drops_hyphenated_gemini_only(
     tmp_path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
-    monkeypatch.delenv("OPENSKYDIVE_GEMINI_ONLY", raising=False)
+    monkeypatch.delenv("SIMMY_GEMINI_ONLY", raising=False)
     monkeypatch.setattr(config_mod, "CONFIG_PATHS", [tmp_path / "no-user-config.toml", config_mod.CWD_CONFIG])
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "openskydive.toml").write_text("gemini-only = false\n", encoding="utf-8")
+    (tmp_path / "simmy.toml").write_text("gemini-only = false\n", encoding="utf-8")
 
     cfg = load_config()
     assert cfg.gemini_only is True
@@ -304,7 +304,7 @@ def test_untrusted_cwd_config_drops_hyphenated_gemini_only(
 def test_speech_model_install_refused_in_gemini_only_mode(
     tmp_path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
-    monkeypatch.delenv("OPENSKYDIVE_GEMINI_ONLY", raising=False)
+    monkeypatch.delenv("SIMMY_GEMINI_ONLY", raising=False)
     monkeypatch.setattr(config_mod, "CONFIG_PATHS", [tmp_path / "no-user-config.toml", config_mod.CWD_CONFIG])
     monkeypatch.chdir(tmp_path)
 

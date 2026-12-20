@@ -1,0 +1,7 @@
+# Reviewed synthetic secret-scrubbing unit-test fixtures from earlier commits.
+# None of these are real credentials; current tests construct them dynamically.
+3f946ae990127e71b40f7d32b8dc8ceac49028c5:tests/test_simmy_live_steering.py:generic-api-key:1867
+3f946ae990127e71b40f7d32b8dc8ceac49028c5:tests/test_simmy_live_steering.py:github-pat:1943
+3f946ae990127e71b40f7d32b8dc8ceac49028c5:tests/test_simmy_live_steering.py:jwt:1940
+361e7768151169e649f0088c6b5995b497b79f1b:tests/test_simmy_live_steering.py:github-pat:2415
+361e7768151169e649f0088c6b5995b497b79f1b:tests/test_simmy_live_steering.py:jwt:2416

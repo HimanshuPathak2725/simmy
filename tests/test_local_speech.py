@@ -10,7 +10,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from openskydive.audio import local_speech as speech
+from simmy.audio import local_speech as speech
 
 
 def local_model(files=None, *, languages=()):
@@ -55,7 +55,7 @@ class Client:
 def setup_model(monkeypatch, tmp_path, files=None, languages=()):
     model = local_model(files, languages=languages)
     monkeypatch.setattr(speech, "MODELS", {"test:model": model})
-    monkeypatch.setenv("OPENSKYDIVE_MODELS_DIR", str(tmp_path / "models"))
+    monkeypatch.setenv("SIMMY_MODELS_DIR", str(tmp_path / "models"))
     return model
 
 
@@ -76,10 +76,10 @@ def test_local_catalog_and_runtime_readiness(monkeypatch, tmp_path):
 
 
 def test_default_model_location_and_missing_optional_runtime(monkeypatch, tmp_path):
-    monkeypatch.delenv("OPENSKYDIVE_MODELS_DIR", raising=False)
+    monkeypatch.delenv("SIMMY_MODELS_DIR", raising=False)
     monkeypatch.setattr(speech.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(speech.sys, "platform", "darwin")
-    assert speech.models_root() == tmp_path / "Library/Application Support/OpenSkydive/models"
+    assert speech.models_root() == tmp_path / "Library/Application Support/Simmy/models"
     monkeypatch.setattr(
         speech.importlib.metadata,
         "distribution",
@@ -192,10 +192,10 @@ def test_remove_is_idempotent_and_reports_other_errors(monkeypatch, tmp_path):
 
 
 def test_language_prefers_explicit_user_language_then_system_locale(monkeypatch):
-    monkeypatch.setenv("OPENSKYDIVE_SPEECH_LANGUAGE", "de-DE")
+    monkeypatch.setenv("SIMMY_SPEECH_LANGUAGE", "de-DE")
     monkeypatch.setenv("LANG", "fr_FR.UTF-8")
     assert speech.language(("en", "de", "fr")) == "de"
-    monkeypatch.delenv("OPENSKYDIVE_SPEECH_LANGUAGE")
+    monkeypatch.delenv("SIMMY_SPEECH_LANGUAGE")
     monkeypatch.setattr(speech.sys, "platform", "linux")
     assert speech.language(("en", "fr")) == "fr"
     monkeypatch.setattr(speech.sys, "platform", "darwin")
@@ -310,7 +310,7 @@ def test_run_reports_unavailable_model(monkeypatch):
 
 
 def test_cli_speech_model_status_dispatches(monkeypatch, capsys):
-    from openskydive import cli
+    from simmy import cli
 
     monkeypatch.setattr(speech, "python_supported", lambda: True)
     monkeypatch.setattr(speech, "runtime_available", lambda: True)

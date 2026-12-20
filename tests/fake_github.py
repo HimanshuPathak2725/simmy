@@ -23,13 +23,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from openskydive.update import FEED_REPO as REPO  # the one place the feed repo is named
+from simmy.update import FEED_REPO as REPO  # the one place the feed repo is named
 
-MANIFEST = "openskydive-update.json"
+MANIFEST = "simmy-update.json"
 NAMES = {
-    "macos-arm64": "OpenSkydive-macOS.dmg",
-    "windows-x64": "OpenSkydive-windows-x64.msi",
-    "linux-x86_64": "OpenSkydive-linux-x86_64.AppImage",
+    "macos-arm64": "Simmy-macOS.dmg",
+    "windows-x64": "Simmy-windows-x64.msi",
+    "linux-x86_64": "Simmy-linux-x86_64.AppImage",
 }
 
 

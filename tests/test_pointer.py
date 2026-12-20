@@ -12,25 +12,25 @@ from PIL import Image
 
 from ws_test_server import socket_dir, ws_connection, ws_endpoint
 
-from openskydive.act.executor import Executor
-from openskydive.act.quartz import DryRunBackend
-from openskydive.brain import Brain, BrainConfig
-from openskydive.capture.ring import FrameRing
-from openskydive.cli import pointer_check
-from openskydive.clock import SessionClock
-from openskydive.commands import Command, Rejected, parse_line
-from openskydive.config import Config, load_config
-from openskydive.decide.fake import FakeDecider
-from openskydive.point import PointerError, get_pointer, guard_for, pointer_url
-from openskydive.point.dexter import DexterPointer, PointResult, cleartext_remote, probe
-from openskydive.point.gestures import Gesture, Lane, classify
-from openskydive.point.wire import Rect, WireError, decode
-from openskydive.privacy import box_around
-from openskydive.providers.fake import FakeProvider
-from openskydive.safety.gate import SafetyGate
-from openskydive.safety.killswitch import KillSwitch
-from openskydive.server.session import Session
-from openskydive.types import Frame
+from simmy.act.executor import Executor
+from simmy.act.quartz import DryRunBackend
+from simmy.brain import Brain, BrainConfig
+from simmy.capture.ring import FrameRing
+from simmy.cli import pointer_check
+from simmy.clock import SessionClock
+from simmy.commands import Command, Rejected, parse_line
+from simmy.config import Config, load_config
+from simmy.decide.fake import FakeDecider
+from simmy.point import PointerError, get_pointer, guard_for, pointer_url
+from simmy.point.dexter import DexterPointer, PointResult, cleartext_remote, probe
+from simmy.point.gestures import Gesture, Lane, classify
+from simmy.point.wire import Rect, WireError, decode
+from simmy.privacy import box_around
+from simmy.providers.fake import FakeProvider
+from simmy.safety.gate import SafetyGate
+from simmy.safety.killswitch import KillSwitch
+from simmy.server.session import Session
+from simmy.types import Frame
 
 W, H = 400, 300
 APP = (100, 80, 300, 220)  # the target app's window in frame px; black elsewhere
@@ -176,7 +176,7 @@ def test_classify_reads_each_dexter_gesture():
     assert classify(rows(0.2, 0.3, left=(1, 0, 0, 0)), held=True).kind == "release"
 
 
-def test_lane_maps_gestures_to_gated_openskydive_lines():
+def test_lane_maps_gestures_to_gated_simmy_lines():
     cap = Rect(50, 40, 300, 200)
     lane = Lane(cap)
 
@@ -373,8 +373,8 @@ def test_pointer_lines_cannot_nest_a_point():
 def test_background_point_goes_through_session_brain_and_wire_sink(monkeypatch):
     """A point line in background mode: each pointer line gets a cmd id, the
     gate and a computer.commands round trip in background mode; nothing else."""
-    from openskydive.server import Hub
-    from openskydive.server.session import HEADER
+    from simmy.server import Hub
+    from simmy.server.session import HEADER
 
     pointer = ScriptedPointer(["move 150 100", "click 200 150"])
     monkeypatch.setattr(Session, "pointer", lambda self: pointer if self.target_app else None)
@@ -470,8 +470,8 @@ def empty_config(tmp_path):
 
 
 def test_pointer_config_and_url_rules(monkeypatch, empty_config):
-    monkeypatch.setenv("OPENSKYDIVE_POINTER", "dexter")
-    monkeypatch.setenv("OPENSKYDIVE_DEXTER_URL", "ws://127.0.0.1:8770/ws")
+    monkeypatch.setenv("SIMMY_POINTER", "dexter")
+    monkeypatch.setenv("SIMMY_DEXTER_URL", "ws://127.0.0.1:8770/ws")
     cfg = load_config(empty_config)
     assert pointer_url(cfg.pointer, cfg) == "ws://127.0.0.1:8770/ws"
     assert pointer_url("dexter:wss://gpu.example:443/ws", cfg) == "wss://gpu.example:443/ws"
@@ -491,7 +491,7 @@ def test_pointer_config_and_url_rules(monkeypatch, empty_config):
 
 
 def test_url_errors_never_print_a_secret():
-    from openskydive.point.dexter import check_url
+    from simmy.point.dexter import check_url
 
     at = chr(64)
     bad = [
@@ -520,7 +520,7 @@ def test_remote_cleartext_needs_an_explicit_opt_in(monkeypatch, empty_config):
         pointer_url("dexter:ws://10.0.0.5:8765/ws", cfg)
     with pytest.raises(PointerError, match="unencrypted"):
         pointer_url("dexter:ws://gpu.example:8765/ws", cfg)
-    monkeypatch.setenv("OPENSKYDIVE_DEXTER_ALLOW_CLEARTEXT", "1")
+    monkeypatch.setenv("SIMMY_DEXTER_ALLOW_CLEARTEXT", "1")
     cfg = load_config(empty_config)
     assert cfg.dexter_allow_cleartext is True
     assert pointer_url("dexter:ws://10.0.0.5:8765/ws", cfg) == "ws://10.0.0.5:8765/ws"
@@ -530,7 +530,7 @@ def test_doctor_pointer_check():
     line, fix = pointer_check(Config())
     assert line.startswith("off") and fix is None
     line, fix = pointer_check(Config(pointer="dexter"))
-    assert "MISCONFIGURED" in line and "OPENSKYDIVE_DEXTER_URL" in fix
+    assert "MISCONFIGURED" in line and "SIMMY_DEXTER_URL" in fix
 
     async def up(url, key):
         return "model dexter-1-0.8b, 30 Hz, handshake 4 ms"
@@ -560,7 +560,7 @@ def test_probe_handshake_sends_no_frames():
 
 
 def test_mcp_point_tool_quotes_the_instruction():
-    from openskydive.mcp import build
+    from simmy.mcp import build
 
     class Bridge:
         async def call(self, op, **args):
@@ -574,7 +574,7 @@ def test_mcp_point_tool_quotes_the_instruction():
     server = build(bridge)
 
     async def go():
-        return await server.call_tool("openskydive_point", {"instruction": 'Click "Apply" \\ now'})
+        return await server.call_tool("simmy_point", {"instruction": 'Click "Apply" \\ now'})
 
     asyncio.run(go())
     op, args = bridge.last
@@ -584,7 +584,7 @@ def test_mcp_point_tool_quotes_the_instruction():
     assert json.dumps(args)  # plain data over the control channel
 
     async def go_multiline():
-        return await server.call_tool("openskydive_point", {"instruction": "Click Apply\r\non dialog\tnow"})
+        return await server.call_tool("simmy_point", {"instruction": "Click Apply\r\non dialog\tnow"})
 
     asyncio.run(go_multiline())
     op, args = bridge.last
@@ -595,7 +595,7 @@ def test_mcp_point_tool_quotes_the_instruction():
 
 
 def test_mcp_typed_controls_dispatch_validated_command_lines():
-    from openskydive.mcp import build
+    from simmy.mcp import build
 
     class Bridge:
         def __init__(self):
@@ -613,14 +613,14 @@ def test_mcp_typed_controls_dispatch_validated_command_lines():
 
     async def go():
         inputs = [
-            ("openskydive_click", {"x": 12, "y": 34, "button": "right", "count": 2}),
-            ("openskydive_move_pointer", {"x": 1, "y": 2}),
-            ("openskydive_drag", {"x1": 1, "y1": 2, "x2": 3, "y2": 4}),
-            ("openskydive_type_text", {"text": 'hello "there"'}),
-            ("openskydive_press", {"keys": "ctrl+l"}),
-            ("openskydive_scroll", {"x": 4, "y": 5, "dx": 0, "dy": -10}),
-            ("openskydive_open_app", {"name": "Text Editor"}),
-            ("openskydive_close_app", {"name": "Text Editor"}),
+            ("simmy_click", {"x": 12, "y": 34, "button": "right", "count": 2}),
+            ("simmy_move_pointer", {"x": 1, "y": 2}),
+            ("simmy_drag", {"x1": 1, "y1": 2, "x2": 3, "y2": 4}),
+            ("simmy_type_text", {"text": 'hello "there"'}),
+            ("simmy_press", {"keys": "ctrl+l"}),
+            ("simmy_scroll", {"x": 4, "y": 5, "dx": 0, "dy": -10}),
+            ("simmy_open_app", {"name": "Text Editor"}),
+            ("simmy_close_app", {"name": "Text Editor"}),
         ]
         for name, args in inputs:
             await server.call_tool(name, args)

@@ -1,0 +1,59 @@
+<!--
+  Simmy for Windows 11 (x64): 100% PSF-signed pure-Python desktop AI assistant
+  powered by Google Gemini Live (strictly ₹0 Free Tier, zero local AI runtimes,
+  zero unsigned .exe binaries — Smart App Control compatible).
+
+  Built with WiX Toolset 5 by packaging/windows/build-msi.ps1.
+  Per-user install (Scope="perUser") into %LocalAppData%\Programs\Simmy with
+  zero UAC admin elevation required; bin\ is added to the user's PATH.
+  Uninstall removes [INSTALLFOLDER] cleanly without touching
+  %APPDATA%\Simmy\settings.json or %APPDATA%\Simmy\memory.json.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+      Name="Simmy"
+      Manufacturer="Himanshu Pathak"
+      Version="$(var.Version)"
+      UpgradeCode="8CE23E8A-4ACA-422D-93C7-FC73103F1D20"
+      Scope="perUser"
+      Compressed="yes">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Simmy is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="SimmyIcon.ico" SourceFile="$(var.StageDir)\simmy.ico" />
+    <Property Id="ARPPRODUCTICON" Value="SimmyIcon.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://himanshupathak2725.github.io/simmy/" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/HimanshuPathak2725/simmy" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Simmy" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="SimmyPrograms" Name="Simmy" />
+    </StandardDirectory>
+
+    <!-- Everything stage-simmy.ps1 staged: bin\, brain\, simmy-brain.cmd, LICENSE.txt, simmy.ico. -->
+    <ComponentGroup Id="Staged" Directory="INSTALLFOLDER">
+      <Files Include="$(var.StageDir)\**" />
+    </ComponentGroup>
+
+    <Component Id="PathEntry" Directory="INSTALLFOLDER" Guid="5B0D6E43-2C55-4B7A-9E0E-4C1E8F0B9A21">
+      <Environment Id="SimmyPath" Name="PATH" Value="[INSTALLFOLDER]bin" Permanent="no" Part="last" Action="set" System="no" />
+      <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+      <RemoveFolder Id="RemoveProgramsFolder" Directory="ProgramsFolder" On="uninstall" />
+      <RegistryValue Root="HKCU" Key="Software\Simmy" Name="PathEntry" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+    <Component Id="DesktopStartMenuShortcut" Directory="SimmyPrograms" Guid="8CC454D2-0C15-41E5-8DE0-462318F6DEB4">
+      <Shortcut Id="SimmyDesktopShortcut" Name="Simmy" Description="Simmy — Real-Time Windows 11 Desktop AI Assistant (Google Gemini Live)" Target="[INSTALLFOLDER]brain\python\pythonw.exe" Arguments="-I -B -m simmy.win_host" WorkingDirectory="INSTALLFOLDER" Icon="SimmyIcon.ico" />
+      <RemoveFolder Id="RemoveSimmyPrograms" On="uninstall" />
+      <RegistryValue Root="HKCU" Key="Software\Simmy" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <Feature Id="Main" Title="Simmy" Level="1">
+      <ComponentGroupRef Id="Staged" />
+      <ComponentRef Id="PathEntry" />
+      <ComponentRef Id="DesktopStartMenuShortcut" />
+    </Feature>
+  </Package>
+</Wix>

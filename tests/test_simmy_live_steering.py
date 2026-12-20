@@ -13,32 +13,32 @@ from unittest.mock import AsyncMock
 import pytest
 from PIL import Image
 
-from openskydive.audio.stt import voice_stays_local
-from openskydive.commands import Command, parse_line
-from openskydive.config import (
+from simmy.audio.stt import voice_stays_local
+from simmy.commands import Command, parse_line
+from simmy.config import (
     PERMITTED_GEMINI_LIVE_MODELS,
     PERMITTED_GEMINI_PLANNER_MODELS,
     Config,
 )
-from openskydive.decide.local import LocalDecider
-from openskydive.live.agent import (
+from simmy.decide.local import LocalDecider
+from simmy.live.agent import (
     CUSTOM_INSTRUCTIONS_END,
     CUSTOM_INSTRUCTIONS_START,
     LIVE_PROMPT,
     TOOLS,
     LiveAgent,
 )
-from openskydive.live.base import LiveEvent
-from openskydive.live.fake import FakeLiveBackend
-from openskydive.live.gemini import GeminiLiveBackend
-from openskydive.live.resolve import Found, ProviderGrounder, Resolver, match_ax, score_candidate
-from openskydive.providers.base import ProviderError
-from openskydive.providers.fake import FakeProvider
-from openskydive.providers.gemini_live import GeminiLiveSession, LiveSessionConfig, build_setup_message
-from openskydive.server.session import HEADER, Session
-from openskydive.types import Frame, ToolSpec
+from simmy.live.base import LiveEvent
+from simmy.live.fake import FakeLiveBackend
+from simmy.live.gemini import GeminiLiveBackend
+from simmy.live.resolve import Found, ProviderGrounder, Resolver, match_ax, score_candidate
+from simmy.providers.base import ProviderError
+from simmy.providers.fake import FakeProvider
+from simmy.providers.gemini_live import GeminiLiveSession, LiveSessionConfig, build_setup_message
+from simmy.server.session import HEADER, Session
+from simmy.types import Frame, ToolSpec
 
-FAKE_GEMINI_KEY = "AIzaSyFakeLiveTestKey0123456789abcdefghijk"
+FAKE_GEMINI_KEY = "AIza" + "SyFakeLiveTestKey0123456789abcdefghijk"
 
 
 def _jpeg(w: int = 320, h: int = 200, color: str = "white") -> bytes:
@@ -102,7 +102,7 @@ def test_config_grounder_default_and_permitted_gemini_models():
 
 def test_live_prompt_identifies_as_simmy_and_keeps_all_tools():
     assert "Simmy" in LIVE_PROMPT
-    assert "OpenSkydive" in LIVE_PROMPT
+    assert "Simmy" in LIVE_PROMPT
     for typed_tool in (
         "click_element(",
         "type_text(",
@@ -225,17 +225,12 @@ def test_live_agent_send_user_text_interrupts_tools_and_emits_transcript():
             assert sent_texts == ["Actually open Calculator instead"]
 
             user_transcripts = [
-                e["data"]
-                for e in ws.sent
-                if e["type"] == "live.transcript" and e["data"].get("role") == "user"
+                e["data"] for e in ws.sent if e["type"] == "live.transcript" and e["data"].get("role") == "user"
             ]
-            assert any(
-                t["text"] == "Actually open Calculator instead" and t["final"] is True for t in user_transcripts
-            )
+            assert any(t["text"] == "Actually open Calculator instead" and t["final"] is True for t in user_transcripts)
             # Interrupted tool reported "stopped by the user" to the backend before steering text.
             assert any(
-                name == "act" and not res["ok"] and "stopped" in res["error"]
-                for name, res in agent.backend.results
+                name == "act" and not res["ok"] and "stopped" in res["error"] for name, res in agent.backend.results
             )
         finally:
             await s.close()
@@ -302,7 +297,7 @@ def test_session_typed_steering_and_stop_during_live_mode(monkeypatch):
                     await hold.wait()
                     yield 'done "ok"\n'
 
-            monkeypatch.setattr("openskydive.server.session.get_provider", lambda *_: SlowPlanner())
+            monkeypatch.setattr("simmy.server.session.get_provider", lambda *_: SlowPlanner())
             delegated = await agent.tool_task("delegate", "long background job")
             assert delegated["ok"]
             assert s.job is not None and not s.job.done()
@@ -361,7 +356,7 @@ def test_session_typed_steering_during_active_planner_task(monkeypatch):
                 yield 'done "steered"\n'
                 second_turn_done.set()
 
-    monkeypatch.setattr("openskydive.server.session.get_provider", lambda *_: SteerablePlanner())
+    monkeypatch.setattr("simmy.server.session.get_provider", lambda *_: SteerablePlanner())
 
     async def run():
         s, ws = _make_ws_session()
@@ -626,7 +621,7 @@ def test_session_live_agent_stops_and_emits_free_tier_error_on_429(monkeypatch: 
 
         backend.connect = fake_connect  # type: ignore[method-assign]
         backend.close = AsyncMock()  # type: ignore[method-assign]
-        monkeypatch.setattr("openskydive.live.make_backend", lambda *_a, **_k: backend)
+        monkeypatch.setattr("simmy.live.make_backend", lambda *_a, **_k: backend)
 
         await s.live_start("gemini-live:gemini-3.8-live")
         agent = s.live
@@ -656,7 +651,9 @@ def test_session_live_agent_stops_and_emits_free_tier_error_on_429(monkeypatch: 
 
 def test_gemini_38_live_setup_omits_thinking_and_proactive_video_and_sets_blocking_tools():
     tools = [
-        ToolSpec("click_element", "Click a visible element", {"type": "object", "properties": {"target": {"type": "string"}}}),
+        ToolSpec(
+            "click_element", "Click a visible element", {"type": "object", "properties": {"target": {"type": "string"}}}
+        ),
         ToolSpec("type_text", "Type text into a field", {"type": "object", "properties": {"text": {"type": "string"}}}),
     ]
     cfg = LiveSessionConfig(thinking_level="LOW", proactive_video=True, tool_behavior="BLOCKING")
@@ -709,7 +706,7 @@ def test_live_agent_typed_windows_tools_prefer_uia_and_push_frame_before_tool_re
                 "mode": "background",
                 "modes": ["dry-run", "background", "drive", "guide"],
                 "displays": [],
-                "target_app": "openskydive-fixture",
+                "target_app": "simmy-fixture",
             }
         )
         await s.receive(
@@ -1394,7 +1391,16 @@ def test_match_ax_windows_uia_lowercase_roles_and_static_text_penalty():
     win_candidates = [
         {"id": "lbl-search", "role": "text", "title": "Search", "x": 10, "y": 10, "w": 60, "h": 20},
         {"id": "btn-search", "role": "button", "title": "Search", "x": 220, "y": 10, "w": 80, "h": 28},
-        {"id": "addr-field", "role": "field", "title": "Address and search bar", "value": "youtube.com", "x": 40, "y": 48, "w": 400, "h": 28},
+        {
+            "id": "addr-field",
+            "role": "field",
+            "title": "Address and search bar",
+            "value": "youtube.com",
+            "x": 40,
+            "y": 48,
+            "w": 400,
+            "h": 28,
+        },
         {"id": "tab-op", "role": "tab", "title": "One Piece - YouTube", "x": 10, "y": 0, "w": 180, "h": 30},
         {"id": "lnk-signin", "role": "link", "title": "Sign in", "x": 500, "y": 12, "w": 70, "h": 24},
         {"id": "mi-settings", "role": "menuitem", "title": "Settings", "x": 500, "y": 50, "w": 100, "h": 24},
@@ -1459,7 +1465,12 @@ def test_session_ax_query_captures_active_window_name():
                 await asyncio.sleep(0.005)
 
         t1 = asyncio.create_task(
-            reply_with({"app": "Google Chrome", "elements": [{"role": "button", "title": "Reload", "x": 10, "y": 10, "w": 24, "h": 24}]})
+            reply_with(
+                {
+                    "app": "Google Chrome",
+                    "elements": [{"role": "button", "title": "Reload", "x": 10, "y": 10, "w": 24, "h": 24}],
+                }
+            )
         )
         els = await s.ax_query()
         await t1
@@ -1479,15 +1490,40 @@ def test_session_ax_query_captures_active_window_name():
 def test_live_agent_send_user_text_and_voice_activity_push_newest_frame_and_screen_context():
     async def run():
         s, ws = _make_ws_session()
-        await s.create({"mode": "drive", "drive_consent": True, "modes": ["dry-run", "drive"], "capabilities": ["ax.query"], "displays": []})
+        await s.create(
+            {
+                "mode": "drive",
+                "drive_consent": True,
+                "modes": ["dry-run", "drive"],
+                "capabilities": ["ax.query"],
+                "displays": [],
+            }
+        )
 
         async def stub_ax_query():
             s.ax_app = "Google Chrome"
             return [
                 {"role": "tab", "title": "One Piece - YouTube", "x": 10, "y": 0, "w": 180, "h": 28},
-                {"role": "field", "title": "Address and search bar", "value": "youtube.com", "x": 20, "y": 36, "w": 260, "h": 24},
+                {
+                    "role": "field",
+                    "title": "Address and search bar",
+                    "value": "youtube.com",
+                    "x": 20,
+                    "y": 36,
+                    "w": 260,
+                    "h": 24,
+                },
                 {"role": "button", "title": "Search", "x": 280, "y": 36, "w": 30, "h": 24},
-                {"role": "field", "title": "Password", "value": "super-secret", "secure": True, "x": 20, "y": 80, "w": 120, "h": 24},
+                {
+                    "role": "field",
+                    "title": "Password",
+                    "value": "super-secret",
+                    "secure": True,
+                    "x": 20,
+                    "y": 80,
+                    "w": 120,
+                    "h": 24,
+                },
             ]
 
         s.ax_query = stub_ax_query  # type: ignore[method-assign]
@@ -1530,9 +1566,7 @@ def test_live_agent_send_user_text_and_voice_activity_push_newest_frame_and_scre
 
             # UI transcript receives clean user text without internal screen context prefix.
             user_transcripts = [
-                e["data"]["text"]
-                for e in ws.sent
-                if e["type"] == "live.transcript" and e["data"].get("role") == "user"
+                e["data"]["text"] for e in ws.sent if e["type"] == "live.transcript" and e["data"].get("role") == "user"
             ]
             assert user_transcripts[-1] == "play the first video"
 
@@ -1552,7 +1586,15 @@ def test_live_agent_send_user_text_and_voice_activity_push_newest_frame_and_scre
 def test_live_agent_read_screen_elements_and_wait_for_screen_tools():
     async def run():
         s, _ = _make_ws_session()
-        await s.create({"mode": "drive", "drive_consent": True, "modes": ["dry-run", "drive"], "capabilities": ["ax.query"], "displays": []})
+        await s.create(
+            {
+                "mode": "drive",
+                "drive_consent": True,
+                "modes": ["dry-run", "drive"],
+                "capabilities": ["ax.query"],
+                "displays": [],
+            }
+        )
 
         async def stub_ax_query():
             s.ax_app = "YouTube - Google Chrome"
@@ -1561,7 +1603,16 @@ def test_live_agent_read_screen_elements_and_wait_for_screen_tools():
                 {"role": "field", "title": "Search", "value": "One Piece", "x": 40, "y": 40, "w": 180, "h": 24},
                 {"role": "button", "title": "Search", "x": 230, "y": 40, "w": 50, "h": 24},
                 {"role": "link", "title": "One Piece Episode 1100", "x": 40, "y": 90, "w": 200, "h": 30},
-                {"role": "field", "title": "Account Password", "value": "secret123", "is_password": True, "x": 40, "y": 140, "w": 120, "h": 24},
+                {
+                    "role": "field",
+                    "title": "Account Password",
+                    "value": "secret123",
+                    "is_password": True,
+                    "x": 40,
+                    "y": 140,
+                    "w": 120,
+                    "h": 24,
+                },
             ]
 
         s.ax_query = stub_ax_query  # type: ignore[method-assign]
@@ -1650,7 +1701,9 @@ def test_live_agent_drag_and_drop_file_selection_and_edge_resize():
         locations = {
             "report.pdf": Found(40, 50, "report.pdf", "ax", 5.0, target="report.pdf"),
             "Archive folder": Found(240, 140, "Archive folder", "ax", 5.0, target="Archive folder"),
-            "right edge of Notepad": Found(290, 100, "right edge of Notepad", "grounder:gemini", 20.0, target="right edge of Notepad"),
+            "right edge of Notepad": Found(
+                290, 100, "right edge of Notepad", "grounder:gemini", 20.0, target="right edge of Notepad"
+            ),
         }
 
         async def fake_find(target: str, *, wait_s: float = 0.45) -> Found | None:
@@ -1692,7 +1745,7 @@ def test_live_agent_drag_and_drop_file_selection_and_edge_resize():
 
 
 def test_commands_parse_and_reject_beyond_skydive_os_verbs():
-    from openskydive.commands import (
+    from simmy.commands import (
         ARRANGE_LAYOUTS,
         GUIDE_VERBS,
         MEDIA_ACTIONS,
@@ -1781,7 +1834,7 @@ def test_commands_parse_and_reject_beyond_skydive_os_verbs():
 
 
 def test_safety_gate_handles_url_focus_win_arrange_and_media():
-    from openskydive.safety.gate import SafetyGate
+    from simmy.safety.gate import SafetyGate
 
     gate = SafetyGate(decider=None, platform="windows")
 
@@ -1816,7 +1869,7 @@ def test_safety_gate_handles_url_focus_win_arrange_and_media():
 
     # Embedded credentials & cloud metadata SSRF URLs are hard-denied.
     for deny_url in (
-        'url "https://user:pass' + '@' + 'example.com/login"',
+        'url "https://user:pass' + "@" + 'example.com/login"',
         'url "http://169.254.169.254/latest/meta-data/"',
     ):
         v = asyncio.run(check(deny_url))
@@ -1839,7 +1892,7 @@ def test_safety_gate_handles_url_focus_win_arrange_and_media():
 
 def test_tools_win_safe_file_search_and_read_block_secrets_and_binaries(tmp_path):
     import os
-    from openskydive.live import tools_win
+    from simmy.live import tools_win
 
     home = tmp_path / "home"
     docs = home / "Documents"
@@ -1864,7 +1917,7 @@ def test_tools_win_safe_file_search_and_read_block_secrets_and_binaries(tmp_path
 
     # Secret & ignored files that must NEVER appear in search or be readable
     (docs / ".env").write_text("API_KEY=supersecret123456\n", encoding="utf-8")
-    (docs / ".env.local").write_text("SECRET=abc123456789\n", encoding="utf-8")
+    (docs / ".env.local").write_text("SECRET" + "=abc123456789\n", encoding="utf-8")
     (docs / "server.key").write_text("-----BEGIN PRIVATE KEY-----\nabc\n", encoding="utf-8")
     (docs / "cert.pem").write_text("-----BEGIN CERTIFICATE-----\nabc\n", encoding="utf-8")
     (docs / "credentials_notes.json").write_text('{"token":"abc"}', encoding="utf-8")
@@ -1924,7 +1977,7 @@ def test_tools_win_safe_file_search_and_read_block_secrets_and_binaries(tmp_path
 
 
 def test_tools_win_clipboard_redaction_and_system_info():
-    from openskydive.live import tools_win
+    from simmy.live import tools_win
 
     # Normal text passes cleanly and supports max_chars truncation.
     ok = tools_win.sanitize_clipboard_text("Hello Simmy, summarize this paragraph.", max_chars=20)
@@ -1937,10 +1990,16 @@ def test_tools_win_clipboard_redaction_and_system_info():
     for secret_text in (
         FAKE_GEMINI_KEY,
         "sk-proj-abc1234567890defghijk",
-        ".".join(["eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9", "eyJzdWIiOiIxMjM0In0", "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"]),
+        ".".join(
+            [
+                "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+                "eyJzdWIiOiIxMjM0In0",
+                "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+            ]
+        ),
         "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA...",
         "AKIAIOSFODNN7EXAMPLE",
-        "ghp_1234567890abcdefghij1234567890abcdef",
+        "ghp" + "_1234567890abcdefghij1234567890abcdef",
         "Authorization: Bearer supersecrettoken12345",
         "password=MySuperSecretPassword99!",
     ):
@@ -1986,8 +2045,8 @@ def test_tools_win_clipboard_redaction_and_system_info():
 
 
 def test_live_agent_beyond_skydive_os_workspace_clipboard_file_and_media_tools(monkeypatch, tmp_path):
-    from openskydive.live import tools_win
-    from openskydive.live.agent import MUTATING_LIVE_TOOLS
+    from simmy.live import tools_win
+    from simmy.live.agent import MUTATING_LIVE_TOOLS
 
     for mut in ("focus_window", "arrange_window", "open_url", "web_search", "clipboard_write", "media_control"):
         assert mut in MUTATING_LIVE_TOOLS
@@ -2106,9 +2165,9 @@ def test_live_agent_beyond_skydive_os_workspace_clipboard_file_and_media_tools(m
             assert r_arr_bad["ok"] is False
 
             # 4) open_url (valid https + rejects file:// and javascript:)
-            r_url = await invoke("w6", "open_url", {"url": "https://github.com/openskydive"})
+            r_url = await invoke("w6", "open_url", {"url": "https://github.com/simmy"})
             assert r_url["ok"] is True
-            assert dispatched[-1] == 'url "https://github.com/openskydive"'
+            assert dispatched[-1] == 'url "https://github.com/simmy"'
 
             assert (await invoke("w7", "open_url", {"url": "file:///C:/Windows/win.ini"}))["ok"] is False
             assert (await invoke("w8", "open_url", {"url": "javascript:alert(1)"}))["ok"] is False
@@ -2196,7 +2255,7 @@ def test_live_agent_beyond_skydive_os_workspace_clipboard_file_and_media_tools(m
 
 
 def test_drag_path_stroke_parsing_grid_conversion_and_safety_gate():
-    from openskydive.commands import (
+    from simmy.commands import (
         COORD_VERBS,
         GUIDE_VERBS,
         MAX_STROKE_POINTS,
@@ -2208,8 +2267,8 @@ def test_drag_path_stroke_parsing_grid_conversion_and_safety_gate():
         Rejected,
         describe_command,
     )
-    from openskydive.safety.gate import CHECK_VERBS, SafetyGate
-    from openskydive.server.dispatch import target as dispatch_target
+    from simmy.safety.gate import CHECK_VERBS, SafetyGate
+    from simmy.server.dispatch import target as dispatch_target
 
     assert "drag_path" in VERBS
     assert "drag_path" in MUTATING
@@ -2278,7 +2337,7 @@ def test_drag_path_stroke_parsing_grid_conversion_and_safety_gate():
 
 
 def test_live_agent_draw_on_canvas_draws_house_and_blocks_guide_mode():
-    from openskydive.live.agent import MUTATING_LIVE_TOOLS
+    from simmy.live.agent import MUTATING_LIVE_TOOLS
 
     assert "draw_on_canvas" in MUTATING_LIVE_TOOLS
     assert "draw_on_canvas(" in LIVE_PROMPT
@@ -2348,9 +2407,7 @@ def test_live_agent_draw_on_canvas_draws_house_and_blocks_guide_mode():
 
             # 2) Detected large AX canvas element is inset by 8% padding.
             dispatched.clear()
-            ax_elements.append(
-                {"role": "image", "title": "Paint Canvas", "x": 100, "y": 120, "w": 1000, "h": 500}
-            )
+            ax_elements.append({"role": "image", "title": "Paint Canvas", "x": 100, "y": 120, "w": 1000, "h": 500})
             res_ax = await agent.tool_draw_on_canvas(strokes=[[[0, 0], [1000, 1000]]])
             assert res_ax["ok"] is True
             assert res_ax["canvas_box"] == [180, 160, 840, 420]
@@ -2383,8 +2440,8 @@ def test_live_agent_draw_on_canvas_draws_house_and_blocks_guide_mode():
 
 
 def test_tools_win_persistent_memory_roundtrip_secret_blocking_and_prompt_loading(monkeypatch, tmp_path):
-    from openskydive.live import tools_win
-    from openskydive.live.agent import (
+    from simmy.live import tools_win
+    from simmy.live.agent import (
         MEMORY_SECTION_END,
         MEMORY_SECTION_START,
         build_live_prompt,
@@ -2412,8 +2469,17 @@ def test_tools_win_persistent_memory_roundtrip_secret_blocking_and_prompt_loadin
         ("auth_token", "abc123xyz"),
         ("note", FAKE_GEMINI_KEY),
         ("note", "sk-proj-abc1234567890defghijk"),
-        ("note", "ghp_1234567890abcdefghij1234567890abcdef"),
-        ("note", ".".join(["eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9", "eyJzdWIiOiIxMjM0In0", "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"])),
+        ("note", "ghp" + "_1234567890abcdefghij1234567890abcdef"),
+        (
+            "note",
+            ".".join(
+                [
+                    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+                    "eyJzdWIiOiIxMjM0In0",
+                    "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+                ]
+            ),
+        ),
         ("note", "password=SuperSecretValue99"),
     ):
         denied = tools_win.save_memory_fact(bad_key, bad_val)
@@ -2463,7 +2529,7 @@ def test_tools_win_persistent_memory_roundtrip_secret_blocking_and_prompt_loadin
 
 def test_tools_win_web_research_ssrf_blocking_html_stripping_and_search():
     import httpx
-    from openskydive.live import tools_win
+    from simmy.live import tools_win
 
     async def run():
         # 1) SSRF / private / loopback / metadata / embedded credentials / non-HTTP schemes strictly blocked.
@@ -2591,7 +2657,7 @@ def test_tools_win_web_research_ssrf_blocking_html_stripping_and_search():
 
 def test_tools_win_deep_reason_gemini_endpoint_fallback_and_429_stop():
     import httpx
-    from openskydive.live import tools_win
+    from simmy.live import tools_win
 
     official_base = "https://generativelanguage.googleapis.com/v1beta"
 
@@ -2629,7 +2695,9 @@ def test_tools_win_deep_reason_gemini_endpoint_fallback_and_429_stop():
             seen_headers.append(dict(request.headers))
             seen_payloads.append(json.loads(request.content.decode("utf-8")))
             if "gemini-3.8-flash:generateContent" in str(request.url):
-                return httpx.Response(503, json={"error": {"code": 503, "status": "UNAVAILABLE", "message": "Overloaded"}})
+                return httpx.Response(
+                    503, json={"error": {"code": 503, "status": "UNAVAILABLE", "message": "Overloaded"}}
+                )
             return httpx.Response(
                 200,
                 json={
@@ -2651,7 +2719,7 @@ def test_tools_win_deep_reason_gemini_endpoint_fallback_and_429_stop():
             api_key=FAKE_GEMINI_KEY,
             base_url=official_base,
             image_jpeg=_jpeg(160, 100),
-            screen_context="Active window: VS Code | Controls: tab \"test_app.py\"",
+            screen_context='Active window: VS Code | Controls: tab "test_app.py"',
             transport=spy_transport(fallback_handler),
         )
         assert res_fb == {
@@ -2693,7 +2761,13 @@ def test_tools_win_deep_reason_gemini_endpoint_fallback_and_429_stop():
         def rate_limit_handler(request: httpx.Request) -> httpx.Response:
             return httpx.Response(
                 429,
-                json={"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": f"Quota hit for {FAKE_GEMINI_KEY}"}},
+                json={
+                    "error": {
+                        "code": 429,
+                        "status": "RESOURCE_EXHAUSTED",
+                        "message": f"Quota hit for {FAKE_GEMINI_KEY}",
+                    }
+                },
             )
 
         res_429 = await tools_win.deep_reason_gemini(
@@ -2714,8 +2788,8 @@ def test_tools_win_deep_reason_gemini_endpoint_fallback_and_429_stop():
 
 
 def test_live_agent_deep_reason_web_research_and_memory_tools_and_guide_mode(monkeypatch, tmp_path):
-    from openskydive.live import tools_win
-    from openskydive.live.agent import MUTATING_LIVE_TOOLS
+    from simmy.live import tools_win
+    from simmy.live.agent import MUTATING_LIVE_TOOLS
 
     for tool_name in ("deep_reason", "web_research", "remember_fact", "forget_fact"):
         assert tool_name not in MUTATING_LIVE_TOOLS
@@ -2740,7 +2814,14 @@ def test_live_agent_deep_reason_web_research_and_memory_tools_and_guide_mode(mon
             s.ax_app = "Visual Studio Code"
             return [
                 {"role": "tab", "title": "main.py", "x": 10, "y": 4, "w": 120, "h": 24},
-                {"role": "text", "title": "TypeError: NoneType is not subscriptable", "x": 20, "y": 80, "w": 260, "h": 24},
+                {
+                    "role": "text",
+                    "title": "TypeError: NoneType is not subscriptable",
+                    "x": 20,
+                    "y": 80,
+                    "w": 260,
+                    "h": 24,
+                },
             ]
 
         s.ax_query = stub_ax_query  # type: ignore[method-assign]

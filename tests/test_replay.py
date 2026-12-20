@@ -1,7 +1,7 @@
 import json
 import os
 
-from openskydive.cli import main
+from simmy.cli import main
 
 
 def test_replay_selects_latest_app_session_by_modification_time(tmp_path, capsys):

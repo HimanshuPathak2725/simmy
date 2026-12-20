@@ -17,10 +17,10 @@ import asyncio
 
 import pytest
 
-from openskydive.brain.prompt import BACKGROUND_HINT, system_prompt
-from openskydive.providers.fake import FakeProvider
-from openskydive.server.dispatch import CLIPBOARD_NOTICE, MAX_RECOVERIES, RECOVERY_HINTS, recoverable
-from openskydive.server.session import HISTORY_END, HISTORY_START, HISTORY_TTL_S, history_hint
+from simmy.brain.prompt import BACKGROUND_HINT, system_prompt
+from simmy.providers.fake import FakeProvider
+from simmy.server.dispatch import CLIPBOARD_NOTICE, MAX_RECOVERIES, RECOVERY_HINTS, recoverable
+from simmy.server.session import HISTORY_END, HISTORY_START, HISTORY_TTL_S, history_hint
 from test_server import ack, client, send, until
 
 import base64
@@ -28,7 +28,7 @@ from io import BytesIO
 
 from PIL import Image
 
-from openskydive.commands import GUIDE_VERBS, MUTATING, Command, grid_to_frame, parse_line
+from simmy.commands import GUIDE_VERBS, MUTATING, Command, grid_to_frame, parse_line
 
 
 def planner(monkeypatch, turns, seen):
@@ -40,7 +40,7 @@ def planner(monkeypatch, turns, seen):
             for line in turns[min(len(seen), len(turns)) - 1]:
                 yield line + "\n"
 
-    monkeypatch.setattr("openskydive.server.session.get_provider", lambda *_: Planner())
+    monkeypatch.setattr("simmy.server.session.get_provider", lambda *_: Planner())
 
 
 async def refuse(ws, c, error):
@@ -272,7 +272,7 @@ def test_copy_sends_the_region_of_the_frame_as_a_picture(monkeypatch):
             img = Image.open(BytesIO(base64.b64decode(c["image"]["png"])))
             assert img.format == "PNG" and img.size == (50, 40) == (c["image"]["width"], c["image"]["height"])
             await ack(ws, c)
-            # The user's clipboard was replaced: OpenSkydive says so.
+            # The user's clipboard was replaced: Simmy says so.
             assert (await until(ws, "say"))["text"] == CLIPBOARD_NOTICE
             await ack(ws, (await until(ws, "computer.commands"))["cmds"][0])
             await until(ws, "task.updated", state="done")

@@ -4,9 +4,9 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from openskydive.brain import RunResult
-from openskydive.config import Config
-from openskydive.server.session import Session
+from simmy.brain import RunResult
+from simmy.config import Config
+from simmy.server.session import Session
 
 
 def test_asked_is_noted_not_an_error():

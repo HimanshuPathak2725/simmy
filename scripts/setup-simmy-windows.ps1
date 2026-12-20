@@ -1,18 +1,7 @@
 <#
 .SYNOPSIS
-  Reproducible Windows setup for Simmy (built on OpenSkydive): Python 3.11+,
-  minimal .venv (zero local AI runtimes), GEMINI_API_KEY check, doctor, and
-  disk-usage report.
-
-.DESCRIPTION
-  1. Verifies Python 3.11+ (using uv if installed, or py / python).
-  2. Creates .venv (or reuses an existing one unless -RecreateVenv is passed).
-  3. Installs ONLY minimal core dependencies (-e .). Never installs [local-stt],
-     [voice-windows], onnxruntime, onnx-asr, faster-whisper, or numpy.
-  4. Checks whether GEMINI_API_KEY is present in Process, User, or Machine
-     environment variables (never prints its value).
-  5. Runs .venv\Scripts\simmy.exe doctor.
-  6. Reports disk usage of .venv and dist\.
+  Reproducible Windows setup for Simmy: Python 3.11+, minimal .venv (zero local
+  AI runtimes), GEMINI_API_KEY check, doctor, and disk-usage report.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\scripts\setup-simmy-windows.ps1
@@ -28,8 +17,6 @@ Set-StrictMode -Version Latest
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $VenvDir = Join-Path $RepoRoot ".venv"
 $VenvPython = Join-Path $VenvDir "Scripts\python.exe"
-$SimmyExe = Join-Path $VenvDir "Scripts\simmy.exe"
-$DistDir = Join-Path $RepoRoot "dist"
 
 function Test-PythonCandidate {
   param(
@@ -94,7 +81,6 @@ function Resolve-SecretEnvPresence {
   foreach ($Scope in @("User", "Machine")) {
     $Val = [Environment]::GetEnvironmentVariable($Name, $Scope)
     if (-not [string]::IsNullOrWhiteSpace($Val)) {
-      # Load into current process only so simmy doctor can see it; never print value.
       [Environment]::SetEnvironmentVariable($Name, $Val, "Process")
       return $Scope
     }
@@ -104,18 +90,14 @@ function Resolve-SecretEnvPresence {
 
 function Get-FolderDiskUsage {
   param([Parameter(Mandatory = $true)] [string] $Path)
-  if (-not (Test-Path -LiteralPath $Path -PathType Container)) {
-    return $null
-  }
+  if (-not (Test-Path -LiteralPath $Path -PathType Container)) { return $null }
   $Files = @(Get-ChildItem -LiteralPath $Path -Recurse -File -Force -ErrorAction SilentlyContinue)
   $TotalBytes = [int64]0
-  foreach ($File in $Files) {
-    $TotalBytes += $File.Length
-  }
+  foreach ($File in $Files) { $TotalBytes += $File.Length }
   return [PSCustomObject]@{
-    Files   = $Files.Count
-    Bytes   = $TotalBytes
-    SizeMB  = [math]::Round($TotalBytes / 1MB, 2)
+    Files  = $Files.Count
+    Bytes  = $TotalBytes
+    SizeMB = [math]::Round($TotalBytes / 1MB, 2)
   }
 }
 
@@ -165,7 +147,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 Write-Host "  .venv Python: $($VenvVer.ToString().Trim())"
 
-Write-Host "3/5 Installing minimal core dependencies only (-e ., no [local-stt], no [voice-windows])"
+Write-Host "3/5 Installing minimal core dependencies only (-e ., zero local AI runtimes)"
 if ($UvCmd) {
   & $UvCmd.Source pip install --python $VenvPython -e $RepoRoot
   if ($LASTEXITCODE -ne 0) { throw "uv pip install -e . failed" }
@@ -200,9 +182,7 @@ if ($GeminiScope) {
 Write-Host "5/5 Running Simmy doctor"
 Push-Location $RepoRoot
 try {
-  # Run via signed python.exe -m openskydive.cli instead of .venv\Scripts\simmy.exe
-  # so Windows 11 Smart App Control does not block unsigned console-script shims.
-  & $VenvPython -B -m openskydive.cli doctor
+  & $VenvPython -B -m simmy.cli doctor
   if ($LASTEXITCODE -ne 0) {
     throw "simmy doctor exited with code $LASTEXITCODE"
   }
@@ -215,12 +195,7 @@ Write-Host "Disk usage summary:"
 $VenvUsage = Get-FolderDiskUsage -Path $VenvDir
 if ($VenvUsage) {
   Write-Host ("  .venv\ : {0:N2} MB ({1} files)" -f $VenvUsage.SizeMB, $VenvUsage.Files)
-} else {
-  Write-Host "  .venv\ : not present"
 }
-$DistUsage = Get-FolderDiskUsage -Path $DistDir
-if ($DistUsage) {
-  Write-Host ("  dist\  : {0:N2} MB ({1} files)" -f $DistUsage.SizeMB, $DistUsage.Files)
-} else {
-  Write-Host "  dist\  : not created yet (build native Windows binaries into dist\ before running launch-simmy.ps1)"
-}
+Write-Host ""
+Write-Host "Ready! Launch Simmy with:"
+Write-Host "  powershell -ExecutionPolicy Bypass -File .\scripts\launch-simmy.ps1"

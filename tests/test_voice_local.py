@@ -21,8 +21,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from openskydive.audio import write_wav
-from openskydive.audio.stt import (
+from simmy.audio import write_wav
+from simmy.audio.stt import (
     LocalURLError,
     LocalWhisper,
     OpenAITranscription,
@@ -33,11 +33,11 @@ from openskydive.audio.stt import (
     probe_local,
     voice_stays_local,
 )
-from openskydive.brain.prompt import system_prompt
-from openskydive.cli import build_parser, main, serve_notes, voice_check
-from openskydive.config import Config
-from openskydive.decide.local import LocalDecider, risk_level
-from openskydive.decide import base as dq
+from simmy.brain.prompt import system_prompt
+from simmy.cli import build_parser, main, serve_notes, voice_check
+from simmy.config import Config
+from simmy.decide.local import LocalDecider, risk_level
+from simmy.decide import base as dq
 
 SPANISH = "Abre una pestaña nueva."
 
@@ -156,7 +156,7 @@ class FakeWhisper:
 @pytest.fixture
 def whisper(monkeypatch):
     fake = FakeWhisper()
-    monkeypatch.setenv("OPENSKYDIVE_WHISPER_LOCAL_BASE_URL", fake.url)
+    monkeypatch.setenv("SIMMY_WHISPER_LOCAL_BASE_URL", fake.url)
     yield fake
     fake.close()
 
@@ -227,10 +227,10 @@ def test_local_stt_url_must_be_loopback():
 
 
 def test_cleartext_override_never_lets_local_stt_leave_the_mac(monkeypatch):
-    """OPENSKYDIVE_ALLOW_CLEARTEXT_BASE_URL relaxes the general provider URL
+    """SIMMY_ALLOW_CLEARTEXT_BASE_URL relaxes the general provider URL
     check; voice that stays on this Mac keeps its own loopback-only rule."""
-    monkeypatch.setenv("OPENSKYDIVE_ALLOW_CLEARTEXT_BASE_URL", "1")
-    monkeypatch.setenv("OPENSKYDIVE_WHISPER_LOCAL_BASE_URL", "http://192.168.1.20:8178/v1")
+    monkeypatch.setenv("SIMMY_ALLOW_CLEARTEXT_BASE_URL", "1")
+    monkeypatch.setenv("SIMMY_WHISPER_LOCAL_BASE_URL", "http://192.168.1.20:8178/v1")
     cfg = Config(stt="whisper-local", gemini_only=False)
     with pytest.raises(LocalURLError, match="must listen on 127.0.0.1"):
         make_stt(cfg.stt, cfg)
@@ -239,7 +239,7 @@ def test_cleartext_override_never_lets_local_stt_leave_the_mac(monkeypatch):
 
 
 def test_run_with_a_remote_local_stt_url_exits_with_a_plain_message(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENSKYDIVE_WHISPER_LOCAL_BASE_URL", "http://203.0.113.7:8178/v1")
+    monkeypatch.setenv("SIMMY_WHISPER_LOCAL_BASE_URL", "http://203.0.113.7:8178/v1")
     _fake_capture(monkeypatch)
     conf = tmp_path / "c.toml"
     conf.write_text(
@@ -295,7 +295,7 @@ def test_local_transcription_sends_language_and_16k_audio_and_no_key(offline, wh
 def test_local_transcription_refuses_redirects(offline, monkeypatch):
     target = FakeWhisper()
     bounce = FakeWhisper(status=307, location=target.url + "/audio/transcriptions")
-    monkeypatch.setenv("OPENSKYDIVE_WHISPER_LOCAL_BASE_URL", bounce.url)
+    monkeypatch.setenv("SIMMY_WHISPER_LOCAL_BASE_URL", bounce.url)
     try:
         cfg = Config(stt="whisper-local", gemini_only=False)
         with pytest.raises(RuntimeError, match="redirect"):
@@ -310,7 +310,7 @@ def test_local_transcription_says_what_to_do_when_no_server_runs(offline, monkey
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]  # closed again: nothing listens there
-    monkeypatch.setenv("OPENSKYDIVE_WHISPER_LOCAL_BASE_URL", f"http://127.0.0.1:{port}/v1")
+    monkeypatch.setenv("SIMMY_WHISPER_LOCAL_BASE_URL", f"http://127.0.0.1:{port}/v1")
     cfg = Config(stt="whisper-local", gemini_only=False)
     with pytest.raises(RuntimeError, match="no local speech-to-text server answers"):
         asyncio.run(make_stt(cfg.stt, cfg).transcribe(b"\0\0" * 1600, 16000))
@@ -330,7 +330,7 @@ def test_cloud_transcription_gets_the_language_too(monkeypatch):
         urls.append(base_url)
         return httpx.AsyncClient(transport=httpx.MockTransport(handler))
 
-    monkeypatch.setattr("openskydive.audio.stt.client", fake_client)
+    monkeypatch.setattr("simmy.audio.stt.client", fake_client)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-0000000000000000")
     cfg = Config(stt="openai:gpt-4o-mini-transcribe", stt_language="pt-BR", gemini_only=False)
     cfg.stt_language = normalize_language(cfg.stt_language)
@@ -343,7 +343,7 @@ def test_cloud_transcription_gets_the_language_too(monkeypatch):
 
 
 def test_gemini_transcription_names_the_language_in_its_prompt():
-    from openskydive.audio.stt import GeminiTranscription
+    from simmy.audio.stt import GeminiTranscription
 
     es = make_stt("gemini:gemini-3.5-flash-lite", Config(stt_language="es"))
     assert isinstance(es, GeminiTranscription) and es.prompt.startswith("The speaker uses Spanish.")
@@ -369,7 +369,7 @@ def test_doctor_says_whether_the_local_server_answers(offline, whisper):
 
 
 def test_doctor_prints_the_voice_line(offline, whisper, capsys, monkeypatch):
-    import openskydive.cli as cli
+    import simmy.cli as cli
 
     monkeypatch.setattr(cli, "_perm_checks", lambda: [])
     monkeypatch.setattr(cli, "app_selection", lambda: (None, None))
@@ -422,7 +422,7 @@ def test_offline_decider_hears_requests_and_risk_in_other_languages():
 def _fake_capture(monkeypatch):
     from PIL import Image
 
-    from openskydive.types import DisplayGeometry
+    from simmy.types import DisplayGeometry
 
     class Backend:
         name = "test"
@@ -431,19 +431,19 @@ def _fake_capture(monkeypatch):
             return Image.new("RGB", (320, 200), "white")
 
     display = DisplayGeometry(1, 0, 0, 320, 200, 1.0)
-    monkeypatch.setattr("openskydive.capture.backends.make_backend", lambda *a, **k: Backend())
-    monkeypatch.setattr("openskydive.capture.displays.pick_display", lambda *a, **k: display)
-    monkeypatch.setattr("openskydive.capture.displays.cursor_position", lambda: (10.0, 10.0))
+    monkeypatch.setattr("simmy.capture.backends.make_backend", lambda *a, **k: Backend())
+    monkeypatch.setattr("simmy.capture.displays.pick_display", lambda *a, **k: display)
+    monkeypatch.setattr("simmy.capture.displays.cursor_position", lambda: (10.0, 10.0))
 
 
 def test_voice_file_with_whisper_local_runs_offline(offline, whisper, tmp_path, monkeypatch, capsys):
-    """Done check 1: networking to anything but loopback blocked, `openskydive run
+    """Done check 1: networking to anything but loopback blocked, `simmy run
     --voice-file` with the local speech-to-text spec transcribes a `say` WAV."""
     wav = say_wav("Open a new tab", tmp_path / "request.wav")
     whisper.text = "Open a new tab."
     script = tmp_path / "script.txt"
     script.write_text('press cmd+t\ndone "opened a new tab"\n')
-    monkeypatch.setenv("OPENSKYDIVE_FAKE_SCRIPT_FILE", str(script))
+    monkeypatch.setenv("SIMMY_FAKE_SCRIPT_FILE", str(script))
     conf = tmp_path / "c.toml"
     conf.write_text(
         f"gemini_only = false\ndata_dir = {json.dumps(str(tmp_path))}\nruns_dir = {json.dumps(str(tmp_path / 'runs'))}\n"
@@ -483,12 +483,12 @@ def test_spanish_request_drives_a_dry_run_session_through_the_scripted_model(off
     from websockets.asyncio.client import connect
     from websockets.asyncio.server import serve
 
-    from openskydive.audio import read_wav
-    from openskydive.providers.fake import FakeProvider
-    from openskydive.server import Hub
+    from simmy.audio import read_wav
+    from simmy.providers.fake import FakeProvider
+    from simmy.server import Hub
     from PIL import Image
 
-    from openskydive.server.session import HEADER
+    from simmy.server.session import HEADER
 
     async def send(ws, kind, **data):
         await ws.send(json.dumps(dict(type=kind, data=data)))
@@ -502,7 +502,7 @@ def test_spanish_request_drives_a_dry_run_session_through_the_scripted_model(off
     pcm, rate = read_wav(wav)
     assert rate == 24000 and len(pcm) / 2 / rate > 0.8
     planner = FakeProvider("scripted", 'press cmd+t\ndone "abrí una pestaña nueva"\n')
-    monkeypatch.setattr("openskydive.server.session.get_provider", lambda *_: planner)
+    monkeypatch.setattr("simmy.server.session.get_provider", lambda *_: planner)
     hub = Hub(
         Config(provider="fake:scripted", decider="local", stt="whisper-local", stt_language="es", gemini_only=False)
     )
@@ -546,7 +546,7 @@ def test_spanish_request_drives_a_dry_run_session_through_the_scripted_model(off
 
 
 def test_live_mode_is_refused_while_voice_stays_on_the_mac():
-    from openskydive.server.session import Session
+    from simmy.server.session import Session
 
     class WS:
         sent = []
@@ -569,7 +569,7 @@ def test_instant_commands_never_open_live_while_voice_stays_local():
     """Instant commands (no model) run next to the Live refusal: they take
     their own path, never create a live agent, and a live.start on the wire
     after one is still refused."""
-    from openskydive.server.session import Session
+    from simmy.server.session import Session
 
     class WS:
         sent = []
@@ -628,9 +628,9 @@ def test_session_created_reports_whether_voice_stays_local():
     """The app says "your voice stays on this Mac" only when its brain says so."""
     from jsonschema import Draft202012Validator
 
-    from openskydive.server.session import Session
+    from simmy.server.session import Session
 
-    spec = json.loads((Path(__file__).resolve().parents[1] / "protocol" / "openskydive-protocol.v1.json").read_text())
+    spec = json.loads((Path(__file__).resolve().parents[1] / "protocol" / "simmy-protocol.v1.json").read_text())
     validator = Draft202012Validator(spec)
 
     class WS:

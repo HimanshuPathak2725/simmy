@@ -3,14 +3,14 @@ import sys
 
 from PIL import Image
 
-from openskydive.capture.gate import ChangeGate, downscale, encode_jpeg, fit_size
-from openskydive.capture.ring import FrameRing
-from openskydive.commands import parse_line
-from openskydive.decide.fake import FakeDecider
-from openskydive.safety.gate import SafetyGate
-from openskydive.safety.killswitch import KillSwitch
-from openskydive.tasks import TaskStore
-from openskydive.types import Frame
+from simmy.capture.gate import ChangeGate, downscale, encode_jpeg, fit_size
+from simmy.capture.ring import FrameRing
+from simmy.commands import parse_line
+from simmy.decide.fake import FakeDecider
+from simmy.safety.gate import SafetyGate
+from simmy.safety.killswitch import KillSwitch
+from simmy.tasks import TaskStore
+from simmy.types import Frame
 
 
 def run(coro):
@@ -167,8 +167,8 @@ def test_task_store(tmp_path):
 
 
 def test_run_logs_are_owner_only(tmp_path):
-    from openskydive.clock import SessionClock
-    from openskydive.telemetry import Telemetry, read_run
+    from simmy.clock import SessionClock
+    from simmy.telemetry import Telemetry, read_run
 
     t = Telemetry(tmp_path / "runs", SessionClock())
     t.event("x", text="typed secret")

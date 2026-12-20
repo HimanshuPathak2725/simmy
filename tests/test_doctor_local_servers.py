@@ -2,8 +2,8 @@ import asyncio
 
 import httpx
 
-from openskydive.cli import _local_servers
-from openskydive.config import Config
+from simmy.cli import _local_servers
+from simmy.config import Config
 
 
 def test_local_servers_requires_200_openai_json_and_skips_loopback_proxy(monkeypatch):

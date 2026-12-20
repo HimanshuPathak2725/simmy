@@ -10,11 +10,11 @@ import json
 import httpx
 import pytest
 
-from openskydive.config import Config
-from openskydive.providers import _http, get_provider
-from openskydive.providers.base import Message, ProviderError
-from openskydive.redact import MARK, redact
-from openskydive.types import Frame
+from simmy.config import Config
+from simmy.providers import _http, get_provider
+from simmy.providers.base import Message, ProviderError
+from simmy.redact import MARK, redact
+from simmy.types import Frame
 
 OR_KEY = "sk-or-v1-" + "0a" * 16  # synthetic keys, built at runtime
 ODD_KEY = "zz9plural-z-alpha-synthetic-777"  # no known shape: only caught as a configured value

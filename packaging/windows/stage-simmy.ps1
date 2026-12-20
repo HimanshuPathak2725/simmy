@@ -1,0 +1,184 @@
+<#
+.SYNOPSIS
+  Stage a clean, 100% PSF-signed Windows x64 runtime of Simmy into a directory
+  (used by both build-msi.ps1 and build-portable.ps1).
+
+.DESCRIPTION
+  1. Loads pinned PSF-signed embeddable Python 3.13+ URL & SHA-256 from
+     packaging/windows/python-embed.json (or uses explicit -PythonUrl/-PythonSha256).
+  2. Downloads and verifies the embeddable Python archive against its SHA-256.
+  3. Installs ONLY the pinned pure-Python core dependencies from pyproject.toml
+     as binary wheels (--only-binary=:all:) plus the pure-Python `simmy` package.
+     Zero local AI runtimes (onnxruntime, faster-whisper, torch, numpy) and zero
+     unsigned `.exe` binaries are staged.
+  4. Compiles unchecked-hash bytecode with build-machine paths stripped and
+     verifies zero build-path leaks.
+#>
+param(
+  [string] $StageDir = "",
+  [string] $CacheDir = "",
+  [string] $Version = "",
+  [string] $PythonUrl = "",
+  [string] $PythonSha256 = ""
+)
+
+$ErrorActionPreference = "Stop"
+Set-StrictMode -Version Latest
+
+try {
+  [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+} catch {
+  # Managed automatically on modern .NET runtimes.
+}
+
+$Here = $PSScriptRoot
+$Root = (Resolve-Path (Join-Path $Here "..\..")).Path
+$OutDefault = Join-Path $Here "out"
+if ([string]::IsNullOrWhiteSpace($CacheDir)) { $CacheDir = $OutDefault }
+if ([string]::IsNullOrWhiteSpace($StageDir)) { $StageDir = Join-Path $OutDefault "stage" }
+
+$EmbedSpecPath = Join-Path $Here "python-embed.json"
+if ([string]::IsNullOrWhiteSpace($PythonUrl) -or [string]::IsNullOrWhiteSpace($PythonSha256)) {
+  $EmbedSpec = Get-Content -LiteralPath $EmbedSpecPath -Raw | ConvertFrom-Json
+  if ([string]::IsNullOrWhiteSpace($PythonUrl)) { $PythonUrl = [string]$EmbedSpec.url }
+  if ([string]::IsNullOrWhiteSpace($PythonSha256)) { $PythonSha256 = [string]$EmbedSpec.sha256 }
+}
+if ($PythonSha256 -notmatch '^[0-9a-fA-F]{64}$') {
+  throw "Invalid PythonSha256: $PythonSha256"
+}
+
+if ([string]::IsNullOrWhiteSpace($Version)) {
+  $PyProjectRaw = Get-Content -LiteralPath (Join-Path $Root "pyproject.toml") -Raw
+  if ($PyProjectRaw -match '(?m)^version\s*=\s*"(\d+\.\d+\.\d+)"') {
+    $Version = $Matches[1]
+  } else {
+    throw "Could not determine version from pyproject.toml"
+  }
+}
+
+New-Item -ItemType Directory -Force -Path $CacheDir | Out-Null
+if (Test-Path -LiteralPath $StageDir) { Remove-Item -LiteralPath $StageDir -Recurse -Force }
+New-Item -ItemType Directory -Force -Path (Join-Path $StageDir "bin"), (Join-Path $StageDir "brain") | Out-Null
+
+Write-Host "1/3 Verifying PSF-signed embeddable Python archive"
+$IsEmbedZip = $PythonUrl.ToLowerInvariant().EndsWith(".zip")
+$Archive = Join-Path $CacheDir ($(if ($IsEmbedZip) { "python-embed.zip" } else { "python.tar.gz" }))
+$ExpectedSha = $PythonSha256.ToUpperInvariant()
+
+if (-not (Test-Path -LiteralPath $Archive -PathType Leaf) -or ((Get-FileHash -Algorithm SHA256 $Archive).Hash -ne $ExpectedSha)) {
+  $PrevProgress = $ProgressPreference
+  $ProgressPreference = "SilentlyContinue"
+  try {
+    Invoke-WebRequest -Uri $PythonUrl -OutFile $Archive -UseBasicParsing
+  } finally {
+    $ProgressPreference = $PrevProgress
+  }
+}
+$ActualSha = (Get-FileHash -Algorithm SHA256 $Archive).Hash
+if ($ActualSha -ne $ExpectedSha) {
+  throw "Python archive SHA-256 mismatch: got $ActualSha, expected $ExpectedSha"
+}
+
+$PyDir = Join-Path $StageDir "brain\python"
+if ($IsEmbedZip) {
+  New-Item -ItemType Directory -Force -Path $PyDir | Out-Null
+  Expand-Archive -Path $Archive -DestinationPath $PyDir -Force
+  $PthFile = Get-ChildItem -Path $PyDir -Filter "python*._pth" -File | Select-Object -First 1
+  if (-not $PthFile) { throw "Embeddable Python zip missing python*._pth file" }
+  $PthLines = @(Get-Content -LiteralPath $PthFile.FullName | Where-Object { $_ -notmatch '^\s*#\s*import site' -and $_ -notmatch '^\s*Lib\\site-packages\s*$' })
+  $PthLines += "Lib\site-packages"
+  $PthLines += "import site"
+  Set-Content -LiteralPath $PthFile.FullName -Value $PthLines -Encoding ASCII
+  New-Item -ItemType Directory -Force -Path (Join-Path $PyDir "Lib\site-packages") | Out-Null
+} else {
+  tar -xzf $Archive -C (Join-Path $StageDir "brain")
+  if ($LASTEXITCODE -ne 0) { throw "Failed to extract Python archive" }
+}
+
+$Python = Join-Path $PyDir "python.exe"
+$PythonW = Join-Path $PyDir "pythonw.exe"
+foreach ($ReqPy in @($Python, $PythonW)) {
+  if (-not (Test-Path -LiteralPath $ReqPy -PathType Leaf)) {
+    throw "Bundled Python archive is missing $ReqPy"
+  }
+}
+& $Python -I -c "import sys; sys.exit(0 if sys.version_info[:2] >= (3, 11) else 1)"
+if ($LASTEXITCODE -ne 0) { throw "Simmy requires Python 3.11 or newer" }
+
+Write-Host "2/3 Installing pinned core wheels + pure-Python simmy ($Version)"
+$ReqFile = Join-Path $CacheDir "core-requirements.txt"
+$ExtractDepsPy = "import pathlib, sys, tomllib; deps = tomllib.loads(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'))['project']['dependencies']; assert deps; pathlib.Path(sys.argv[2]).write_text('\n'.join(deps) + '\n', encoding='utf-8')"
+& $Python -I -B -c $ExtractDepsPy (Join-Path $Root "pyproject.toml") $ReqFile
+if ($LASTEXITCODE -ne 0) { throw "Failed to extract pinned core dependencies from pyproject.toml" }
+
+$SitePackages = Join-Path $PyDir "Lib\site-packages"
+$PyVer = (& $Python -I -B -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')").Trim()
+$UvCmd = Get-Command -Name "uv" -ErrorAction SilentlyContinue
+if ($UvCmd) {
+  & $UvCmd.Source pip install --target $SitePackages --python-version $PyVer --only-binary :all: -r $ReqFile
+  if ($LASTEXITCODE -ne 0) { throw "uv pip install of core dependencies failed" }
+} else {
+  $HostPy = Get-Command -Name "python" -ErrorAction SilentlyContinue
+  if (-not $HostPy) { throw "Staging embeddable Python requires uv or host python with pip" }
+  & $HostPy.Source -m pip install --disable-pip-version-check --no-cache-dir --no-compile --only-binary=:all: --python-version $PyVer --target $SitePackages -r $ReqFile
+  if ($LASTEXITCODE -ne 0) { throw "pip install of core dependencies failed" }
+}
+
+Copy-Item -Recurse -Force (Join-Path $Root "src\simmy") (Join-Path $SitePackages "simmy")
+$DistInfo = Join-Path $SitePackages "simmy-$Version.dist-info"
+New-Item -ItemType Directory -Force -Path $DistInfo | Out-Null
+Set-Content -LiteralPath (Join-Path $DistInfo "METADATA") -Encoding UTF8 -Value @(
+  "Metadata-Version: 2.1",
+  "Name: simmy",
+  "Version: $Version",
+  "Summary: Simmy — open-source, strictly INR 0, real-time Windows 11 desktop AI assistant powered by Google Gemini Live"
+)
+Set-Content -LiteralPath (Join-Path $DistInfo "INSTALLER") -Encoding ASCII -Value "simmy-installer"
+$BinInSite = Join-Path $SitePackages "bin"
+if (Test-Path -LiteralPath $BinInSite) { Remove-Item -LiteralPath $BinInSite -Recurse -Force }
+
+Write-Host "3/3 Compiling neutral bytecode, staging launchers, and verifying integrity"
+Get-ChildItem -Path $SitePackages -Recurse -Filter "direct_url.json" | Remove-Item -Force
+$ScriptsDir = Join-Path $PyDir "Scripts"
+if (Test-Path -LiteralPath $ScriptsDir) { Remove-Item -LiteralPath $ScriptsDir -Recurse -Force }
+Get-ChildItem -Path $PyDir -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
+
+& $Python -I -B -m compileall -q -f -j 0 --invalidation-mode unchecked-hash -s $PyDir -p "brain\python" (Join-Path $PyDir "Lib")
+if ($LASTEXITCODE -ne 0) { throw "compileall failed" }
+
+& $Python -I -B -c "import simmy, simmy.win_host, simmy.cli, sys; print('staged', simmy.__name__, simmy.__version__, sys.version.split()[0])"
+if ($LASTEXITCODE -ne 0) { throw "Staged simmy package failed import check" }
+
+& $Python -I -B -c "import importlib.util, sys; bad = [m for m in ('onnxruntime', 'onnx_asr', 'faster_whisper', 'ctranslate2', 'numpy', 'torch') if importlib.util.find_spec(m) is not None]; print('forbidden:', bad) if bad else None; sys.exit(1 if bad else 0)"
+if ($LASTEXITCODE -ne 0) { throw "Forbidden local AI runtime packages were staged" }
+
+# Verify ZERO unsigned custom executables exist (only PSF-signed python.exe / pythonw.exe).
+$UnexpectedExes = @(Get-ChildItem -Path $StageDir -Recurse -Filter "*.exe" -File | Where-Object { $_.Name -notin @("python.exe", "pythonw.exe") })
+if ($UnexpectedExes.Count -gt 0) {
+  $Names = ($UnexpectedExes | ForEach-Object { $_.FullName }) -join ", "
+  throw "Unexpected .exe binaries in staged Smart-App-Control-clean bundle: $Names"
+}
+
+$SrcIcon = Join-Path $Root "assets\simmy.ico"
+if (-not (Test-Path -LiteralPath $SrcIcon -PathType Leaf)) {
+  throw "Required application icon is missing: $SrcIcon"
+}
+Copy-Item -LiteralPath $SrcIcon -Destination (Join-Path $StageDir "simmy.ico")
+Copy-Item -LiteralPath (Join-Path $Here "simmy.cmd") -Destination (Join-Path $StageDir "bin\simmy.cmd")
+Copy-Item -LiteralPath (Join-Path $Here "simmy-brain.cmd") -Destination (Join-Path $StageDir "simmy-brain.cmd")
+Copy-Item -LiteralPath (Join-Path $Root "LICENSE") -Destination (Join-Path $StageDir "LICENSE.txt")
+
+# Ensure zero build-machine paths leaked into Simmy's own staged files.
+$Needles = @($Root, $StageDir) | ForEach-Object { $_; $_.Replace('\', '/') } | Select-Object -Unique
+$SitePrefix = $SitePackages + "\"
+$Ours = Get-ChildItem -Path $StageDir -Recurse -File | Where-Object {
+  -not $_.FullName.StartsWith($SitePrefix, [System.StringComparison]::OrdinalIgnoreCase) -or
+  $_.FullName.Substring($SitePrefix.Length) -match '^simmy([\\/]|-)'
+}
+$Hits = $Ours | Select-String -SimpleMatch -Pattern $Needles -List
+if ($Hits) {
+  $Hits | ForEach-Object { Write-Host "build path leak: $($_.Path)" }
+  throw "Build-machine paths left in staged Simmy package"
+}
+
+Write-Host "Staged clean PSF-signed Simmy $Version in $StageDir"

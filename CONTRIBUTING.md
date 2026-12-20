@@ -1,83 +1,43 @@
-# Contributing
+# Contributing to Simmy
 
-Thanks for helping. A few rules keep this project safe to run on people's machines.
+Thanks for helping! A few strict rules keep Simmy lightweight, safe, and free to run on everyday Windows 11 laptops.
 
 ## Setup
 
 ```bash
-uv venv --python 3.12 .venv
+uv venv --python ">=3.11" .venv
 uv pip install --python .venv/bin/python -e ".[dev]"
 .venv/bin/python -m pytest
 ```
 
-### Windows development
-
-From the checkout in PowerShell:
+### Windows Development
 
 ```powershell
-py -3.12 -m venv .venv
+powershell -ExecutionPolicy Bypass -File .\scripts\setup-simmy-windows.ps1
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-Keep Win32 calls behind platform checks. Test event encoding with a fake dispatcher, use synthetic frames, and bind local test servers to loopback only. The Swift app builds on macOS only.
+Keep Win32 `ctypes` calls behind `sys.platform == "win32"` guards so cross-platform unit tests run cleanly on both Windows and Linux.
 
-## The merge gate: `make ci`
+## The Merge Gate (`make ci`)
 
-Nothing merges unless `make ci` passes. CI runs the same targets, one job per
-part, on every pull request (macOS and Linux; Windows runs the same pytest and
-cargo commands). It stops at the first problem:
+CI enforces the same checks on every pull request and push to `main`:
 
-| Part | Target | What it checks |
+| Check | Target | What it verifies |
 | --- | --- | --- |
-| Lint | `make ci-lint` | `ruff check`, `ruff format --check`, `cargo fmt --check`; mypy prints its error count (report only for now) |
-| Schema | `make ci-schema` | the protocol schema is valid, its examples validate, the brain's frames match it |
-| Python | `make ci-python` | every test, with line coverage at or above the floor in the Makefile (macOS) |
-| Rust | `make ci-rust` | `cargo clippy -D warnings` (also for the Windows backends), every client test |
-| Swift | `make ci-swift` | `swift build` and `swift test` (macOS only) |
-| Security | `make ci-security` | gitleaks on the full history; pip-audit on every pin and lock; cargo-deny (advisories, licenses, crates.io only); actionlint, zizmor and the workflow policy; the leak scan |
+| Lint | `make ci-lint` | `ruff check`, `ruff format --check`, and `mypy` report |
+| Schema | `make ci-schema` | `protocol/simmy-protocol.v1.json` validity and brain wire frames |
+| Python tests | `make ci-python` | Full offline `pytest` suite on Ubuntu & Windows |
+| Windows packaging | `windows-package` job | Builds MSI + Portable ZIP with pinned PSF-signed Python and smoke-tests CLI |
+| Security | `make ci-security` | `gitleaks`, `pip-audit` on every exact pin, `actionlint` + `zizmor` + workflow policy, leak scan |
 
-`make fmt` formats Python and Rust and applies the safe lint fixes. The tools
-are pinned and checksum-verified into `.tools/` by `scripts/ci/tools.sh`
-(`make tools`); Rust is the pinned toolchain from rustup (`rustup toolchain
-install 1.98.1 --component clippy,rustfmt` and `rustup target add
-x86_64-pc-windows-msvc --toolchain 1.98.1`).
+## Engineering Rules
 
-Workflow policy (checked by `make ci-workflows`): no `pull_request_target`,
-every action pinned by full commit SHA, a read-only token by default, a
-timeout on every job, no `continue-on-error`. A test that cannot pass on
-Windows yet is skipped by name in `tests/conftest.py` with its reason and
-issue, never the whole job.
-
-
-## Rules
-
-1. **Tests stay offline.** No network, no real screen injection. Use `providers/fake.py`, `decide/fake.py`, `httpx.MockTransport` and synthetic frames.
-2. **Dry-run stays the default.** Anything that injects input must go through `act/executor.py`, the safety gate and the kill switch.
-3. **No vendor SDKs.** Provider adapters use httpx directly and follow `providers/base.py` (`create(model, config)`, set `self.timing`, never put keys in errors).
-4. **No remote telemetry or analytics,** ever. Local JSONL only.
-5. **Pin exact versions** for any new dependency and explain why it is needed.
-6. **No secrets in code, tests, fixtures or git history.**
-
-## Adding a provider
-
-1. Add `src/openskydive/providers/<vendor>.py` with `create(model, config) -> Provider`.
-2. Register the vendor alias in `providers/__init__.py` (`VENDORS`).
-3. Add a key env var default in `config.py` (`DEFAULT_KEY_ENVS`) and a base URL if needed.
-4. Add a mocked streaming test in `tests/test_providers.py`.
-
-## Adding a decider
-
-Implement `decide/base.py`'s `Decider` protocol in `decide/<name>.py` with `create(spec_rest, config)`, register it in `decide/__init__.py`, and test it with a mocked transport.
-
-## Windows and Linux clients
-
-The Windows and Linux clients are Rust, in `clients/` (shared core plus one
-crate per OS); every test runs on any OS with fake backends:
-`make test-clients`. The wire protocol is `protocol/openskydive-protocol.v1.json`;
-change it first, then the brain and the clients (`make test-protocol`). Layout,
-technology choice and the first tasks per OS: `clients/MONOREPO.md`.
-
-## Style
-
-Python 3.11+, type hints, small modules, plain docstrings that say why. Run `make ci` before sending a change.
+1. **Tests stay offline.** No network, no real input injection. Use `providers/fake.py`, `decide/fake.py`, `httpx.MockTransport`, and synthetic frames.
+2. **Gemini Free Tier & zero local AI bloat.** Never bundle local neural weights or heavy runtimes (`onnxruntime`, `faster-whisper`, `torch`, `numpy`).
+3. **100% signed Windows runtime.** Never add unsigned `.exe` binaries to the Windows release payload.
+4. **No remote telemetry or analytics.** Local JSONL logs in `runs/` only.
+5. **Pin exact versions.** Every runtime/dev dependency in `pyproject.toml` must use `name==version`.
+6. **No secrets in code, tests, fixtures, or git history.**
+7. **Workflow security policy:** No `pull_request_target`, every action pinned by full commit SHA, read-only top-level permissions, `timeout-minutes` on every job, no `continue-on-error`.

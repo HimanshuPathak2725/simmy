@@ -3,10 +3,10 @@
 import httpx
 import pytest
 
-from openskydive import cli
-from openskydive import app_readiness
-from openskydive.cli import doctor_fixes, main
-from openskydive.config import Config
+from simmy import cli
+from simmy import app_readiness
+from simmy.cli import doctor_fixes, main
+from simmy.config import Config
 
 ALL_OK = [
     ("Screen Recording", "ok", ""),
@@ -33,13 +33,15 @@ def _clear_keys(monkeypatch):
 
 
 def _doctor(monkeypatch, capsys, tmp_path, provider: str, handler) -> str:
-    """Run `openskydive doctor` end to end with the OS checks stubbed and the local servers mocked."""
+    """Run `simmy doctor` end to end with the OS checks stubbed and the local servers mocked."""
     _clear_keys(monkeypatch)
     # Voice is set up (its default needs this key), so only the planner is checked.
     monkeypatch.setenv("OPENAI_API_KEY", "x")
     monkeypatch.chdir(tmp_path)
-    toml = tmp_path / "openskydive.toml"
-    toml.write_text(f'gemini_only = false\nprovider = "{provider}"\ndecider = "local"\nstt = "openai:gpt-4o-mini-transcribe"\n')
+    toml = tmp_path / "simmy.toml"
+    toml.write_text(
+        f'gemini_only = false\nprovider = "{provider}"\ndecider = "local"\nstt = "openai:gpt-4o-mini-transcribe"\n'
+    )
     real = cli._local_servers
     monkeypatch.setattr(cli, "_local_servers", lambda cfg: real(cfg, transport=httpx.MockTransport(handler)))
     monkeypatch.setattr(cli, "_perm_checks", lambda: ALL_OK)
@@ -92,7 +94,9 @@ def test_doctor_all_good_when_selected_local_provider_lists_models(monkeypatch, 
 
 def test_doctor_fix_names_the_server_and_another_local_one(monkeypatch):
     _clear_keys(monkeypatch)
-    fixes = doctor_fixes(ALL_OK, set(), {"lmstudio"}, Config(provider="ollama:llama3", decider="local", gemini_only=False))
+    fixes = doctor_fixes(
+        ALL_OK, set(), {"lmstudio"}, Config(provider="ollama:llama3", decider="local", gemini_only=False)
+    )
     assert len(fixes) == 1
     assert "Ollama" in fixes[0] and "ollama serve" in fixes[0] and "--provider lmstudio:" in fixes[0]
 

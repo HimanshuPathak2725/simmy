@@ -1,7 +1,7 @@
 import json
 from types import SimpleNamespace
 
-from openskydive.model_benchmarks import record
+from simmy.model_benchmarks import record
 
 
 def result(ok: bool, latency_ms: float, cost_usd: float):

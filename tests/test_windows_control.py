@@ -13,9 +13,9 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from openskydive import server
-from openskydive.config import Config
-from openskydive.mcp import Bridge
+from simmy import server
+from simmy.config import Config
+from simmy.mcp import Bridge
 
 
 async def ask(port, payload):
@@ -68,7 +68,7 @@ def test_bridge_reads_the_endpoint_or_falls_back(tmp_path):
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows-only end to end")
 def test_windows_serve_and_bridge_end_to_end(monkeypatch, tmp_path):
-    import openskydive.mcp as mcp
+    import simmy.mcp as mcp
 
     async def run():
         ready = asyncio.get_running_loop().create_future()

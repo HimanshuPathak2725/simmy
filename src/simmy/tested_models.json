@@ -1,0 +1,8 @@
+{
+  "about": "Models that passed the Simmy benchmark (item 395). simmy models marks them 'tested with Simmy'. Add an id only after it passes the benchmark.",
+  "updated": "2026-12-15",
+  "models": {
+    "openrouter": [],
+    "vercel": []
+  }
+}

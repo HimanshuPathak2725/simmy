@@ -11,8 +11,8 @@ import asyncio
 
 import pytest
 
-from openskydive.decide.base import Question
-from openskydive.decide.structured import StructuredDecider, answers
+from simmy.decide.base import Question
+from simmy.decide.structured import StructuredDecider, answers
 
 Q = Question("done", "predicate", "Is it done?")
 

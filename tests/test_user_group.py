@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from openskydive import user_group
+from simmy import user_group
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX groups only")
 

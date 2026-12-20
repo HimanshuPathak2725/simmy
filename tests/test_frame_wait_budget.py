@@ -1,8 +1,8 @@
 import asyncio
 from types import SimpleNamespace
 
-from openskydive.capture import ring as ring_module
-from openskydive.types import Frame
+from simmy.capture import ring as ring_module
+from simmy.types import Frame
 
 
 def test_frame_wait_uses_the_remaining_deadline_instead_of_a_full_poll(monkeypatch):

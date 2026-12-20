@@ -5,14 +5,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from openskydive import platforms
-from openskydive.act import keys, windows
-from openskydive.act.events import HeldState, plan_events
-from openskydive.brain import prompt
-from openskydive.capture import backends
-from openskydive.commands import parse_line
-from openskydive.decide.fake import FakeDecider
-from openskydive.safety import gate
+from simmy import platforms
+from simmy.act import keys, windows
+from simmy.act.events import HeldState, plan_events
+from simmy.brain import prompt
+from simmy.capture import backends
+from simmy.commands import parse_line
+from simmy.decide.fake import FakeDecider
+from simmy.safety import gate
 
 
 @pytest.fixture(autouse=True)
@@ -94,10 +94,10 @@ def test_cli_dry_run_on_secondary_monitor(monkeypatch, tmp_path, capsys):
     from contextlib import nullcontext
 
     import mss
-    from openskydive import cli
-    from openskydive.act import backend
-    from openskydive.capture import displays
-    from openskydive.types import DisplayGeometry
+    from simmy import cli
+    from simmy.act import backend
+    from simmy.capture import displays
+    from simmy.types import DisplayGeometry
 
     display = DisplayGeometry(2, -1280, -80, 1280, 720, 1, False)
     regions = []
@@ -129,7 +129,7 @@ def test_cli_dry_run_on_secondary_monitor(monkeypatch, tmp_path, capsys):
 
 
 def test_windows_cannot_disable_live_hooks(monkeypatch, capsys):
-    from openskydive import cli
+    from simmy import cli
 
     monkeypatch.setattr(cli, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(cli, "_run_async", lambda *_: pytest.fail("unexpected live input"))

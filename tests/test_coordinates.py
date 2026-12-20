@@ -10,12 +10,12 @@ import asyncio
 
 import pytest
 
-from openskydive.brain import Brain, BrainConfig, system_prompt
-from openskydive.capture.ring import FrameRing
-from openskydive.clock import SessionClock
-from openskydive.act.executor import Executor
-from openskydive.act.quartz import DryRunBackend
-from openskydive.commands import (
+from simmy.brain import Brain, BrainConfig, system_prompt
+from simmy.capture.ring import FrameRing
+from simmy.clock import SessionClock
+from simmy.act.executor import Executor
+from simmy.act.quartz import DryRunBackend
+from simmy.commands import (
     NORM1000,
     PIXELS,
     Command,
@@ -25,13 +25,13 @@ from openskydive.commands import (
     parse_all,
     parse_line,
 )
-from openskydive.config import Config
-from openskydive.decide.fake import FakeDecider
-from openskydive.providers import get_provider
-from openskydive.providers.fake import FakeProvider
-from openskydive.safety.gate import SafetyGate
-from openskydive.safety.killswitch import KillSwitch
-from openskydive.types import Frame
+from simmy.config import Config
+from simmy.decide.fake import FakeDecider
+from simmy.providers import get_provider
+from simmy.providers.fake import FakeProvider
+from simmy.safety.gate import SafetyGate
+from simmy.safety.killswitch import KillSwitch
+from simmy.types import Frame
 
 
 def one(text, w, h, space=NORM1000):
@@ -134,7 +134,7 @@ def test_prompt_names_the_grid_only_for_grid_models():
 
 def test_prompt_uses_menus_by_keyboard_and_its_keys_parse(monkeypatch):
     from types import SimpleNamespace
-    from openskydive import platforms
+    from simmy import platforms
 
     monkeypatch.setattr(platforms, "sys", SimpleNamespace(platform="darwin"))
     for space in (PIXELS, NORM1000):

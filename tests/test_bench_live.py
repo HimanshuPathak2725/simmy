@@ -9,10 +9,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from openskydive import bench_live
-from openskydive.audio import write_wav
-from openskydive.commands import Command, parse_all
-from openskydive.config import Config
+from simmy import bench_live
+from simmy.audio import write_wav
+from simmy.commands import Command, parse_all
+from simmy.config import Config
 
 
 class StubProcess:
@@ -28,9 +28,7 @@ class StubProcess:
 
 
 def make_bench(tmp_path):
-    return bench_live.Bench(
-        Config(), openskydive=tmp_path / "openskydive", fixture=tmp_path / "fixture", out_dir=tmp_path
-    )
+    return bench_live.Bench(Config(), simmy=tmp_path / "simmy", fixture=tmp_path / "fixture", out_dir=tmp_path)
 
 
 def test_calibration_uses_target_crop_only_for_scripts(monkeypatch, tmp_path):
@@ -122,27 +120,27 @@ def test_calibration_requires_fixture_readback_even_after_zero_exit(monkeypatch,
 
 @pytest.mark.parametrize("override", [False, True])
 def test_bench_picks_bundled_native_client_or_override(monkeypatch, tmp_path, override):
-    from openskydive.cli import build_parser
+    from simmy.cli import build_parser
 
     root = tmp_path / "repo"
-    monkeypatch.setattr(bench_live, "__file__", str(root / "src/openskydive/bench_live.py"))
+    monkeypatch.setattr(bench_live, "__file__", str(root / "src/simmy/bench_live.py"))
     build = root / "app/build"
     build.mkdir(parents=True)
     (build / "FixtureApp.app").mkdir()
     # Spelled as one path so the public export renames it with the default.
-    expected = tmp_path / "chosen-client" if override else root / "app/build/openskydive-client"
+    expected = tmp_path / "chosen-client" if override else root / "app/build/simmy-client"
     expected.touch()
     argv = ["bench", "live", "--wav", "synthetic.wav", "--out-dir", str(tmp_path)]
     if override:
-        argv.extend(["--openskydive", str(expected)])
+        argv.extend(["--simmy", str(expected)])
     args = build_parser().parse_args(argv)
     monkeypatch.setattr(bench_live, "read_wav", lambda _path: (b"\x00\x00" * 480, 24000))
 
     class NativeClientSelected(Exception):
         pass
 
-    def bench(_cfg, *, openskydive: Path, fixture, out_dir):
-        assert openskydive == expected
+    def bench(_cfg, *, simmy: Path, fixture, out_dir):
+        assert simmy == expected
         assert fixture == build / "FixtureApp.app"
         raise NativeClientSelected
 
@@ -212,7 +210,7 @@ def test_bench_result_table_formats_empty_and_multiple_modes():
 
 
 def test_live_bench_reports_missing_build_products(tmp_path):
-    args = SimpleNamespace(openskydive=tmp_path / "missing-client", fixture=tmp_path / "missing-fixture", out_dir=None)
+    args = SimpleNamespace(simmy=tmp_path / "missing-client", fixture=tmp_path / "missing-fixture", out_dir=None)
     assert asyncio.run(bench_live.bench_live(args, Config())) == 2
 
 

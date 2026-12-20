@@ -1,15 +1,15 @@
 import asyncio
 
-from openskydive.act.events import HeldState, plan_events, release_all
-from openskydive.act.executor import Executor
-from openskydive.act.interrupt import ESC_KEYCODE, UserInputMonitor
-from openskydive.act.keys import KEY_CODES, MODIFIER_FLAGS, parse_combo
-from openskydive.act.mapping import Mapping
-from openskydive.act.quartz import DryRunBackend
-from openskydive.clock import SessionClock
-from openskydive.commands import parse_line
-from openskydive.safety.killswitch import KillSwitch
-from openskydive.types import DisplayGeometry, Frame
+from simmy.act.events import HeldState, plan_events, release_all
+from simmy.act.executor import Executor
+from simmy.act.interrupt import ESC_KEYCODE, UserInputMonitor
+from simmy.act.keys import KEY_CODES, MODIFIER_FLAGS, parse_combo
+from simmy.act.mapping import Mapping
+from simmy.act.quartz import DryRunBackend
+from simmy.clock import SessionClock
+from simmy.commands import parse_line
+from simmy.safety.killswitch import KillSwitch
+from simmy.types import DisplayGeometry, Frame
 
 RETINA = Mapping(shot_w=1280, shot_h=831, origin_x=0, origin_y=0, width_pt=1512, height_pt=982)
 
@@ -33,7 +33,7 @@ def test_failed_chord_releases_only_posted_keys():
 
 def test_layout_key_up_uses_original_code():
     from types import SimpleNamespace
-    from openskydive.act.quartz import QuartzBackend
+    from simmy.act.quartz import QuartzBackend
 
     backend = QuartzBackend.__new__(QuartzBackend)
     backend.source = None
@@ -51,7 +51,7 @@ def test_layout_key_up_uses_original_code():
 
 
 def test_parse_combo_plus_and_safety():
-    from openskydive.safety.gate import SafetyGate
+    from simmy.safety.gate import SafetyGate
 
     assert parse_combo("+") is None
     assert parse_combo("plus") == ["+"]
@@ -68,7 +68,7 @@ def test_layout_shifted_and_option_punctuation():
 
     import pytest
 
-    from openskydive.act.quartz import QuartzBackend
+    from simmy.act.quartz import QuartzBackend
 
     shift = MODIFIER_FLAGS["shift"]
     option = MODIFIER_FLAGS["option"]

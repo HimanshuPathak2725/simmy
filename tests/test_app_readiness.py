@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from openskydive import app_readiness
+from simmy import app_readiness
 
 
 def snapshot(**changes):
@@ -25,7 +25,7 @@ def snapshot(**changes):
     return data | changes
 
 
-def test_status_path_defaults_to_open_skydive_support_location(tmp_path):
+def test_status_path_defaults_to_simmy_support_location(tmp_path):
     assert app_readiness.status_path(tmp_path) == tmp_path / app_readiness.STATUS_FILE
 
 
@@ -77,7 +77,7 @@ def test_age_handles_recent_old_naive_and_bad_dates():
 def test_report_without_record_prompts_to_open_the_app():
     lines, fixes = app_readiness.report(None)
     assert "no status recorded" in lines[0]
-    assert len(fixes) == 1 and "Open OpenSkydive.app once" in fixes[0]
+    assert len(fixes) == 1 and "Open Simmy.app once" in fixes[0]
 
 
 def test_report_lists_each_missing_readiness_item_and_fix():

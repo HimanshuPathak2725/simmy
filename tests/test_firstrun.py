@@ -11,7 +11,7 @@ import pytest
 
 from ws_test_server import socket_dir, ws_connection
 
-from openskydive.cli import (
+from simmy.cli import (
     app_selection,
     build_parser,
     doctor_fixes,
@@ -21,13 +21,13 @@ from openskydive.cli import (
     selected_key_report,
     serve_notes,
 )
-from openskydive.commands import Command, parse_all, parse_line
-from openskydive.config import Config
-from openskydive.providers import get_provider
-from openskydive.providers.fake import DEMO_SCRIPT
-from openskydive.server import Hub
-from openskydive.server.dispatch import DryRunOnly, WireSink
-from openskydive.server.session import HEADER, Session
+from simmy.commands import Command, parse_all, parse_line
+from simmy.config import Config
+from simmy.providers import get_provider
+from simmy.providers.fake import DEMO_SCRIPT
+from simmy.server import Hub
+from simmy.server.dispatch import DryRunOnly, WireSink
+from simmy.server.session import HEADER, Session
 
 FAKE_OR_KEY = "sk-or-v1-" + "x" * 24  # synthetic, built at runtime
 ALL_OK = [
@@ -89,7 +89,9 @@ def test_doctor_points_to_a_model_you_have_a_key_for(monkeypatch):
 
 def test_doctor_local_server_counts_as_a_model(monkeypatch):
     _clear_keys(monkeypatch)
-    fixes = doctor_fixes(ALL_OK, set(), {"ollama"}, Config(provider="ollama:llama3", decider="local", gemini_only=False))
+    fixes = doctor_fixes(
+        ALL_OK, set(), {"ollama"}, Config(provider="ollama:llama3", decider="local", gemini_only=False)
+    )
     assert fixes == []
 
 
@@ -108,7 +110,9 @@ def test_serve_dictates_with_deepseek_only_when_it_is_the_planner(monkeypatch):
     legacy_stt = "openai:gpt-4o-mini-transcribe"
     cfg = Config(provider="deepseek:deepseek-flash", decider="local", stt=legacy_stt, gemini_only=False)
     assert any("deepseek:asr" in n for n in serve_notes(cfg)) and cfg.stt == "deepseek:asr"
-    other = Config(provider="fake:demo", decider="local", stt=legacy_stt, gemini_only=False)  # voice never goes to a vendor the app did not name
+    other = Config(
+        provider="fake:demo", decider="local", stt=legacy_stt, gemini_only=False
+    )  # voice never goes to a vendor the app did not name
     serve_notes(other)
     assert other.stt == legacy_stt
     monkeypatch.setenv("OPENAI_API_KEY", "x")
@@ -120,11 +124,11 @@ def test_serve_dictates_with_deepseek_only_when_it_is_the_planner(monkeypatch):
 def test_serve_says_where_the_key_came_from(monkeypatch):
     _clear_keys(monkeypatch)
     monkeypatch.setenv("OPENROUTER_API_KEY", FAKE_OR_KEY)
-    monkeypatch.setenv("OPENSKYDIVE_APP_KEYS", "OPENROUTER_API_KEY")
+    monkeypatch.setenv("SIMMY_APP_KEYS", "OPENROUTER_API_KEY")
     notes = serve_notes(Config(provider="openrouter:x/y", decider="local", gemini_only=False))
-    assert notes == ["model openrouter:x/y uses OPENROUTER_API_KEY, from OpenSkydive.app (Keychain)"]
+    assert notes == ["model openrouter:x/y uses OPENROUTER_API_KEY, from Simmy.app (Keychain)"]
     assert not any("sk-or" in n for n in notes)
-    monkeypatch.delenv("OPENSKYDIVE_APP_KEYS")
+    monkeypatch.delenv("SIMMY_APP_KEYS")
     assert serve_notes(Config(provider="openrouter:x/y", decider="local", gemini_only=False))[0].endswith(
         "from this environment"
     )
@@ -132,9 +136,12 @@ def test_serve_says_where_the_key_came_from(monkeypatch):
 
 def test_serve_without_key_says_who_should_supply_it(monkeypatch):
     _clear_keys(monkeypatch)
-    monkeypatch.setenv("OPENSKYDIVE_APP_KEYS", "")  # started by the app, nothing saved
-    assert "not saved in OpenSkydive.app" in serve_notes(Config(provider="openrouter:x/y", decider="local", gemini_only=False))[0]
-    monkeypatch.delenv("OPENSKYDIVE_APP_KEYS")  # started by hand
+    monkeypatch.setenv("SIMMY_APP_KEYS", "")  # started by the app, nothing saved
+    assert (
+        "not saved in Simmy.app"
+        in serve_notes(Config(provider="openrouter:x/y", decider="local", gemini_only=False))[0]
+    )
+    monkeypatch.delenv("SIMMY_APP_KEYS")  # started by hand
     note = serve_notes(Config(provider="openrouter:x/y", decider="local", gemini_only=False))[0]
     assert "export OPENROUTER_API_KEY=" in note and "reach only the brain the app starts" in note
 
@@ -154,14 +161,14 @@ class _Run:
 
 def test_doctor_names_the_selected_model_and_its_key(monkeypatch):
     _clear_keys(monkeypatch)
-    monkeypatch.setenv("OPENSKYDIVE_KEYCHAIN_SERVICE", "ai.openskydive.test")
+    monkeypatch.setenv("SIMMY_KEYCHAIN_SERVICE", "ai.simmy.test")
     run = _Run("OpenRouter", True)
     app = app_selection(run)
     assert app == ("OpenRouter", True)
     keychain_call = run.calls[1]
     assert keychain_call[:2] == ["/usr/bin/security", "find-generic-password"]
     assert "-w" not in keychain_call and "-g" not in keychain_call  # never reads the secret
-    assert keychain_call[keychain_call.index("-s") + 1] == "ai.openskydive.test"
+    assert keychain_call[keychain_call.index("-s") + 1] == "ai.simmy.test"
     lines = selected_key_report(Config(provider="openrouter:x/y"), *app)
     assert lines[0] == "Selected model: openrouter:x/y. Its key OPENROUTER_API_KEY is NOT set in this terminal."
     assert "saved in the Keychain" in lines[1] and "only to the brain the app starts" in lines[1]
@@ -174,7 +181,7 @@ def test_doctor_names_the_selected_model_and_its_key(monkeypatch):
 
     assert selected_key_report(Config(provider="fake:demo"), *app_selection(_Run("Demo", True))) == [
         "Selected model: fake:demo (needs no key)",
-        "OpenSkydive.app uses Demo, which needs no key.",
+        "Simmy.app uses Demo, which needs no key.",
     ]
     assert app_selection(_Run(None, True)) == (None, None)  # app never opened
 
@@ -202,7 +209,7 @@ def test_serve_treats_off_and_none_pointer_as_disabled(monkeypatch, capsys):
     async def fake_serve(*args, **kwargs):
         return None
 
-    monkeypatch.setattr("openskydive.server.serve", fake_serve)
+    monkeypatch.setattr("simmy.server.serve", fake_serve)
     for value in ("off", "none"):
         args = build_parser().parse_args(["serve", "--provider", "fake:demo", "--decider", "local", "--pointer", value])
         assert args.func(args) in (None, 0)
@@ -320,7 +327,7 @@ def test_scripted_sink_refuses_each_line_outside_dry_run():
 def test_serve_explains_a_busy_port_on_any_platform(monkeypatch, capsys):
     import errno
 
-    import openskydive.server as server
+    import simmy.server as server
 
     async def busy(*args, **kwargs):
         raise OSError(errno.EADDRINUSE, "address already in use")
@@ -331,12 +338,12 @@ def test_serve_explains_a_busy_port_on_any_platform(monkeypatch, capsys):
 
 
 def test_serve_does_not_call_an_error_without_errno_a_busy_port(monkeypatch, capsys):
-    """An OSError with no errno, like the refusal of a group-writable ~/.openskydive,
+    """An OSError with no errno, like the refusal of a group-writable ~/.simmy,
     must surface as itself: on Linux and macOS there is no WSAEADDRINUSE to compare with."""
-    import openskydive.server as server
+    import simmy.server as server
 
     async def refuse(*args, **kwargs):
-        raise PermissionError("~/.openskydive must be private (0700)")
+        raise PermissionError("~/.simmy must be private (0700)")
 
     monkeypatch.setattr(server, "serve", refuse)
     with pytest.raises(PermissionError, match="must be private"):

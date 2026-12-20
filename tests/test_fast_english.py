@@ -8,8 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from openskydive.audio.fast_english import FastEnglish
-from openskydive.audio.voice import UnclearSpeech
+from simmy.audio.fast_english import FastEnglish
+from simmy.audio.voice import UnclearSpeech
 
 
 class Samples(list):

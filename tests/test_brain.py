@@ -1,16 +1,16 @@
 import asyncio
 
-from openskydive.act.executor import Executor
-from openskydive.act.quartz import DryRunBackend
-from openskydive.brain import Brain, BrainConfig, timing_table
-from openskydive.capture.ring import FrameRing
-from openskydive.clock import SessionClock
-from openskydive.decide.fake import FakeDecider
-from openskydive.providers.fake import FakeProvider
-from openskydive.safety.gate import SafetyGate
-from openskydive.safety.killswitch import KillSwitch
-from openskydive.telemetry import Telemetry, read_run
-from openskydive.types import DisplayGeometry, Frame
+from simmy.act.executor import Executor
+from simmy.act.quartz import DryRunBackend
+from simmy.brain import Brain, BrainConfig, timing_table
+from simmy.capture.ring import FrameRing
+from simmy.clock import SessionClock
+from simmy.decide.fake import FakeDecider
+from simmy.providers.fake import FakeProvider
+from simmy.safety.gate import SafetyGate
+from simmy.safety.killswitch import KillSwitch
+from simmy.telemetry import Telemetry, read_run
+from simmy.types import DisplayGeometry, Frame
 
 DISPLAY = DisplayGeometry(1, 0, 0, 1512, 982, 2.0)
 
@@ -286,7 +286,7 @@ def test_step_done_timeout_does_not_report_success_or_repeat_an_action():
 
 
 def test_missing_step_done_probability_is_unverified():
-    from openskydive.decide.base import Answer
+    from simmy.decide.base import Answer
 
     class NoProbability(FakeDecider):
         async def decide(self, questions, **kwargs):

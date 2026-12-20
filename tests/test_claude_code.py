@@ -3,10 +3,10 @@ import json
 import sys
 import types
 
-from openskydive.config import Config
-from openskydive.providers import claude_code as cc
-from openskydive.providers import get_provider
-from openskydive.types import Frame, Message
+from simmy.config import Config
+from simmy.providers import claude_code as cc
+from simmy.providers import get_provider
+from simmy.types import Frame, Message
 
 
 def test_child_env_drops_api_keys():
@@ -32,7 +32,7 @@ def test_find_claude_finds_exe_on_windows(tmp_path, monkeypatch):
 
 
 def test_doctor_says_claude_plan_needs_no_key():
-    from openskydive.cli import _key_vendor
+    from simmy.cli import _key_vendor
 
     assert _key_vendor("claudecode:") is None and _key_vendor("claudecode:sonnet") is None
 

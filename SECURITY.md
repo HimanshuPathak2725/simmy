@@ -1,24 +1,25 @@
-# Security
+# Security Policy
 
-Open Skydive can see your screen and, in `--live` mode, control your mouse and keyboard. Treat it like any tool with those powers.
+Simmy can see your screen and control your mouse and keyboard on Windows. Treat it with the same care as any automation tool with desktop access.
 
-## Reporting a vulnerability
+## Reporting a Vulnerability
 
-Please report privately to the maintainers (open a private security advisory on the repository once it is public). Do not open a public issue for vulnerabilities. We aim to reply within 7 days.
+Please report security issues privately via a GitHub Security Advisory on `https://github.com/HimanshuPathak2725/simmy/security/advisories/new`. Do not open a public issue for unpatched vulnerabilities.
 
-## What the project guarantees
+## Security Guarantees
 
-- **Disclosure first.** The app streams the whole screen to the model you pick by default and says so on one screen, accepted once, before any frame is sent; the menu bar shows what is sent and to whom while it runs. Private mode sends one app only. The command line injects nothing unless you pass `--live` and confirm at the prompt.
-- **Kill switch.** Esc twice within 1 s stops the run and releases held keys. Real mouse or keyboard input pauses the agent. `--live` refuses to start if the listen-only input tap cannot be installed.
-- **Confirmation for irreversible actions.** Sending a message or email, deleting, purchases and payments, and entering credentials ask first (the user can turn confirmations off). See the Safety section of the README.
-- **Passwords stay out.** Password and secure text field values are never read or sent.
-- **No remote telemetry.** Timing logs are local JSONL files under `runs/`. Nothing is sent anywhere except the model and decision providers you configure.
-- **No keys on disk.** Keys are read from environment variables at call time. Config files only name the variable. Logs record variable names, never values. Provider error messages are reduced to the error text.
-- **Pinned dependencies.** Exact versions in `pyproject.toml`.
+- **100% Signed Execution:** Release installs run strictly under Python Software Foundation (PSF)-signed embeddable CPython (`pythonw.exe` / `python.exe`) and Microsoft-signed Edge `--app` mode — zero unsigned executables.
+- **Checksum-Verified One-Command Install:** `install.ps1` downloads `SHA256SUMS.txt` from the same GitHub Release and aborts before installing anything if the SHA-256 does not match.
+- **Emergency Kill Switch:** Pressing **Esc twice** within 1 second immediately stops tasks, flushes audio output, clears overlays, and releases held keys and mouse buttons.
+- **Deterministic Local Safety Gate:** Destructive Windows and Unix shell commands are hard-denied locally; irreversible actions (sending, deleting, paying, credentials) require confirmation.
+- **Password Field Exclusion:** UI Automation inspects `IsPassword` before reading values; password fields are never read, cached, or transmitted.
+- **Capture Self-Exclusion:** Simmy marks its floating bar and overlays with `WDA_EXCLUDEFROMCAPTURE`.
+- **No API Keys on Disk or in Logs:** `GEMINI_API_KEY` is read from environment variables at call time, never saved into `%APPDATA%\Simmy\settings.json`, and scrubbed from error strings and logs.
+- **No Remote Telemetry:** Run logs (`runs/*.jsonl`) stay strictly local on your machine.
+- **Pinned & Audited Dependencies:** Every runtime dependency in `pyproject.toml` is pinned to an exact version and audited with `pip-audit` in CI.
 
-## What you should know
+## What You Should Know
 
-- Screenshots of your screen are sent to the model provider you choose, and to the decision provider for risk and verification checks. Use a local server (`ollama:`, `lmstudio:`) if that is not acceptable.
-- `runs/*.jsonl` contains the prompts, typed text and model output. Keep it private.
-- Exclude apps from capture with `--exclude-app <bundle id>` (for example a password manager).
-- Grant Screen Recording, Accessibility and Input Monitoring only to the terminal you run it from.
+- Screenshots, active-app accessibility labels (excluding password fields), prompts, and optional voice audio are sent over HTTPS/WSS to Google (`https://generativelanguage.googleapis.com`). Google may use Gemini API Free Tier data to improve its products; avoid capturing confidential banking, medical, or sensitive windows unless you accept Google's Free Tier terms.
+- Local `runs/*.jsonl` logs record prompts and planned actions — keep `runs/` private.
+- Due to Windows UIPI, global hooks cannot intercept input while an Administrator window has focus; click a normal window first if you need to use `Esc ×2`.

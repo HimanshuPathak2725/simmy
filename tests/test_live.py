@@ -10,17 +10,17 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from PIL import Image
 
-from openskydive.config import Config
-from openskydive.elements import ElementStore
-from openskydive.live import Resolver, make_backend, match_ax
-from openskydive.live.agent import LiveAgent, act_failed, voiced
-from openskydive.live.base import LiveEvent, Usage, resample_pcm16
-from openskydive.live.fake import FakeLiveBackend
-from openskydive.live.gemini import GeminiLiveBackend, usage_from
-from openskydive.live.openai import OpenAIRealtimeBackend
-from openskydive.live.openai import usage_from as oa_usage
-from openskydive.server.session import Session
-from openskydive.types import Frame
+from simmy.config import Config
+from simmy.elements import ElementStore
+from simmy.live import Resolver, make_backend, match_ax
+from simmy.live.agent import LiveAgent, act_failed, voiced
+from simmy.live.base import LiveEvent, Usage, resample_pcm16
+from simmy.live.fake import FakeLiveBackend
+from simmy.live.gemini import GeminiLiveBackend, usage_from
+from simmy.live.openai import OpenAIRealtimeBackend
+from simmy.live.openai import usage_from as oa_usage
+from simmy.server.session import Session
+from simmy.types import Frame
 
 FIXTURE = [
     dict(role="AXStaticText", value="Fixture", x=907, y=526, w=54, h=20),
@@ -93,7 +93,7 @@ class StubGeminiSession:
 
     async def recv_message(self):
         if not self.msgs:
-            from openskydive.providers.base import ProviderError
+            from simmy.providers.base import ProviderError
 
             raise ProviderError("closed")
         return self.msgs.pop(0)
@@ -128,7 +128,7 @@ def test_gemini_events_parsing():
 
 def test_openai_session_update_has_tools_and_vad():
     b = OpenAIRealtimeBackend(api_key="k")
-    from openskydive.live import TOOLS
+    from simmy.live import TOOLS
 
     s = b.session_update("sys", TOOLS)["session"]
     assert {t["name"] for t in s["tools"]} == {
@@ -171,7 +171,7 @@ def test_openai_session_update_has_tools_and_vad():
 
 @pytest.mark.parametrize(("limit", "expected"), [(1, "FFFFF"), (2, "FCFFC"), (3, "FCCFC")])
 def test_openai_crops_keep_a_full_screen_in_context(limit, expected):
-    from openskydive.live.agent import LiveAgent
+    from simmy.live.agent import LiveAgent
 
     # F = full screen, C = crop. Two small changes, a new screen, then a small change.
     screen = Image.new("RGB", (320, 160))
@@ -221,7 +221,7 @@ def test_openai_crops_cannot_outlive_their_screen(monkeypatch):
     cm = AsyncMock()
     first, second = AsyncMock(), AsyncMock()
     cm.__aenter__.side_effect = [first, second]
-    monkeypatch.setattr("openskydive.live.openai.connect", Mock(return_value=cm))
+    monkeypatch.setattr("simmy.live.openai.connect", Mock(return_value=cm))
 
     async def run():
         backend = OpenAIRealtimeBackend(api_key="k")
@@ -263,7 +263,7 @@ def local_session():
 @pytest.mark.parametrize("in_flight", [False, True])
 def test_live_wakes_on_a_matching_table_but_uses_fresh_coordinates(monkeypatch, in_flight):
     # Make polling too late to pass, without relying on sub-250 ms scheduling.
-    monkeypatch.setattr("openskydive.live.resolve.AX_POLL_S", 30)
+    monkeypatch.setattr("simmy.live.resolve.AX_POLL_S", 30)
 
     async def run():
         s, _ = local_session()
@@ -324,7 +324,7 @@ def test_provider_disconnect_releases_live_session_for_restart():
 
 
 def test_live_ignores_unchanged_and_unrelated_tables(monkeypatch):
-    monkeypatch.setattr("openskydive.live.resolve.AX_POLL_S", 30)
+    monkeypatch.setattr("simmy.live.resolve.AX_POLL_S", 30)
 
     async def run():
         store = ElementStore()
@@ -536,7 +536,7 @@ def test_scripted_models_need_dry_run_or_a_declared_target_app():
 
 
 def test_grounder_follows_the_provider_coordinate_space():
-    from openskydive.live.resolve import ProviderGrounder
+    from simmy.live.resolve import ProviderGrounder
 
     class Stub:
         def __init__(self, space, reply):
@@ -591,7 +591,7 @@ def test_act_failed_reads_only_the_trailing_outcome_not_a_quoted_name():
 def test_act_failed_counts_backslashes_before_a_quote():
     # quote() writes a name ending in a backslash as two backslashes and the
     # closing quote: that quote is not escaped, so the name stays one string.
-    from openskydive.commands import quote
+    from simmy.commands import quote
 
     for name in ["Send (ok) \\", "Send (ok)\\\\", "\\", '(ok) \\"']:
         line = f"press #3 (denied: risky element button {quote(name)} (not confirmed))"
@@ -718,7 +718,7 @@ def test_make_backend_specs():
 
 
 def test_realtime_backends_map_http_to_ws_and_skip_ssl(monkeypatch):
-    from openskydive.live.qwen import QwenOmniBackend
+    from simmy.live.qwen import QwenOmniBackend
 
     calls = []
     cm = AsyncMock()
@@ -728,7 +728,7 @@ def test_realtime_backends_map_http_to_ws_and_skip_ssl(monkeypatch):
         calls.append((url, kwargs.get("ssl")))
         return cm
 
-    monkeypatch.setattr("openskydive.live.openai.connect", fake_connect)
+    monkeypatch.setattr("simmy.live.openai.connect", fake_connect)
 
     async def run():
         oa_http = OpenAIRealtimeBackend(api_key="k", base_url="http://127.0.0.1:8080/v1")
@@ -793,7 +793,7 @@ def test_gemini_backend_resamples_audio_to_16khz():
 
 
 def test_live_agent_cancels_inflight_tool_on_tool_cancel():
-    from openskydive.live.agent import LiveAgent
+    from simmy.live.agent import LiveAgent
 
     started = asyncio.Event()
     cancelled = asyncio.Event()
@@ -826,7 +826,7 @@ def test_live_agent_cancels_inflight_tool_on_tool_cancel():
 def test_live_start_missing_key_emits_error_without_dropping_session(monkeypatch):
     import types
 
-    from openskydive.server import Hub
+    from simmy.server import Hub
 
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)

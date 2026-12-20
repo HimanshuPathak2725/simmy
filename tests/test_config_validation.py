@@ -7,11 +7,11 @@ the config file that caused it.
 
 import pytest
 
-from openskydive.config import load_config
+from simmy.config import load_config
 
 
 def write(tmp_path, text: str):
-    path = tmp_path / "openskydive.toml"
+    path = tmp_path / "simmy.toml"
     path.write_text(text, encoding="utf-8")
     return path
 

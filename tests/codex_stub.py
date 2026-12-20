@@ -1,8 +1,8 @@
 """A stand-in for the Codex CLI, for tests only. No model, no network.
 
-Speaks the parts of the CLI OpenSkydive uses: `features list`, `login status`,
+Speaks the parts of the CLI Simmy uses: `features list`, `login status`,
 `mcp list --json`, and `app-server` (JSON-RPC over stdio, one JSON object per
-line). It refuses to run unless OpenSkydive's lockdown is on the wire: shell
+line). It refuses to run unless Simmy's lockdown is on the wire: shell
 disabled on the command line, MCP servers disabled, and every thread
 read-only, never-approve, ephemeral, with exactly one dynamic tool.
 
@@ -124,7 +124,7 @@ def locked_down(p):
         and p.get("approvalPolicy") == "never"
         and p.get("ephemeral") is True
         and len(tools) == 1
-        and tools[0].get("name") == "openskydive_commands"
+        and tools[0].get("name") == "simmy_commands"
         and (p.get("config") or {}).get("web_search") == "disabled"
     )
 
@@ -244,7 +244,7 @@ def serve():
                             "item": {
                                 "type": "dynamicToolCall",
                                 "id": "d1",
-                                "tool": "openskydive_commands",
+                                "tool": "simmy_commands",
                                 "arguments": {"lines": lines},
                                 "status": "inProgress",
                             },
@@ -258,12 +258,12 @@ def serve():
                         "params": {
                             **base,
                             "callId": "call_1",
-                            "tool": "openskydive_commands",
+                            "tool": "simmy_commands",
                             "arguments": {"lines": lines},
                         },
                     }
                 )
-                while True:  # wait for OpenSkydive's answer to the tool call
+                while True:  # wait for Simmy's answer to the tool call
                     reply = read()
                     if reply.get("id") == next_req and "method" not in reply:
                         break

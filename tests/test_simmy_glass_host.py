@@ -11,13 +11,13 @@ import pytest
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from openskydive.config import (
+from simmy.config import (
     Config,
     PERMITTED_GEMINI_LIVE_MODELS,
     PERMITTED_GEMINI_PLANNER_MODELS,
 )
-from openskydive.server import UI_HTML_PATH, create_app
-from openskydive.win_host import (
+from simmy.server import UI_HTML_PATH, create_app
+from simmy.win_host import (
     DEFAULT_SETTINGS,
     SimmyHost,
     describe_action_line,
@@ -134,7 +134,9 @@ def test_settings_save_never_writes_api_keys_or_non_gemini_models(tmp_path: Path
     assert "openai" not in text
 
     # Permitted Gemini models are preserved verbatim; Guide mode is always upgraded to full drive control
-    kept = sanitize_settings({"planner_model": "gemini-3.8-flash", "live_model": "gemini-4-live", "default_mode": "guide"})
+    kept = sanitize_settings(
+        {"planner_model": "gemini-3.8-flash", "live_model": "gemini-4-live", "default_mode": "guide"}
+    )
     assert kept["planner_model"] == "gemini-3.8-flash"
     assert kept["live_model"] == "gemini-4-live"
     assert kept["default_mode"] == "drive"
@@ -179,7 +181,7 @@ def test_parse_retry_seconds_and_rate_limit_detection():
 
 # ------------------------------------------------------------ /ui/ws roundtrip
 def test_ui_ws_bridge_round_trip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr("openskydive.win_host.has_gemini_api_key", lambda: False)
+    monkeypatch.setattr("simmy.win_host.has_gemini_api_key", lambda: False)
     settings_file = tmp_path / "settings.json"
     host = SimmyHost(port=8765, settings=dict(DEFAULT_SETTINGS), settings_file=settings_file)
     client = TestClient(host.app)
@@ -262,7 +264,7 @@ def test_ui_ws_bridge_round_trip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 
 
 def test_compact_default_with_api_key_and_window_controls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr("openskydive.win_host.has_gemini_api_key", lambda: True)
+    monkeypatch.setattr("simmy.win_host.has_gemini_api_key", lambda: True)
     calls: list[tuple[str, tuple]] = []
 
     class FakeNative:
@@ -364,23 +366,23 @@ def test_starlette_v1_session_handshake():
         )
         created = json.loads(ws.receive_text())
         assert created["type"] == "session.created"
-        assert created["data"]["brain"] == "openskydive/0.2"
+        assert created["data"]["brain"] == "simmy/0.2"
         label = json.loads(ws.receive_text())
         assert label["type"] == "computer.label.updated"
         assert label["data"]["label"] == "Listening"
 
 
 def test_signed_msi_shortcut_and_launchers():
-    wxs = (REPO_ROOT / "clients" / "windows" / "packaging" / "OpenSkydive.wxs").read_text(encoding="utf-8")
+    wxs = (REPO_ROOT / "packaging" / "windows" / "Simmy.wxs").read_text(encoding="utf-8")
     assert 'Target="[INSTALLFOLDER]brain\\python\\pythonw.exe"' in wxs
-    assert 'Arguments="-I -B -m openskydive.win_host"' in wxs
+    assert 'Arguments="-I -B -m simmy.win_host"' in wxs
     assert 'WorkingDirectory="INSTALLFOLDER"' in wxs
     assert 'Icon="SimmyIcon.ico"' in wxs
 
-    cmd = (REPO_ROOT / "clients" / "windows" / "packaging" / "simmy.cmd").read_text(encoding="utf-8")
+    cmd = (REPO_ROOT / "packaging" / "windows" / "simmy.cmd").read_text(encoding="utf-8")
     assert "pythonw.exe" in cmd
-    assert "-I -B -m openskydive.win_host" in cmd
+    assert "-I -B -m simmy.win_host" in cmd
 
     ps1 = (REPO_ROOT / "scripts" / "launch-simmy.ps1").read_text(encoding="utf-8")
     assert "pythonw.exe" in ps1
-    assert "openskydive.win_host" in ps1
+    assert "simmy.win_host" in ps1
