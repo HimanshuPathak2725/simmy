@@ -67,31 +67,32 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: release-windows
-          path: assets
-      - name: Render WinGet and Scoop manifests
+          path: release-assets
+      - name: Render WinGet 1.28.0 and Scoop manifests
         env:
           TAG: ${{ github.ref_name }}
         run: |
           version="${TAG#v}"
-          msi_sha="$(sha256sum "assets/Simmy-${version}-x64.msi" | cut -d' ' -f1)"
-          zip_sha="$(sha256sum "assets/Simmy-${version}-x64-portable.zip" | cut -d' ' -f1)"
+          msi_sha="$(sha256sum "release-assets/Simmy-${version}-x64.msi" | cut -d' ' -f1)"
+          zip_sha="$(sha256sum "release-assets/Simmy-${version}-x64-portable.zip" | cut -d' ' -f1)"
           python3 scripts/ci/render_manifests.py \
             --version "$version" \
             --msi-sha256 "$msi_sha" \
             --zip-sha256 "$zip_sha" \
+            --msi-path "release-assets/Simmy-${version}-x64.msi" \
             --out-dir rendered
-          cp rendered/simmy.json "assets/simmy-scoop.json"
-          (cd rendered/winget && zip -qr "../../assets/Simmy-${version}-winget-manifests.zip" .)
+          cp rendered/simmy.json "release-assets/simmy-scoop.json"
+          (cd rendered/winget && zip -qr "../../release-assets/Simmy-${version}-winget-manifests.zip" .)
       - name: SBOM (SPDX from GitHub dependency graph or pinned pyproject.toml)
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          if gh api "repos/$GITHUB_REPOSITORY/dependency-graph/sbom" --jq .sbom > assets/simmy-sbom.spdx.json 2>/dev/null && [ -s assets/simmy-sbom.spdx.json ]; then
+          if gh api "repos/$GITHUB_REPOSITORY/dependency-graph/sbom" --jq .sbom > release-assets/simmy-sbom.spdx.json 2>/dev/null && [ -s release-assets/simmy-sbom.spdx.json ]; then
             echo "Exported SPDX SBOM from GitHub dependency graph."
           else
-            rm -f assets/simmy-sbom.spdx.json
-            python3 - "$TAG" "assets/simmy-sbom.spdx.json" <<'PY'
+            rm -f release-assets/simmy-sbom.spdx.json
+            python3 - "$TAG" "release-assets/simmy-sbom.spdx.json" <<'PY'
           import datetime as dt, json, pathlib, sys, tomllib
           tag, out_path = sys.argv[1], pathlib.Path(sys.argv[2])
           data = tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf-8"))
@@ -120,22 +121,22 @@ jobs:
             echo "Generated SPDX SBOM from pinned pyproject.toml dependencies."
           fi
       - name: Compute SHA256SUMS.txt
-        working-directory: assets
+        working-directory: release-assets
         run: |
           sha256sum -- * > ../SHA256SUMS.txt
           mv ../SHA256SUMS.txt SHA256SUMS.txt
           cat SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
         with:
-          subject-path: assets/*
+          subject-path: release-assets/*
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           version="${TAG#v}"
-          msi_sha="$(sha256sum "assets/Simmy-${version}-x64.msi" | cut -d' ' -f1)"
-          zip_sha="$(sha256sum "assets/Simmy-${version}-x64-portable.zip" | cut -d' ' -f1)"
+          msi_sha="$(sha256sum "release-assets/Simmy-${version}-x64.msi" | cut -d' ' -f1)"
+          zip_sha="$(sha256sum "release-assets/Simmy-${version}-x64-portable.zip" | cut -d' ' -f1)"
           cat > release-notes.md <<EOF
           # Simmy ${TAG} — Windows 11 x64
 
@@ -170,7 +171,7 @@ jobs:
             echo "::error::Release $TAG already exists; refusing to overwrite"
             exit 1
           fi
-          gh release create "$TAG" assets/* \
+          gh release create "$TAG" release-assets/* \
             --verify-tag \
             --title "Simmy ${TAG} — Windows 11 x64" \
             --notes-file release-notes.md

@@ -117,6 +117,7 @@ def test_render_manifests_generates_valid_winget_and_scoop(tmp_path):
     rm = load_script("render_manifests")
     msi_sha = "a" * 64
     zip_sha = "b" * 64
+    product_code = "{981FD690-B3CC-461C-87FB-E013004F4140}"
     rc = rm.main(
         [
             "--version",
@@ -125,6 +126,8 @@ def test_render_manifests_generates_valid_winget_and_scoop(tmp_path):
             msi_sha,
             "--zip-sha256",
             zip_sha,
+            "--product-code",
+            product_code,
             "--release-date",
             "2026-12-20",
             "--out-dir",
@@ -132,12 +135,15 @@ def test_render_manifests_generates_valid_winget_and_scoop(tmp_path):
         ]
     )
     assert rc == 0
-    winget_dir = tmp_path / "winget" / "HimanshuPathak2725" / "Simmy" / "0.2.0"
+    winget_dir = tmp_path / "winget" / "h" / "HimanshuPathak2725" / "Simmy" / "0.2.0"
     installer_yaml = (winget_dir / "HimanshuPathak2725.Simmy.installer.yaml").read_text(encoding="utf-8")
     assert "PackageVersion: 0.2.0" in installer_yaml
+    assert "ManifestVersion: 1.28.0" in installer_yaml
     assert f"InstallerSha256: {msi_sha.upper()}" in installer_yaml
+    assert f"ProductCode: '{product_code}'" in installer_yaml
     assert "Simmy-0.2.0-x64.msi" in installer_yaml
     assert "__VERSION__" not in installer_yaml
+    assert "__PRODUCT_CODE__" not in installer_yaml
 
     scoop = json.loads((tmp_path / "simmy.json").read_text(encoding="utf-8"))
     assert scoop["version"] == "0.2.0"
@@ -147,10 +153,56 @@ def test_render_manifests_generates_valid_winget_and_scoop(tmp_path):
 
 def test_render_manifests_rejects_bad_inputs(tmp_path):
     rm = load_script("render_manifests")
+    pc = "{981FD690-B3CC-461C-87FB-E013004F4140}"
     for bad_args in (
-        ["--version", "v0.2.0", "--msi-sha256", "a" * 64, "--zip-sha256", "b" * 64, "--out-dir", str(tmp_path)],
-        ["--version", "0.2.0", "--msi-sha256", "xyz", "--zip-sha256", "b" * 64, "--out-dir", str(tmp_path)],
-        ["--version", "0.2.0", "--msi-sha256", "a" * 64, "--zip-sha256", "b" * 32, "--out-dir", str(tmp_path)],
+        [
+            "--version",
+            "v0.2.0",
+            "--msi-sha256",
+            "a" * 64,
+            "--zip-sha256",
+            "b" * 64,
+            "--product-code",
+            pc,
+            "--out-dir",
+            str(tmp_path),
+        ],
+        [
+            "--version",
+            "0.2.0",
+            "--msi-sha256",
+            "xyz",
+            "--zip-sha256",
+            "b" * 64,
+            "--product-code",
+            pc,
+            "--out-dir",
+            str(tmp_path),
+        ],
+        [
+            "--version",
+            "0.2.0",
+            "--msi-sha256",
+            "a" * 64,
+            "--zip-sha256",
+            "b" * 32,
+            "--product-code",
+            pc,
+            "--out-dir",
+            str(tmp_path),
+        ],
+        [
+            "--version",
+            "0.2.0",
+            "--msi-sha256",
+            "a" * 64,
+            "--zip-sha256",
+            "b" * 64,
+            "--product-code",
+            "not-a-guid",
+            "--out-dir",
+            str(tmp_path),
+        ],
     ):
         with pytest.raises(SystemExit):
             rm.main(bad_args)
