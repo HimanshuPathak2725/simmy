@@ -33,6 +33,7 @@ pub enum ThemeMode {
     Light,
 }
 
+#[allow(dead_code)]
 impl ThemeMode {
     pub fn label(self) -> &'static str {
         match self {
@@ -58,6 +59,7 @@ pub enum FocusPolicy {
     KeepInTarget,
 }
 
+#[allow(dead_code)]
 impl FocusPolicy {
     pub fn label(self) -> &'static str {
         match self {

@@ -108,6 +108,16 @@ if (-not [string]::IsNullOrWhiteSpace($PrebuiltDistDir)) {
   Copy-Item (Join-Path $Root "clients\target\release\openskydive-desktop.exe") (Join-Path $Stage "bin\simmy-desktop.exe")
 }
 
+$SrcIcon = Join-Path $Root "assets\simmy.ico"
+if (-not (Test-Path -LiteralPath $SrcIcon -PathType Leaf)) {
+  throw "required application icon is missing: $SrcIcon"
+}
+$StagedIcon = Join-Path $Stage "simmy.ico"
+Copy-Item -LiteralPath $SrcIcon -Destination $StagedIcon
+if ((Get-Item -LiteralPath $StagedIcon).Length -eq 0) {
+  throw "staged application icon is empty: $StagedIcon"
+}
+
 $DesktopExe = Join-Path $Stage "bin\simmy-desktop.exe"
 $WindowsExe = Join-Path $Stage "bin\openskydive-windows.exe"
 foreach ($RequiredExe in @($DesktopExe, $WindowsExe)) {

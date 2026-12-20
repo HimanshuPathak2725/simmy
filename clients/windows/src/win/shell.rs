@@ -22,6 +22,10 @@ use std::time::Duration;
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM,
 };
+use windows::Win32::Graphics::Dwm::{
+    DWM_WINDOW_CORNER_PREFERENCE, DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject,
     HBITMAP,
@@ -247,10 +251,13 @@ fn wake_msg_id() -> u32 {
         .unwrap_or(0)
 }
 
+static TRAY_BGRA: &[u8] = include_bytes!("simmy-tray-32.bgra");
+
 fn create_simmy_icon() -> HICON {
-    // Clean 32x32 monochrome obsidian circle with crisp white rim & minimalist "S" glyph.
+    // Bespoke 32x32 monochrome obsidian squircle tray icon (top-down BGRA).
     const W: i32 = 32;
     const H: i32 = 32;
+    const BYTE_LEN: usize = (W * H * 4) as usize;
     unsafe {
         let mut bi = BITMAPINFO::default();
         bi.bmiHeader = BITMAPINFOHEADER {
@@ -270,45 +277,9 @@ fn create_simmy_icon() -> HICON {
         };
         let mask_bmp: HBITMAP = CreateDIBSection(Some(hdc), &bi, DIB_RGB_COLORS, &mut std::ptr::null_mut(), None, 0)
             .unwrap_or_default();
-        if !bits.is_null() {
-            let pixels = std::slice::from_raw_parts_mut(bits as *mut u8, (W * H * 4) as usize);
-            let cx = 15.5f32;
-            let cy = 15.5f32;
-            for y in 0..H {
-                for x in 0..W {
-                    let dx = x as f32 - cx;
-                    let dy = y as f32 - cy;
-                    let dist = (dx * dx + dy * dy).sqrt();
-                    let i = ((y * W + x) * 4) as usize;
-                    if dist <= 14.5 {
-                        let a = if dist > 13.5 {
-                            ((14.5 - dist) * 255.0).clamp(0.0, 255.0) as u8
-                        } else {
-                            255
-                        };
-                        let in_rim = dist >= 12.6;
-                        let in_s = ((8..=11).contains(&y) && (10..=21).contains(&x))
-                            || ((14..=17).contains(&y) && (10..=21).contains(&x))
-                            || ((20..=23).contains(&y) && (10..=21).contains(&x))
-                            || ((9..=16).contains(&y) && (10..=13).contains(&x))
-                            || ((15..=22).contains(&y) && (18..=21).contains(&x));
-                        if in_s || in_rim {
-                            pixels[i] = 247;
-                            pixels[i + 1] = 245;
-                            pixels[i + 2] = 245;
-                            pixels[i + 3] = a;
-                        } else {
-                            // Deep obsidian matte fill (#141416)
-                            pixels[i] = 22;
-                            pixels[i + 1] = 20;
-                            pixels[i + 2] = 20;
-                            pixels[i + 3] = a;
-                        }
-                    } else {
-                        pixels[i..i + 4].fill(0);
-                    }
-                }
-            }
+        if !bits.is_null() && TRAY_BGRA.len() == BYTE_LEN {
+            let pixels = std::slice::from_raw_parts_mut(bits as *mut u8, BYTE_LEN);
+            pixels.copy_from_slice(TRAY_BGRA);
         }
         let info = ICONINFO {
             fIcon: BOOL(1),
@@ -603,6 +574,43 @@ pub fn exclude_hwnd_from_capture(raw_hwnd: isize) -> bool {
     unsafe { SetWindowDisplayAffinity(HWND(raw_hwnd as *mut c_void), WDA_EXCLUDEFROMCAPTURE).is_ok() }
 }
 
+/// Apply native Windows 11 DWM rounded corners (with native floating drop shadow),
+/// immersive dark/light mode, and a subtle monochrome border to Simmy's window.
+/// Errors are ignored gracefully on older Windows builds.
+pub fn apply_luxury_window_chrome(hwnd: isize, dark: bool) {
+    if hwnd == 0 {
+        return;
+    }
+    unsafe {
+        let h = HWND(hwnd as *mut c_void);
+
+        let corner: DWM_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(
+            h,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corner as *const DWM_WINDOW_CORNER_PREFERENCE as *const c_void,
+            size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
+        );
+
+        let dark_mode = BOOL(if dark { 1 } else { 0 });
+        let _ = DwmSetWindowAttribute(
+            h,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            &dark_mode as *const BOOL as *const c_void,
+            size_of::<BOOL>() as u32,
+        );
+
+        // Win32 COLORREF (0x00BBGGRR) subtle monochrome frame border.
+        let border_color: u32 = if dark { 0x002E2E2B } else { 0x00DCDCD8 };
+        let _ = DwmSetWindowAttribute(
+            h,
+            DWMWA_BORDER_COLOR,
+            &border_color as *const u32 as *const c_void,
+            size_of::<u32>() as u32,
+        );
+    }
+}
+
 /// Find a visible top-level window belonging to the current process whose title
 /// starts with `prefix` (used to configure Simmy's own eframe HWND).
 pub fn find_own_window(title_prefix: &str) -> Option<isize> {
@@ -853,5 +861,10 @@ mod tests {
         assert!(parse_hotkey("Space").is_err());
         assert!(parse_hotkey("Ctrl+").is_err());
         assert!(parse_hotkey("Ctrl+BogusKey").is_err());
+    }
+
+    #[test]
+    fn embedded_tray_icon_matches_32x32_bgra() {
+        assert_eq!(TRAY_BGRA.len(), 32 * 32 * 4);
     }
 }

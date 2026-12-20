@@ -2,6 +2,8 @@
 
 mod settings;
 #[cfg(windows)]
+mod ui_kit;
+#[cfg(windows)]
 mod worker;
 
 #[cfg(windows)]
@@ -25,7 +27,7 @@ mod windows_app {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
-    use eframe::egui;
+    use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, vec2};
     use openskydive_client_core::draw::{OverlayItem, OverlayOp, OverlayShape};
     use openskydive_client_core::plan::ActionSpeed;
     use openskydive_client_core::protocol::Mode;
@@ -33,122 +35,34 @@ mod windows_app {
     use openskydive_windows::win::audio::audio_devices;
     use openskydive_windows::win::overlay::{OverlayHandle, OverlayHost};
     use openskydive_windows::win::shell::{
-        BrainJob, SingleInstance, TrayEvent, TrayHost, exclude_hwnd_from_capture, find_own_window, foreground_hwnd,
-        hide_window, is_login_autostart_enabled, is_window_visible, restore_foreground, set_login_autostart,
-        set_window_noactivate, show_window,
+        BrainJob, SingleInstance, TrayEvent, TrayHost, apply_luxury_window_chrome, exclude_hwnd_from_capture,
+        find_own_window, foreground_hwnd, hide_window, is_login_autostart_enabled, is_window_visible,
+        restore_foreground, set_login_autostart, set_window_noactivate, show_window,
     };
     use openskydive_windows::win::visible_app_names;
 
     use crate::settings::{
         self, FocusPolicy, PERMITTED_LIVE_MODELS, PERMITTED_PLANNER_MODELS, SimmySettings, ThemeMode,
     };
+    use crate::ui_kit::{
+        Palette, apply_luxury_theme, ghost_pill_button, hairline, icon_button, inset_card, install_luxury_fonts,
+        mac_segmented, mac_toggle, paint_chat_icon, paint_close_icon, paint_mic_icon, paint_minus_icon,
+        paint_simmy_mark, paint_sliders_icon, paint_stop_icon, paint_waveform, primary_pill_button, semibold,
+        setting_row, simmy_viewport_icon,
+    };
     use crate::worker::{
         AgentState, SessionParams, SessionWorker, WorkerCmd, WorkerEvent, submit_confirm_reply,
     };
 
     const WINDOW_TITLE: &str = "Simmy";
-    const BAR_WIDTH: f32 = 620.0;
-    const BAR_HEIGHT_IDLE: f32 = 54.0;
-    const BAR_HEIGHT_SUBTITLE: f32 = 82.0;
-    const DRAWER_HEIGHT: f32 = 340.0;
-    const SETTINGS_HEIGHT: f32 = 540.0;
-    const ONBOARDING_HEIGHT: f32 = 380.0;
-    const MODAL_HEIGHT: f32 = 300.0;
+    const BAR_WIDTH: f32 = 640.0;
+    const BAR_HEIGHT_IDLE: f32 = 58.0;
+    const BAR_HEIGHT_SUBTITLE: f32 = 86.0;
+    const DRAWER_HEIGHT: f32 = 360.0;
+    const SETTINGS_HEIGHT: f32 = 528.0;
+    const ONBOARDING_HEIGHT: f32 = 442.0;
+    const MODAL_HEIGHT: f32 = 310.0;
     const BRAIN_URL: &str = "ws://127.0.0.1:8765/v1/session";
-
-    /// Pure monochrome design system (Obsidian Dark & Pure White Light — zero blue accents).
-    #[derive(Clone, Copy)]
-    struct Palette {
-        bg: egui::Color32,
-        surface: egui::Color32,
-        surface_hover: egui::Color32,
-        border: egui::Color32,
-        fg: egui::Color32,
-        fg_muted: egui::Color32,
-        accent_bg: egui::Color32,
-        accent_fg: egui::Color32,
-        danger_bg: egui::Color32,
-        danger_fg: egui::Color32,
-    }
-
-    impl Palette {
-        fn for_theme(theme: ThemeMode) -> Self {
-            match theme {
-                ThemeMode::Dark => Self {
-                    bg: egui::Color32::from_rgb(11, 11, 12),
-                    surface: egui::Color32::from_rgb(20, 20, 22),
-                    surface_hover: egui::Color32::from_rgb(32, 32, 36),
-                    border: egui::Color32::from_rgb(42, 42, 46),
-                    fg: egui::Color32::from_rgb(245, 245, 247),
-                    fg_muted: egui::Color32::from_rgb(142, 142, 148),
-                    accent_bg: egui::Color32::from_rgb(245, 245, 247),
-                    accent_fg: egui::Color32::from_rgb(11, 11, 12),
-                    danger_bg: egui::Color32::from_rgb(200, 56, 56),
-                    danger_fg: egui::Color32::WHITE,
-                },
-                ThemeMode::Light => Self {
-                    bg: egui::Color32::from_rgb(250, 250, 250),
-                    surface: egui::Color32::from_rgb(241, 241, 243),
-                    surface_hover: egui::Color32::from_rgb(228, 228, 232),
-                    border: egui::Color32::from_rgb(218, 218, 224),
-                    fg: egui::Color32::from_rgb(14, 14, 16),
-                    fg_muted: egui::Color32::from_rgb(108, 108, 115),
-                    accent_bg: egui::Color32::from_rgb(14, 14, 16),
-                    accent_fg: egui::Color32::WHITE,
-                    danger_bg: egui::Color32::from_rgb(194, 48, 48),
-                    danger_fg: egui::Color32::WHITE,
-                },
-            }
-        }
-    }
-
-    fn apply_theme(ctx: &egui::Context, theme: ThemeMode) {
-        let p = Palette::for_theme(theme);
-        let mut v = match theme {
-            ThemeMode::Dark => egui::Visuals::dark(),
-            ThemeMode::Light => egui::Visuals::light(),
-        };
-        v.window_fill = p.bg;
-        v.panel_fill = p.bg;
-        v.extreme_bg_color = p.surface;
-        v.faint_bg_color = p.surface;
-        v.override_text_color = Some(p.fg);
-
-        v.widgets.noninteractive.bg_fill = p.bg;
-        v.widgets.noninteractive.weak_bg_fill = p.surface;
-        v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, p.border);
-        v.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, p.fg);
-        v.widgets.noninteractive.corner_radius = egui::CornerRadius::same(8);
-
-        v.widgets.inactive.bg_fill = p.surface;
-        v.widgets.inactive.weak_bg_fill = p.surface;
-        v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, p.border);
-        v.widgets.inactive.fg_stroke = egui::Stroke::new(1.0_f32, p.fg);
-        v.widgets.inactive.corner_radius = egui::CornerRadius::same(8);
-
-        v.widgets.hovered.bg_fill = p.surface_hover;
-        v.widgets.hovered.weak_bg_fill = p.surface_hover;
-        v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, p.fg_muted);
-        v.widgets.hovered.fg_stroke = egui::Stroke::new(1.0_f32, p.fg);
-        v.widgets.hovered.corner_radius = egui::CornerRadius::same(8);
-
-        v.widgets.active.bg_fill = p.accent_bg;
-        v.widgets.active.weak_bg_fill = p.accent_bg;
-        v.widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, p.accent_bg);
-        v.widgets.active.fg_stroke = egui::Stroke::new(1.0_f32, p.accent_fg);
-        v.widgets.active.corner_radius = egui::CornerRadius::same(8);
-
-        v.selection.bg_fill = p.surface_hover;
-        v.selection.stroke = egui::Stroke::new(1.0_f32, p.fg);
-        v.window_corner_radius = egui::CornerRadius::same(14);
-        v.window_stroke = egui::Stroke::new(1.0_f32, p.border);
-        ctx.set_visuals(v);
-
-        let mut style = (*ctx.style()).clone();
-        style.spacing.item_spacing = egui::vec2(7.0, 6.0);
-        style.spacing.button_padding = egui::vec2(10.0, 5.0);
-        ctx.set_style(style);
-    }
 
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum ActivePanel {
@@ -156,6 +70,15 @@ mod windows_app {
         Conversation,
         Settings,
         Onboarding,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum SettingsTab {
+        General,
+        Voice,
+        Models,
+        Memory,
+        System,
     }
 
     #[derive(Clone)]
@@ -173,7 +96,6 @@ mod windows_app {
     }
 
     pub fn run() {
-        // 1. Single-instance guard: wake existing Simmy window and exit cleanly if already running.
         let single = match SingleInstance::acquire() {
             Ok(Some(guard)) => guard,
             Ok(None) => return,
@@ -186,6 +108,10 @@ mod windows_app {
         let args: Vec<String> = std::env::args().skip(1).collect();
         let start_minimized = args.iter().any(|a| a == "--minimized");
         let force_onboarding = args.iter().any(|a| a == "--onboarding");
+        let initial_panel_arg = args
+            .windows(2)
+            .find(|w| w[0] == "--open-panel")
+            .map(|w| w[1].to_ascii_lowercase());
 
         let mut cfg = settings::load();
         if force_onboarding {
@@ -197,19 +123,28 @@ mod windows_app {
         let overlay_host = OverlayHost::start().ok();
         let overlay_handle = overlay_host.as_ref().map(|h| h.handle());
 
-        let initial_pos = cfg.window_pos.unwrap_or([380.0, 18.0]);
-        let initial_h = if !cfg.onboarding_complete {
-            ONBOARDING_HEIGHT
-        } else {
-            BAR_HEIGHT_IDLE
+        let initial_panel = match initial_panel_arg.as_deref() {
+            Some("settings") => ActivePanel::Settings,
+            Some("chat") => ActivePanel::Conversation,
+            Some("onboarding") => ActivePanel::Onboarding,
+            _ if !cfg.onboarding_complete => ActivePanel::Onboarding,
+            _ => ActivePanel::Compact,
+        };
+        let initial_pos = cfg.window_pos.unwrap_or([440.0, 20.0]);
+        let initial_h = match initial_panel {
+            ActivePanel::Compact => BAR_HEIGHT_IDLE,
+            ActivePanel::Conversation => DRAWER_HEIGHT,
+            ActivePanel::Settings => SETTINGS_HEIGHT,
+            ActivePanel::Onboarding => ONBOARDING_HEIGHT,
         };
         let initial_theme = cfg.theme;
 
         let options = eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
                 .with_title(WINDOW_TITLE)
+                .with_icon(simmy_viewport_icon())
                 .with_inner_size([BAR_WIDTH, initial_h])
-                .with_min_inner_size([540.0, BAR_HEIGHT_IDLE])
+                .with_min_inner_size([560.0, BAR_HEIGHT_IDLE])
                 .with_position(initial_pos)
                 .with_always_on_top()
                 .with_decorations(false)
@@ -222,7 +157,8 @@ mod windows_app {
             WINDOW_TITLE,
             options,
             Box::new(move |cc| {
-                apply_theme(&cc.egui_ctx, initial_theme);
+                install_luxury_fonts(&cc.egui_ctx);
+                apply_luxury_theme(&cc.egui_ctx, initial_theme);
                 Ok(Box::new(SimmyApp::new(
                     single,
                     cfg,
@@ -230,6 +166,7 @@ mod windows_app {
                     overlay_host,
                     overlay_handle,
                     start_minimized,
+                    initial_panel,
                     cc.egui_ctx.clone(),
                 )))
             }),
@@ -254,11 +191,13 @@ mod windows_app {
         drive_consented: bool,
 
         panel: ActivePanel,
+        settings_tab: SettingsTab,
         last_height: f32,
         own_hwnd: isize,
         own_hwnd_shared: Arc<std::sync::atomic::AtomicIsize>,
         tray_bound: bool,
         capture_excluded: bool,
+        chrome_applied_theme: Option<ThemeMode>,
         last_external_hwnd: isize,
         visible: bool,
         request_input_focus: bool,
@@ -296,6 +235,7 @@ mod windows_app {
     }
 
     impl SimmyApp {
+        #[allow(clippy::too_many_arguments)]
         fn new(
             single: SingleInstance,
             settings: SimmySettings,
@@ -303,6 +243,7 @@ mod windows_app {
             overlay_host: Option<OverlayHost>,
             overlay: Option<OverlayHandle>,
             start_minimized: bool,
+            panel: ActivePanel,
             egui_ctx: egui::Context,
         ) -> Self {
             let input_focused = Arc::new(AtomicBool::new(false));
@@ -318,16 +259,17 @@ mod windows_app {
                 .as_ref()
                 .map(|ov| SessionWorker::spawn(ov.clone(), input_focused.clone(), wake_ui));
             let devs = audio_devices();
-            let audio_info = format!("{} mic, {} speaker", devs.input_count, devs.output_count);
-            let panel = if settings.onboarding_complete {
-                ActivePanel::Compact
-            } else {
-                ActivePanel::Onboarding
-            };
+            let audio_info = format!("{} mic · {} speaker", devs.input_count, devs.output_count);
             let hotkey_draft = settings.hotkey.clone();
             let mode = settings.default_mode;
             let drive_consented = settings.onboarding_complete && mode == Mode::Drive;
             let applied_theme = settings.theme;
+            let last_height = match panel {
+                ActivePanel::Compact => BAR_HEIGHT_IDLE,
+                ActivePanel::Conversation => DRAWER_HEIGHT,
+                ActivePanel::Settings => SETTINGS_HEIGHT,
+                ActivePanel::Onboarding => ONBOARDING_HEIGHT,
+            };
             let mut app = Self {
                 _single: single,
                 settings,
@@ -345,22 +287,20 @@ mod windows_app {
                 session_needs_reconnect: true,
                 drive_consented,
                 panel,
-                last_height: if panel == ActivePanel::Onboarding {
-                    ONBOARDING_HEIGHT
-                } else {
-                    BAR_HEIGHT_IDLE
-                },
+                settings_tab: SettingsTab::General,
+                last_height,
                 own_hwnd: 0,
                 own_hwnd_shared,
                 tray_bound: false,
                 capture_excluded: false,
+                chrome_applied_theme: None,
                 last_external_hwnd: 0,
                 visible: !start_minimized,
-                request_input_focus: !start_minimized,
+                request_input_focus: !start_minimized && panel == ActivePanel::Compact,
                 input_focused,
                 draft: String::new(),
                 hotkey_draft,
-                hotkey_status: "Registering…".into(),
+                hotkey_status: "Active".into(),
                 note_app_draft: "notepad".into(),
                 note_text_draft: String::new(),
                 note_status: String::new(),
@@ -484,6 +424,7 @@ mod windows_app {
             if self.mode == Mode::Background && self.settings.target_app.trim().is_empty() {
                 self.push_log("Single-App Background mode requires a target app (pick one in Settings).");
                 self.panel = ActivePanel::Settings;
+                self.settings_tab = SettingsTab::General;
                 return false;
             }
             let target_app = if self.settings.private_scope || self.mode == Mode::Background {
@@ -564,6 +505,7 @@ mod windows_app {
             if !self.settings.voice_enabled {
                 self.push_log("Voice is disabled in Settings.");
                 self.panel = ActivePanel::Settings;
+                self.settings_tab = SettingsTab::Voice;
                 return;
             }
             if self.mode == Mode::Drive && !self.drive_consented {
@@ -641,7 +583,7 @@ mod windows_app {
 
         fn sync_window_attrs(&mut self, ctx: &egui::Context) {
             if self.applied_theme != self.settings.theme {
-                apply_theme(ctx, self.settings.theme);
+                apply_luxury_theme(ctx, self.settings.theme);
                 self.applied_theme = self.settings.theme;
             }
             if self.own_hwnd == 0
@@ -649,6 +591,10 @@ mod windows_app {
             {
                 self.own_hwnd = h;
                 self.own_hwnd_shared.store(h, Ordering::Relaxed);
+            }
+            if self.own_hwnd != 0 && self.chrome_applied_theme != Some(self.settings.theme) {
+                apply_luxury_window_chrome(self.own_hwnd, self.settings.theme == ThemeMode::Dark);
+                self.chrome_applied_theme = Some(self.settings.theme);
             }
             if self.own_hwnd != 0 && !self.tray_bound {
                 if let Some(t) = &self.tray {
@@ -658,7 +604,11 @@ mod windows_app {
                 }
             }
             if self.own_hwnd != 0 && !self.capture_excluded {
-                self.capture_excluded = exclude_hwnd_from_capture(self.own_hwnd);
+                if std::env::var_os("SIMMY_ALLOW_CAPTURE_TEST").is_none() {
+                    self.capture_excluded = exclude_hwnd_from_capture(self.own_hwnd);
+                } else {
+                    self.capture_excluded = true;
+                }
             }
             if self.own_hwnd != 0 {
                 let noactivate = self.settings.focus_policy == FocusPolicy::KeepInTarget
@@ -675,7 +625,6 @@ mod windows_app {
         fn poll_all(&mut self, ctx: &egui::Context) {
             self.sync_window_attrs(ctx);
 
-            // 1. Poll Windows tray icon & global hotkey events.
             let tray_events: Vec<TrayEvent> = self.tray.as_ref().map(|t| t.drain()).unwrap_or_default();
             for ev in tray_events {
                 match ev {
@@ -723,7 +672,7 @@ mod windows_app {
                     }
                     TrayEvent::Quit => self.quit_cleanly(ctx),
                     TrayEvent::HotkeyRegistered(norm) => {
-                        self.hotkey_status = format!("Active ({norm})");
+                        self.hotkey_status = norm;
                     }
                     TrayEvent::HotkeyConflict { spec, reason } => {
                         self.hotkey_status = format!("Conflict ({spec})");
@@ -732,7 +681,6 @@ mod windows_app {
                 }
             }
 
-            // 2. Supervise local Python brain cleanly.
             if let Some(b) = self.brain.as_mut()
                 && matches!(b.try_wait(), Ok(Some(_)))
             {
@@ -758,7 +706,6 @@ mod windows_app {
                 }
             }
 
-            // 3. Poll persistent worker events.
             let worker_events: Vec<WorkerEvent> = self.worker.as_ref().map(|w| w.drain()).unwrap_or_default();
             for ev in worker_events {
                 match ev {
@@ -869,7 +816,6 @@ mod windows_app {
                 }
             }
 
-            // Auto-clear stale partial subtitles after 6 s idle so the bar stays clean.
             if !self.is_busy()
                 && self
                     .last_subtitle_at
@@ -880,7 +826,6 @@ mod windows_app {
                 self.last_subtitle_at = None;
             }
 
-            // Auto-deny expired confirmation prompt.
             if let Some(p) = &self.pending_confirm
                 && p.received_at.elapsed().as_secs_f64() >= p.countdown_s
             {
@@ -936,43 +881,42 @@ mod windows_app {
             let h = self.desired_height();
             if (h - self.last_height).abs() > 1.0 {
                 self.last_height = h;
-                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(BAR_WIDTH, h)));
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(BAR_WIDTH, h)));
             }
         }
 
         fn draw_floating_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
             let p = self.palette();
             let busy = self.is_busy();
+            let now = ctx.input(|i| i.time);
 
-            ui.horizontal_centered(|ui| {
-                // Drag grip
-                let grip = ui.add(
-                    egui::Label::new(egui::RichText::new("⋮⋮").size(14.0).color(p.fg_muted))
-                        .sense(egui::Sense::drag()),
-                );
-                if grip.drag_started() {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+
+                // 1. Sculpted monochrome Simmy squircle emblem (drag handle!)
+                let (badge_rect, badge_resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::drag());
+                paint_simmy_mark(ui.painter(), badge_rect, p, busy, now);
+                if badge_resp.drag_started() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
+                let _ = badge_resp.on_hover_text(format!("Simmy · {} (drag to move)", self.agent_state.label()));
 
-                // Minimal monochrome status indicator dot
-                let dot_color = match self.agent_state {
-                    AgentState::Error | AgentState::Disconnected => p.danger_bg,
-                    AgentState::Listening | AgentState::Thinking | AgentState::Executing => p.fg,
-                    _ => p.fg_muted,
-                };
-                ui.label(egui::RichText::new("●").size(10.0).color(dot_color))
-                    .on_hover_text(format!("Simmy · {}", self.agent_state.label()));
+                ui.add_space(4.0);
 
-                // Wide clean command / steering input
-                let input_w = if busy { 265.0 } else { 320.0 };
+                // 2. Seamless borderless Spotlight-style command input
+                let input_w = if busy { 292.0 } else { 354.0 };
                 let input_resp = ui.add(
                     egui::TextEdit::singleline(&mut self.draft)
-                        .hint_text(if self.mic_on {
-                            "Listening… or type to steer"
-                        } else {
-                            "Ask Simmy anything…"
-                        })
-                        .margin(egui::Margin::symmetric(10, 6))
+                        .frame(false)
+                        .font(FontId::proportional(14.5))
+                        .hint_text(
+                            egui::RichText::new(if self.mic_on {
+                                "Listening… or type to steer"
+                            } else {
+                                "Ask Simmy anything…"
+                            })
+                            .color(p.fg_muted),
+                        )
                         .desired_width(input_w),
                 );
                 if self.request_input_focus {
@@ -989,20 +933,58 @@ mod windows_app {
                     self.submit_text(msg);
                 }
 
-                // Primary Mic pill (pure inverted monochrome when listening, with subtle live level!)
-                let mic_text = if self.mic_on {
-                    let lvl = self.worker.as_ref().map(|w| w.mic_level()).unwrap_or(0.0);
-                    if lvl > 0.04 { "● Listening" } else { "Listening" }
-                } else {
-                    "Mic"
-                };
-                let mic_btn = if self.mic_on {
-                    egui::Button::new(egui::RichText::new(mic_text).color(p.accent_fg).strong()).fill(p.accent_bg)
-                } else {
-                    egui::Button::new(egui::RichText::new(mic_text).color(p.fg)).fill(p.surface)
-                };
-                if ui
-                    .add(mic_btn)
+                // 3. Luxury capsule Voice / Listening pill with custom vector Mic or live 4-bar waveform
+                let pill_w = if self.mic_on { 96.0 } else { 76.0 };
+                let (pill_rect, pill_resp) = ui.allocate_exact_size(vec2(pill_w, 30.0), Sense::click());
+                if ui.is_rect_visible(pill_rect) {
+                    let bg = if self.mic_on {
+                        p.pill_bg
+                    } else if pill_resp.hovered() {
+                        p.surface_hover
+                    } else {
+                        p.surface
+                    };
+                    let fg = if self.mic_on { p.pill_fg } else { p.fg };
+                    ui.painter().rect_filled(pill_rect, CornerRadius::same(15), bg);
+                    if !self.mic_on {
+                        ui.painter().rect_stroke(
+                            pill_rect,
+                            CornerRadius::same(15),
+                            Stroke::new(1.0_f32, p.hairline),
+                            StrokeKind::Inside,
+                        );
+                    }
+                    if self.mic_on {
+                        let lvl = self.worker.as_ref().map(|w| w.mic_level()).unwrap_or(0.0);
+                        let wf_rect = Rect::from_min_size(
+                            Pos2::new(pill_rect.left() + 10.0, pill_rect.top() + 7.0),
+                            vec2(18.0, 16.0),
+                        );
+                        paint_waveform(ui.painter(), wf_rect, fg, lvl, now);
+                        ui.painter().text(
+                            Pos2::new(pill_rect.left() + 34.0, pill_rect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            "Live",
+                            semibold(12.5),
+                            fg,
+                        );
+                    } else {
+                        paint_mic_icon(
+                            ui.painter(),
+                            Pos2::new(pill_rect.left() + 18.0, pill_rect.center().y),
+                            13.0,
+                            fg,
+                        );
+                        ui.painter().text(
+                            Pos2::new(pill_rect.left() + 31.0, pill_rect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            "Voice",
+                            semibold(12.5),
+                            fg,
+                        );
+                    }
+                }
+                if pill_resp
                     .on_hover_text(if self.mic_on {
                         "Stop voice & screen capture"
                     } else {
@@ -1013,12 +995,27 @@ mod windows_app {
                     self.toggle_mic();
                 }
 
-                // Stop button — shown ONLY while actively working or listening
+                // 4. Stop pill — ONLY appears while actively busy
                 if busy {
-                    let stop_btn = egui::Button::new(egui::RichText::new("Stop").color(p.danger_fg).strong())
-                        .fill(p.danger_bg);
-                    if ui
-                        .add(stop_btn)
+                    let (stop_rect, stop_resp) = ui.allocate_exact_size(vec2(56.0, 30.0), Sense::click());
+                    if ui.is_rect_visible(stop_rect) {
+                        ui.painter()
+                            .rect_filled(stop_rect, CornerRadius::same(15), p.danger_bg);
+                        paint_stop_icon(
+                            ui.painter(),
+                            Pos2::new(stop_rect.left() + 15.0, stop_rect.center().y),
+                            11.0,
+                            p.danger_fg,
+                        );
+                        ui.painter().text(
+                            Pos2::new(stop_rect.left() + 24.0, stop_rect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            "Stop",
+                            semibold(12.0),
+                            p.danger_fg,
+                        );
+                    }
+                    if stop_resp
                         .on_hover_text("Stop immediately (Esc ×2 outside text box)")
                         .clicked()
                         && let Some(w) = &self.worker
@@ -1027,16 +1024,26 @@ mod windows_app {
                     }
                 }
 
-                // Minimal monochrome utility icons: Chat drawer, Settings, Hide, Quit
-                let chat_icon = if self.panel == ActivePanel::Conversation {
-                    "▴"
-                } else {
-                    "▾"
-                };
-                if ui
-                    .add(egui::Button::new(egui::RichText::new(chat_icon).color(p.fg)).frame(false))
-                    .on_hover_text("Conversation")
-                    .clicked()
+                // Subtle vertical divider between primary controls & quiet window actions
+                let (div_r, _) = ui.allocate_exact_size(vec2(4.0, 20.0), Sense::hover());
+                ui.painter().line_segment(
+                    [
+                        Pos2::new(div_r.center().x, div_r.top() + 2.0),
+                        Pos2::new(div_r.center().x, div_r.bottom() - 2.0),
+                    ],
+                    Stroke::new(1.0_f32, p.hairline),
+                );
+
+                // 5. Whisper-quiet vector toolbar buttons (Chat, Settings, Hide, Quit)
+                if icon_button(
+                    ui,
+                    28.0,
+                    p,
+                    self.panel == ActivePanel::Conversation,
+                    "Conversation",
+                    paint_chat_icon,
+                )
+                .clicked()
                 {
                     self.panel = if self.panel == ActivePanel::Conversation {
                         ActivePanel::Compact
@@ -1045,17 +1052,15 @@ mod windows_app {
                     };
                 }
 
-                if ui
-                    .add(
-                        egui::Button::new(egui::RichText::new("⚙").color(if self.panel == ActivePanel::Settings {
-                            p.fg
-                        } else {
-                            p.fg_muted
-                        }))
-                        .frame(false),
-                    )
-                    .on_hover_text("Settings")
-                    .clicked()
+                if icon_button(
+                    ui,
+                    28.0,
+                    p,
+                    self.panel == ActivePanel::Settings,
+                    "Settings",
+                    paint_sliders_icon,
+                )
+                .clicked()
                 {
                     self.panel = if self.panel == ActivePanel::Settings {
                         ActivePanel::Compact
@@ -1065,38 +1070,40 @@ mod windows_app {
                     };
                 }
 
-                if ui
-                    .add(egui::Button::new(egui::RichText::new("—").color(p.fg_muted)).frame(false))
-                    .on_hover_text("Hide to system tray (Ctrl+Shift+Space reopens)")
-                    .clicked()
+                if icon_button(
+                    ui,
+                    28.0,
+                    p,
+                    false,
+                    "Hide to tray (Ctrl+Shift+Space reopens)",
+                    paint_minus_icon,
+                )
+                .clicked()
                 {
                     self.hide_to_tray();
                 }
 
-                if ui
-                    .add(egui::Button::new(egui::RichText::new("×").size(15.0).color(p.fg_muted)).frame(false))
-                    .on_hover_text("Quit Simmy and stop screen capture")
-                    .clicked()
-                {
+                if icon_button(ui, 28.0, p, false, "Quit Simmy", paint_close_icon).clicked() {
                     self.quit_cleanly(ctx);
                 }
             });
 
-            // Conditional ultra-clean 1-line subtitle strip ONLY when active/needed
+            // Conditional ultra-clean 1-line subtitle strip ONLY when needed
             if self.panel == ActivePanel::Compact && self.has_subtitle_strip() {
-                ui.add_space(4.0);
+                ui.add_space(5.0);
                 ui.horizontal(|ui| {
+                    ui.add_space(40.0);
                     if !self.live_agent_partial.is_empty() {
-                        let snippet: String = self.live_agent_partial.chars().take(88).collect();
-                        ui.label(egui::RichText::new(snippet).small().color(p.fg));
+                        let snippet: String = self.live_agent_partial.chars().take(84).collect();
+                        ui.label(egui::RichText::new(snippet).font(FontId::proportional(12.0)).color(p.fg_secondary));
                     } else if !self.live_user_partial.is_empty() {
-                        let snippet: String = self.live_user_partial.chars().take(88).collect();
-                        ui.label(egui::RichText::new(snippet).small().color(p.fg_muted));
+                        let snippet: String = self.live_user_partial.chars().take(84).collect();
+                        ui.label(egui::RichText::new(snippet).font(FontId::proportional(12.0)).color(p.fg_muted));
                     } else if let Some(err) = &self.live_error {
-                        let snippet: String = err.chars().take(88).collect();
-                        ui.label(egui::RichText::new(snippet).small().color(p.fg_muted));
+                        let snippet: String = err.chars().take(84).collect();
+                        ui.label(egui::RichText::new(snippet).font(FontId::proportional(12.0)).color(p.fg_muted));
                     } else if self.agent_state == AgentState::Paused {
-                        ui.label(egui::RichText::new("Paused").small().color(p.fg_muted));
+                        ui.label(egui::RichText::new("Paused").font(FontId::proportional(12.0)).color(p.fg_muted));
                         if ui.small_button("Resume").clicked()
                             && let Some(w) = &self.worker
                         {
@@ -1105,10 +1112,10 @@ mod windows_app {
                     } else if self.mode == Mode::DryRun {
                         ui.label(
                             egui::RichText::new("Preview mode — actions are simulated.")
-                                .small()
+                                .font(FontId::proportional(12.0))
                                 .color(p.fg_muted),
                         );
-                        if ui.small_button("Enable Control").clicked() {
+                        if ui.small_button("Allow Control").clicked() {
                             self.enable_drive_control_now();
                         }
                     }
@@ -1131,18 +1138,16 @@ mod windows_app {
 
         fn draw_conversation_panel(&mut self, ui: &mut egui::Ui) {
             let p = self.palette();
-            ui.add_space(6.0);
-            ui.separator();
-            ui.add_space(4.0);
+            hairline(ui, p);
 
             ui.horizontal(|ui| {
-                let mode_text = match self.mode {
-                    Mode::Drive => "Control active",
-                    Mode::Guide => "Guide only",
-                    Mode::Background => "Single-app background",
-                    Mode::DryRun => "Preview only",
+                let status = match self.mode {
+                    Mode::Drive => "Desktop Control",
+                    Mode::Guide => "Guide Mode",
+                    Mode::Background => "Single App",
+                    Mode::DryRun => "Preview Mode",
                 };
-                ui.label(egui::RichText::new(mode_text).small().color(p.fg_muted));
+                ui.label(egui::RichText::new(status).font(FontId::proportional(11.5)).color(p.fg_muted));
                 if self.mode != Mode::Drive && ui.small_button("Allow Control").clicked() {
                     self.enable_drive_control_now();
                 }
@@ -1157,13 +1162,14 @@ mod windows_app {
             egui::ScrollArea::vertical()
                 .id_salt("chat-scroll")
                 .stick_to_bottom(true)
-                .max_height(235.0)
+                .max_height(250.0)
                 .show(ui, |ui| {
                     if self.chat.is_empty() && self.live_agent_partial.is_empty() {
-                        ui.add_space(28.0);
+                        ui.add_space(68.0);
                         ui.vertical_centered(|ui| {
                             ui.label(
-                                egui::RichText::new("Type above or click Mic to talk to Simmy.")
+                                egui::RichText::new("Type above or click Voice to talk to Simmy.")
+                                    .font(FontId::proportional(13.0))
                                     .color(p.fg_muted),
                             );
                         });
@@ -1171,24 +1177,34 @@ mod windows_app {
                         for entry in &self.chat {
                             let is_simmy = entry.role.starts_with("Simmy");
                             egui::Frame::new()
-                                .fill(if is_simmy { p.surface } else { egui::Color32::TRANSPARENT })
-                                .corner_radius(egui::CornerRadius::same(8))
-                                .inner_margin(egui::Margin::symmetric(10, 6))
+                                .fill(if is_simmy { p.elevated } else { Color32::TRANSPARENT })
+                                .stroke(if is_simmy {
+                                    Stroke::new(1.0_f32, p.hairline)
+                                } else {
+                                    Stroke::NONE
+                                })
+                                .corner_radius(CornerRadius::same(10))
+                                .inner_margin(egui::Margin::symmetric(12, 8))
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
-                                    ui.label(egui::RichText::new(&entry.role).small().color(p.fg_muted));
+                                    ui.label(
+                                        egui::RichText::new(&entry.role)
+                                            .font(semibold(11.5))
+                                            .color(p.fg_muted),
+                                    );
                                     ui.label(egui::RichText::new(&entry.text).color(p.fg));
                                 });
                             ui.add_space(4.0);
                         }
                         if !self.live_agent_partial.is_empty() {
                             egui::Frame::new()
-                                .fill(p.surface)
-                                .corner_radius(egui::CornerRadius::same(8))
-                                .inner_margin(egui::Margin::symmetric(10, 6))
+                                .fill(p.elevated)
+                                .stroke(Stroke::new(1.0_f32, p.hairline))
+                                .corner_radius(CornerRadius::same(10))
+                                .inner_margin(egui::Margin::symmetric(12, 8))
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
-                                    ui.label(egui::RichText::new("Simmy").small().color(p.fg_muted));
+                                    ui.label(egui::RichText::new("Simmy").font(semibold(11.5)).color(p.fg_muted));
                                     ui.label(egui::RichText::new(&self.live_agent_partial).color(p.fg));
                                 });
                         }
@@ -1196,68 +1212,79 @@ mod windows_app {
                 });
         }
 
-        fn draw_onboarding(&mut self, ui: &mut egui::Ui) {
+        fn draw_onboarding(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
             let p = self.palette();
-            ui.add_space(8.0);
-            ui.separator();
-            ui.add_space(10.0);
+            let now = ctx.input(|i| i.time);
 
-            ui.label(egui::RichText::new("Welcome to Simmy").size(20.0).strong().color(p.fg));
-            ui.label(
-                egui::RichText::new("Real-time Google Gemini 3.8 Live assistant for Windows (Free Tier · ₹0).")
-                    .color(p.fg_muted),
-            );
-            ui.add_space(12.0);
+            // Clean borderless drag header with quiet top-right Quit button (no duplicate S emblem!)
+            ui.horizontal(|ui| {
+                let drag_w = (ui.available_width() - 32.0).max(40.0);
+                let (_, drag_resp) = ui.allocate_exact_size(vec2(drag_w, 24.0), Sense::drag());
+                if drag_resp.drag_started() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
+                if icon_button(ui, 26.0, p, false, "Quit Simmy", paint_close_icon).clicked() {
+                    self.quit_cleanly(ctx);
+                }
+            });
 
-            egui::Frame::new()
-                .fill(p.surface)
-                .stroke(egui::Stroke::new(1.0_f32, p.border))
-                .corner_radius(egui::CornerRadius::same(10))
-                .inner_margin(egui::Margin::symmetric(14, 10))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    let key_label = if self.has_gemini_key {
-                        "✓  Gemini API key detected (stored in environment only)"
-                    } else {
-                        "✕  GEMINI_API_KEY not found in Windows environment"
-                    };
-                    ui.label(egui::RichText::new(key_label).color(if self.has_gemini_key {
-                        p.fg
-                    } else {
-                        p.danger_bg
-                    }));
+            ui.vertical_centered(|ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(54.0, 54.0), Sense::hover());
+                paint_simmy_mark(ui.painter(), rect, p, false, now);
+                ui.add_space(10.0);
+                ui.label(egui::RichText::new("Simmy").font(semibold(22.0)).color(p.fg));
+                ui.label(
+                    egui::RichText::new("Real-time desktop assistant · Google Gemini 3.8 Live (Free Tier)")
+                        .font(FontId::proportional(12.5))
+                        .color(p.fg_secondary),
+                );
+            });
+
+            ui.add_space(16.0);
+
+            inset_card(ui, p, |ui| {
+                setting_row(ui, "Gemini API Key", None, p, |ui| {
                     ui.label(
-                        egui::RichText::new(format!("✓  Global shortcut: {} ({})", self.settings.hotkey, self.hotkey_status))
-                            .color(p.fg),
+                        egui::RichText::new(if self.has_gemini_key { "Ready" } else { "Not found" })
+                            .font(semibold(12.0))
+                            .color(if self.has_gemini_key { p.fg } else { p.danger_bg }),
                     );
+                });
+                hairline(ui, p);
+                setting_row(ui, "Global Shortcut", None, p, |ui| {
+                    ui.label(
+                        egui::RichText::new(&self.settings.hotkey)
+                            .font(semibold(12.0))
+                            .color(p.fg_secondary),
+                    );
+                });
+                hairline(ui, p);
+                setting_row(ui, "Audio & Engine", None, p, |ui| {
                     ui.label(
                         egui::RichText::new(format!(
-                            "✓  Audio: {} · Brain: {}",
+                            "{} · {}",
                             self.audio_info,
                             if self.brain_connected { "Ready" } else { "Starting…" }
                         ))
-                        .color(p.fg),
+                        .font(FontId::proportional(12.0))
+                        .color(p.fg_secondary),
                     );
                 });
+            });
 
-            ui.add_space(10.0);
+            ui.add_space(12.0);
             ui.label(
                 egui::RichText::new(
-                    "Screenshots & optional voice go only to Google Gemini Free Tier (Google may use Free Tier data to improve its products). Password fields are never read. Press Esc twice anytime to stop immediately.",
+                    "Screenshots & optional voice go only to Google Gemini Free Tier (₹0). Password fields are never read. Press Esc twice anytime to stop immediately.",
                 )
-                .small()
+                .font(FontId::proportional(11.5))
                 .color(p.fg_muted),
             );
 
             ui.add_space(14.0);
             ui.horizontal(|ui| {
-                let primary = egui::Button::new(
-                    egui::RichText::new("Allow Desktop Control & Start")
-                        .color(p.accent_fg)
-                        .strong(),
-                )
-                .fill(p.accent_bg);
-                if ui.add(primary).clicked() {
+                ui.add_space(132.0);
+                if primary_pill_button(ui, "Allow Desktop Control & Start", p, true).clicked() {
                     self.settings.onboarding_complete = true;
                     self.settings.default_mode = Mode::Drive;
                     self.mode = Mode::Drive;
@@ -1268,8 +1295,8 @@ mod windows_app {
                     let _ = self.ensure_session_connected();
                     self.request_input_focus = true;
                 }
-
-                if ui.button("Guide Mode Only").clicked() {
+                ui.add_space(8.0);
+                if ghost_pill_button(ui, "Guide Mode Only", p).clicked() {
                     self.settings.onboarding_complete = true;
                     self.settings.default_mode = Mode::Guide;
                     self.mode = Mode::Guide;
@@ -1285,390 +1312,414 @@ mod windows_app {
 
         fn draw_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
             let p = self.palette();
-            ui.add_space(6.0);
-            ui.separator();
+            hairline(ui, p);
             ui.add_space(4.0);
 
-            egui::ScrollArea::vertical().max_height(460.0).show(ui, |ui| {
-                // 1. Desktop Control & Mode
-                ui.label(egui::RichText::new("Desktop Control").strong().color(p.fg));
-                ui.horizontal(|ui| {
-                    ui.label("Mode:");
-                    let prev = self.mode;
-                    egui::ComboBox::from_id_salt("settings-mode")
-                        .selected_text(match self.mode {
-                            Mode::Drive => "Control (real mouse, keyboard & apps)",
-                            Mode::Guide => "Guide (screen annotations only)",
-                            Mode::Background => "Single App (background UI Automation)",
-                            Mode::DryRun => "Preview (dry run, no actions)",
-                        })
-                        .width(290.0)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.mode, Mode::Drive, "Control (real mouse, keyboard & apps)");
-                            ui.selectable_value(&mut self.mode, Mode::Guide, "Guide (screen annotations only)");
-                            ui.selectable_value(
-                                &mut self.mode,
-                                Mode::Background,
-                                "Single App (background UI Automation)",
-                            );
-                            ui.selectable_value(&mut self.mode, Mode::DryRun, "Preview (dry run, no actions)");
-                        });
-                    if self.mode != prev {
-                        self.settings.default_mode = self.mode;
-                        let _ = settings::save(&self.settings);
-                        self.session_needs_reconnect = true;
-                        if self.mode == Mode::Drive && !self.drive_consented {
-                            self.pending_drive_consent = true;
-                            self.drive_consent_checkbox = false;
-                        } else {
-                            let _ = self.ensure_session_connected();
-                        }
-                    }
-                });
+            // macOS-style segmented tab strip
+            ui.horizontal(|ui| {
+                mac_segmented(
+                    ui,
+                    &mut self.settings_tab,
+                    &[
+                        (SettingsTab::General, "General"),
+                        (SettingsTab::Voice, "Voice"),
+                        (SettingsTab::Models, "Models"),
+                        (SettingsTab::Memory, "Memory"),
+                        (SettingsTab::System, "System"),
+                    ],
+                    p,
+                );
+            });
 
-                if ui
-                    .checkbox(&mut self.settings.private_scope, "Restrict Simmy to a single private app")
-                    .changed()
-                {
-                    let _ = settings::save(&self.settings);
-                    self.session_needs_reconnect = true;
-                    let _ = self.ensure_session_connected();
-                }
-                if self.settings.private_scope || self.mode == Mode::Background {
-                    ui.horizontal(|ui| {
-                        ui.label("Target app:");
-                        let prev_app = self.settings.target_app.clone();
-                        egui::ComboBox::from_id_salt("settings-target-app")
-                            .selected_text(if self.settings.target_app.is_empty() {
-                                "Select app…"
-                            } else {
-                                &self.settings.target_app
-                            })
-                            .width(200.0)
-                            .show_ui(ui, |ui| {
-                                for app in &self.visible_apps {
-                                    ui.selectable_value(&mut self.settings.target_app, app.clone(), app);
+            ui.add_space(10.0);
+
+            egui::ScrollArea::vertical().max_height(398.0).show(ui, |ui| match self.settings_tab {
+                SettingsTab::General => {
+                    inset_card(ui, p, |ui| {
+                        setting_row(
+                            ui,
+                            "Appearance",
+                            Some("Pure monochrome Obsidian Dark or Alabaster Light"),
+                            p,
+                            |ui| {
+                                let mut theme = self.settings.theme;
+                                // Note: setting_row lays out right-to-left, so pass Light then Dark to display [Dark | Light] right-aligned tightly.
+                                if mac_segmented(
+                                    ui,
+                                    &mut theme,
+                                    &[(ThemeMode::Light, "Light"), (ThemeMode::Dark, "Dark")],
+                                    p,
+                                ) {
+                                    self.settings.theme = theme;
+                                    let _ = settings::save(&self.settings);
+                                    apply_luxury_theme(ctx, theme);
+                                    self.applied_theme = theme;
+                                }
+                            },
+                        );
+                        hairline(ui, p);
+                        setting_row(ui, "Desktop Mode", Some("Choose how Simmy interacts with apps"), p, |ui| {
+                            let prev = self.mode;
+                            egui::ComboBox::from_id_salt("settings-mode")
+                                .selected_text(match self.mode {
+                                    Mode::Drive => "Control (Drive)",
+                                    Mode::Guide => "Guide (annotations)",
+                                    Mode::Background => "Single App (UIA)",
+                                    Mode::DryRun => "Preview (Dry run)",
+                                })
+                                .width(175.0)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut self.mode, Mode::Drive, "Control (Drive)");
+                                    ui.selectable_value(&mut self.mode, Mode::Guide, "Guide (annotations)");
+                                    ui.selectable_value(&mut self.mode, Mode::Background, "Single App (UIA)");
+                                    ui.selectable_value(&mut self.mode, Mode::DryRun, "Preview (Dry run)");
+                                });
+                            if self.mode != prev {
+                                self.settings.default_mode = self.mode;
+                                let _ = settings::save(&self.settings);
+                                self.session_needs_reconnect = true;
+                                if self.mode == Mode::Drive && !self.drive_consented {
+                                    self.pending_drive_consent = true;
+                                    self.drive_consent_checkbox = false;
+                                } else {
+                                    let _ = self.ensure_session_connected();
+                                }
+                            }
+                        });
+                        hairline(ui, p);
+                        setting_row(ui, "Private Single App", Some("Restrict capture & input to one app"), p, |ui| {
+                            if mac_toggle(ui, &mut self.settings.private_scope, p).changed() {
+                                let _ = settings::save(&self.settings);
+                                self.session_needs_reconnect = true;
+                                let _ = self.ensure_session_connected();
+                            }
+                        });
+                        if self.settings.private_scope || self.mode == Mode::Background {
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new("Target app").color(p.fg_secondary));
+                                let prev_app = self.settings.target_app.clone();
+                                egui::ComboBox::from_id_salt("settings-target-app")
+                                    .selected_text(if self.settings.target_app.is_empty() {
+                                        "Select app…"
+                                    } else {
+                                        &self.settings.target_app
+                                    })
+                                    .width(190.0)
+                                    .show_ui(ui, |ui| {
+                                        for app in &self.visible_apps {
+                                            ui.selectable_value(&mut self.settings.target_app, app.clone(), app);
+                                        }
+                                    });
+                                if ui.small_button("Refresh").clicked() {
+                                    self.visible_apps = visible_app_names();
+                                }
+                                if self.settings.target_app != prev_app {
+                                    let _ = settings::save(&self.settings);
+                                    self.session_needs_reconnect = true;
+                                    let _ = self.ensure_session_connected();
                                 }
                             });
-                        if ui.small_button("Refresh").clicked() {
-                            self.visible_apps = visible_app_names();
                         }
-                        if self.settings.target_app != prev_app {
-                            let _ = settings::save(&self.settings);
-                            self.session_needs_reconnect = true;
-                            let _ = self.ensure_session_connected();
-                        }
+                    });
+
+                    ui.add_space(8.0);
+                    inset_card(ui, p, |ui| {
+                        setting_row(ui, "Focus Behavior", Some("Where focus stays after pressing Enter"), p, |ui| {
+                            let old_fp = self.settings.focus_policy;
+                            egui::ComboBox::from_id_salt("focus-policy")
+                                .selected_text(match self.settings.focus_policy {
+                                    FocusPolicy::Automatic => "Automatic",
+                                    FocusPolicy::KeepInSimmy => "Keep in Simmy",
+                                    FocusPolicy::KeepInTarget => "Keep in target app",
+                                })
+                                .width(175.0)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut self.settings.focus_policy, FocusPolicy::Automatic, "Automatic");
+                                    ui.selectable_value(
+                                        &mut self.settings.focus_policy,
+                                        FocusPolicy::KeepInSimmy,
+                                        "Keep in Simmy",
+                                    );
+                                    ui.selectable_value(
+                                        &mut self.settings.focus_policy,
+                                        FocusPolicy::KeepInTarget,
+                                        "Keep in target app",
+                                    );
+                                });
+                            if self.settings.focus_policy != old_fp {
+                                let _ = settings::save(&self.settings);
+                            }
+                        });
+                        hairline(ui, p);
+                        setting_row(ui, "Action Speed", Some("Pointer & typing cadence in Control mode"), p, |ui| {
+                            let old_sp = self.settings.action_speed;
+                            egui::ComboBox::from_id_salt("action-speed")
+                                .selected_text(format!("{:?}", self.settings.action_speed))
+                                .width(120.0)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut self.settings.action_speed, ActionSpeed::Deliberate, "Deliberate");
+                                    ui.selectable_value(&mut self.settings.action_speed, ActionSpeed::Balanced, "Balanced");
+                                    ui.selectable_value(&mut self.settings.action_speed, ActionSpeed::Fast, "Fast");
+                                });
+                            if self.settings.action_speed != old_sp {
+                                let _ = settings::save(&self.settings);
+                                self.session_needs_reconnect = true;
+                            }
+                        });
+                        hairline(ui, p);
+                        setting_row(ui, "Desktop Overlays", Some("Transparent click-through visual highlights"), p, |ui| {
+                            if mac_toggle(ui, &mut self.settings.overlays_enabled, p).changed() {
+                                let _ = settings::save(&self.settings);
+                                if let Some(w) = &self.worker {
+                                    w.send(WorkerCmd::SetOverlaysPaused(!self.settings.overlays_enabled));
+                                }
+                                self.session_needs_reconnect = true;
+                            }
+                            if ui.small_button("Test").clicked()
+                                && let Some(ov) = &self.overlay
+                            {
+                                let _ = ov.apply(OverlayOp::Add(OverlayItem {
+                                    id: Some("simmy_test_box".into()),
+                                    shape: OverlayShape::Box {
+                                        rect: [160.0, 160.0, 290.0, 80.0],
+                                    },
+                                    color: [245, 245, 247, 235],
+                                    width: 2.5,
+                                    label: Some("Simmy overlay".into()),
+                                    keep: false,
+                                    ttl_ms: 3000,
+                                }));
+                            }
+                        });
                     });
                 }
 
-                ui.horizontal(|ui| {
-                    ui.label("Focus:");
-                    let old_fp = self.settings.focus_policy;
-                    egui::ComboBox::from_id_salt("focus-policy")
-                        .selected_text(self.settings.focus_policy.label())
-                        .width(260.0)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(
-                                &mut self.settings.focus_policy,
-                                FocusPolicy::Automatic,
-                                FocusPolicy::Automatic.label(),
-                            );
-                            ui.selectable_value(
-                                &mut self.settings.focus_policy,
-                                FocusPolicy::KeepInSimmy,
-                                FocusPolicy::KeepInSimmy.label(),
-                            );
-                            ui.selectable_value(
-                                &mut self.settings.focus_policy,
-                                FocusPolicy::KeepInTarget,
-                                FocusPolicy::KeepInTarget.label(),
-                            );
+                SettingsTab::Voice => {
+                    inset_card(ui, p, |ui| {
+                        setting_row(ui, "Live Microphone", Some(&self.audio_info), p, |ui| {
+                            if mac_toggle(ui, &mut self.settings.voice_enabled, p).changed() {
+                                let _ = settings::save(&self.settings);
+                            }
                         });
-                    if self.settings.focus_policy != old_fp {
-                        let _ = settings::save(&self.settings);
-                    }
-
-                    ui.label("Speed:");
-                    let old_sp = self.settings.action_speed;
-                    egui::ComboBox::from_id_salt("action-speed")
-                        .selected_text(format!("{:?}", self.settings.action_speed))
-                        .width(105.0)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.settings.action_speed, ActionSpeed::Deliberate, "Deliberate");
-                            ui.selectable_value(&mut self.settings.action_speed, ActionSpeed::Balanced, "Balanced");
-                            ui.selectable_value(&mut self.settings.action_speed, ActionSpeed::Fast, "Fast");
-                        });
-                    if self.settings.action_speed != old_sp {
-                        let _ = settings::save(&self.settings);
-                        self.session_needs_reconnect = true;
-                    }
-                });
-
-                if ui
-                    .checkbox(
-                        &mut self.settings.auto_resume_on_idle,
-                        "Auto-resume readiness after 3 s idle following manual takeover",
-                    )
-                    .changed()
-                {
-                    let _ = settings::save(&self.settings);
-                    self.session_needs_reconnect = true;
-                }
-
-                ui.add_space(6.0);
-                ui.separator();
-                ui.add_space(4.0);
-
-                // 2. Voice & Echo Guard
-                ui.label(egui::RichText::new("Voice & Audio").strong().color(p.fg));
-                if ui
-                    .checkbox(&mut self.settings.voice_enabled, format!("Enable microphone ({})", self.audio_info))
-                    .changed()
-                {
-                    let _ = settings::save(&self.settings);
-                }
-                if ui
-                    .checkbox(
-                        &mut self.settings.echo_guard,
-                        "Speaker Echo Guard (recommended on laptop speakers — turn off on headphones)",
-                    )
-                    .changed()
-                {
-                    let _ = settings::save(&self.settings);
-                    if let Some(w) = &self.worker {
-                        w.send(WorkerCmd::SetEchoGuard(self.settings.echo_guard));
-                    }
-                }
-
-                ui.add_space(6.0);
-                ui.separator();
-                ui.add_space(4.0);
-
-                // 3. Appearance & Overlays
-                ui.label(egui::RichText::new("Appearance & Overlays").strong().color(p.fg));
-                ui.horizontal(|ui| {
-                    ui.label("Theme:");
-                    for theme in [ThemeMode::Dark, ThemeMode::Light] {
-                        let selected = self.settings.theme == theme;
-                        let btn = if selected {
-                            egui::Button::new(egui::RichText::new(theme.label()).color(p.accent_fg).strong())
-                                .fill(p.accent_bg)
-                        } else {
-                            egui::Button::new(egui::RichText::new(theme.label()).color(p.fg)).fill(p.surface)
-                        };
-                        if ui.add(btn).clicked() && !selected {
-                            self.settings.theme = theme;
-                            let _ = settings::save(&self.settings);
-                            apply_theme(ctx, theme);
-                            self.applied_theme = theme;
-                        }
-                    }
-                });
-                ui.horizontal(|ui| {
-                    if ui
-                        .checkbox(&mut self.settings.overlays_enabled, "Screen overlays")
-                        .changed()
-                    {
-                        let _ = settings::save(&self.settings);
-                        if let Some(w) = &self.worker {
-                            w.send(WorkerCmd::SetOverlaysPaused(!self.settings.overlays_enabled));
-                        }
-                        self.session_needs_reconnect = true;
-                    }
-                    ui.label("Fade (s):");
-                    if ui.add(egui::Slider::new(&mut self.settings.overlay_ttl_s, 1.5..=20.0)).changed() {
-                        let _ = settings::save(&self.settings);
-                    }
-                    if ui.small_button("Test").clicked()
-                        && let Some(ov) = &self.overlay
-                    {
-                        let _ = ov.apply(OverlayOp::Add(OverlayItem {
-                            id: Some("simmy_test_box".into()),
-                            shape: OverlayShape::Box {
-                                rect: [140.0, 140.0, 300.0, 84.0],
+                        hairline(ui, p);
+                        setting_row(
+                            ui,
+                            "Speaker Echo Guard",
+                            Some("Prevents laptop speakers repeating into your mic (off on headphones)"),
+                            p,
+                            |ui| {
+                                if mac_toggle(ui, &mut self.settings.echo_guard, p).changed() {
+                                    let _ = settings::save(&self.settings);
+                                    if let Some(w) = &self.worker {
+                                        w.send(WorkerCmd::SetEchoGuard(self.settings.echo_guard));
+                                    }
+                                }
                             },
-                            color: [245, 245, 247, 235],
-                            width: 2.5,
-                            label: Some("Simmy overlay".into()),
-                            keep: false,
-                            ttl_ms: 3500,
-                        }));
-                    }
-                });
-
-                ui.add_space(6.0);
-                ui.separator();
-                ui.add_space(4.0);
-
-                // 4. Models (Google Gemini Free Tier only)
-                ui.label(egui::RichText::new("Google Gemini Models (Free Tier · ₹0)").strong().color(p.fg));
-                if ui
-                    .checkbox(
-                        &mut self.settings.live_primary,
-                        "Use Gemini 3.8 Live as primary real-time engine",
-                    )
-                    .changed()
-                {
-                    let _ = settings::save(&self.settings);
+                        );
+                        hairline(ui, p);
+                        setting_row(
+                            ui,
+                            "Auto-Resume After Takeover",
+                            Some("Return to ready state 3 seconds after manual input"),
+                            p,
+                            |ui| {
+                                if mac_toggle(ui, &mut self.settings.auto_resume_on_idle, p).changed() {
+                                    let _ = settings::save(&self.settings);
+                                    self.session_needs_reconnect = true;
+                                }
+                            },
+                        );
+                    });
                 }
-                ui.horizontal(|ui| {
-                    ui.label("Live:");
-                    let old_l = self.settings.live_model.clone();
-                    egui::ComboBox::from_id_salt("live-model")
-                        .selected_text(&self.settings.live_model)
-                        .show_ui(ui, |ui| {
-                            for &m in PERMITTED_LIVE_MODELS {
-                                ui.selectable_value(&mut self.settings.live_model, m.to_string(), m);
+
+                SettingsTab::Models => {
+                    inset_card(ui, p, |ui| {
+                        setting_row(
+                            ui,
+                            "Gemini 3.8 Live Primary",
+                            Some("Google Gemini Free Tier only (₹0 · zero paid fallback · zero local weights)"),
+                            p,
+                            |ui| {
+                                if mac_toggle(ui, &mut self.settings.live_primary, p).changed() {
+                                    let _ = settings::save(&self.settings);
+                                }
+                            },
+                        );
+                        hairline(ui, p);
+                        setting_row(ui, "Live Engine", Some("Real-time voice, vision & computer-use"), p, |ui| {
+                            let old_l = self.settings.live_model.clone();
+                            egui::ComboBox::from_id_salt("live-model")
+                                .selected_text(&self.settings.live_model)
+                                .width(220.0)
+                                .show_ui(ui, |ui| {
+                                    for &m in PERMITTED_LIVE_MODELS {
+                                        ui.selectable_value(&mut self.settings.live_model, m.to_string(), m);
+                                    }
+                                });
+                            if self.settings.live_model != old_l {
+                                let _ = settings::save(&self.settings);
                             }
                         });
-                    if self.settings.live_model != old_l {
-                        let _ = settings::save(&self.settings);
-                    }
-
-                    ui.label("Grounder:");
-                    let old_p = self.settings.planner_model.clone();
-                    egui::ComboBox::from_id_salt("planner-model")
-                        .selected_text(&self.settings.planner_model)
-                        .show_ui(ui, |ui| {
-                            for &m in PERMITTED_PLANNER_MODELS {
-                                ui.selectable_value(&mut self.settings.planner_model, m.to_string(), m);
+                        hairline(ui, p);
+                        setting_row(ui, "Visual Grounder / Fallback", Some("Used only when Windows UIA misses"), p, |ui| {
+                            let old_p = self.settings.planner_model.clone();
+                            egui::ComboBox::from_id_salt("planner-model")
+                                .selected_text(&self.settings.planner_model)
+                                .width(220.0)
+                                .show_ui(ui, |ui| {
+                                    for &m in PERMITTED_PLANNER_MODELS {
+                                        ui.selectable_value(&mut self.settings.planner_model, m.to_string(), m);
+                                    }
+                                });
+                            if self.settings.planner_model != old_p {
+                                let _ = settings::save(&self.settings);
+                                self.restart_brain();
                             }
                         });
-                    if self.settings.planner_model != old_p {
-                        let _ = settings::save(&self.settings);
-                        self.restart_brain();
-                    }
-                });
-
-                ui.add_space(6.0);
-                ui.separator();
-                ui.add_space(4.0);
-
-                // 5. Shortcut & Startup
-                ui.label(egui::RichText::new("Shortcut & Startup").strong().color(p.fg));
-                ui.horizontal(|ui| {
-                    ui.label("Global shortcut:");
-                    ui.add(egui::TextEdit::singleline(&mut self.hotkey_draft).desired_width(160.0));
-                    if ui.button("Apply").clicked() {
-                        self.settings.hotkey = self.hotkey_draft.trim().to_string();
-                        if let Some(t) = &self.tray {
-                            t.set_hotkey(&self.settings.hotkey);
-                        }
-                        let _ = settings::save(&self.settings);
-                    }
-                    ui.label(egui::RichText::new(&self.hotkey_status).small().color(p.fg_muted));
-                });
-                if ui
-                    .checkbox(&mut self.settings.autostart_on_login, "Start minimized at Windows login")
-                    .changed()
-                    && let Ok(exe) = std::env::current_exe()
-                {
-                    match set_login_autostart(self.settings.autostart_on_login, &exe) {
-                        Ok(()) => {
-                            let _ = settings::save(&self.settings);
-                            self.settings_status = if self.settings.autostart_on_login {
-                                "Login autostart enabled.".into()
-                            } else {
-                                "Login autostart disabled.".into()
-                            };
-                        }
-                        Err(e) => {
-                            self.settings.autostart_on_login = !self.settings.autostart_on_login;
-                            self.settings_status = e;
-                        }
-                    }
+                    });
                 }
 
-                ui.add_space(6.0);
-                ui.separator();
-                ui.add_space(4.0);
+                SettingsTab::Memory => {
+                    inset_card(ui, p, |ui| {
+                        ui.label(egui::RichText::new("Custom Instructions").font(semibold(13.0)).color(p.fg));
+                        ui.add_space(4.0);
+                        ui.add(
+                            egui::TextEdit::multiline(&mut self.settings.custom_instructions)
+                                .hint_text("e.g. Keep spoken replies concise. Prefer Chrome for web searches.")
+                                .desired_rows(3)
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            if primary_pill_button(ui, "Save", p, true).clicked() {
+                                let _ = settings::save(&self.settings);
+                                if let Some(w) = &self.worker {
+                                    w.send(WorkerCmd::UpdateMemory(self.settings.custom_instructions.clone()));
+                                }
+                                self.settings_status = "Saved".into();
+                            }
+                            if ghost_pill_button(ui, "Clear Memory", p).clicked() {
+                                self.settings.custom_instructions.clear();
+                                self.chat.clear();
+                                let _ = settings::save(&self.settings);
+                                if let Some(w) = &self.worker {
+                                    w.send(WorkerCmd::UpdateMemory(String::new()));
+                                }
+                                self.settings_status = "Cleared".into();
+                            }
+                            if !self.settings_status.is_empty() {
+                                ui.label(egui::RichText::new(&self.settings_status).small().color(p.fg_muted));
+                            }
+                        });
+                    });
 
-                // 6. Custom Instructions & App Notes
-                ui.label(egui::RichText::new("Custom Instructions & Memory").strong().color(p.fg));
-                ui.add(
-                    egui::TextEdit::multiline(&mut self.settings.custom_instructions)
-                        .hint_text("e.g. Keep spoken replies concise. Prefer Chrome for web searches.")
-                        .desired_rows(2)
-                        .desired_width(f32::INFINITY),
-                );
-                ui.horizontal(|ui| {
-                    if ui.button("Save instructions").clicked() {
-                        let _ = settings::save(&self.settings);
-                        if let Some(w) = &self.worker {
-                            w.send(WorkerCmd::UpdateMemory(self.settings.custom_instructions.clone()));
-                        }
-                        self.settings_status = "Saved.".into();
-                    }
-                    if ui.button("Clear memory").clicked() {
-                        self.settings.custom_instructions.clear();
-                        self.chat.clear();
-                        let _ = settings::save(&self.settings);
-                        if let Some(w) = &self.worker {
-                            w.send(WorkerCmd::UpdateMemory(String::new()));
-                        }
-                        self.settings_status = "Cleared.".into();
-                    }
-                    if !self.settings_status.is_empty() {
-                        ui.label(egui::RichText::new(&self.settings_status).small().color(p.fg_muted));
-                    }
-                });
-
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.note_app_draft).desired_width(105.0).hint_text("app"));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.note_text_draft)
-                            .desired_width(240.0)
-                            .hint_text("Private app note…"),
-                    );
-                    if ui.small_button("Save").clicked() {
-                        let app = self.note_app_draft.trim().to_string();
-                        let note = self.note_text_draft.trim().to_string();
-                        self.note_status = match app_notes::command(&["set".into(), app.clone(), note]) {
-                            Ok(()) => format!("Saved note for {app}."),
-                            Err(e) => e,
-                        };
-                    }
-                    if ui.small_button("Remove").clicked() {
-                        let app = self.note_app_draft.trim().to_string();
-                        self.note_status = match app_notes::command(&["remove".into(), app.clone()]) {
-                            Ok(()) => format!("Removed note for {app}."),
-                            Err(e) => e,
-                        };
-                    }
-                });
-                if !self.note_status.is_empty() {
-                    ui.label(egui::RichText::new(&self.note_status).small().color(p.fg_muted));
-                }
-
-                ui.add_space(6.0);
-                ui.separator();
-                ui.add_space(4.0);
-
-                // 7. Advanced & Diagnostics (collapsed by default — zero clutter!)
-                egui::CollapsingHeader::new("Diagnostics & Logs").show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        if ui.small_button("Restart brain").clicked() {
-                            self.restart_brain();
-                        }
-                        if ui.small_button("Run onboarding").clicked() {
-                            self.panel = ActivePanel::Onboarding;
-                        }
-                        if ui.small_button("Quit Simmy").clicked() {
-                            self.quit_cleanly(ctx);
+                    ui.add_space(8.0);
+                    inset_card(ui, p, |ui| {
+                        ui.label(egui::RichText::new("Private App Note").font(semibold(13.0)).color(p.fg));
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.note_app_draft)
+                                    .desired_width(115.0)
+                                    .hint_text("App name"),
+                            );
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.note_text_draft)
+                                    .desired_width(250.0)
+                                    .hint_text("Note sent only in Private mode…"),
+                            );
+                            if ui.small_button("Save").clicked() {
+                                let app = self.note_app_draft.trim().to_string();
+                                let note = self.note_text_draft.trim().to_string();
+                                self.note_status = match app_notes::command(&["set".into(), app.clone(), note]) {
+                                    Ok(()) => format!("Saved for {app}"),
+                                    Err(e) => e,
+                                };
+                            }
+                            if ui.small_button("Remove").clicked() {
+                                let app = self.note_app_draft.trim().to_string();
+                                self.note_status = match app_notes::command(&["remove".into(), app.clone()]) {
+                                    Ok(()) => format!("Removed {app}"),
+                                    Err(e) => e,
+                                };
+                            }
+                        });
+                        if !self.note_status.is_empty() {
+                            ui.label(egui::RichText::new(&self.note_status).small().color(p.fg_muted));
                         }
                     });
-                    ui.add_space(4.0);
-                    egui::ScrollArea::vertical()
-                        .id_salt("diag-log-scroll")
-                        .stick_to_bottom(true)
-                        .max_height(110.0)
-                        .show(ui, |ui| {
-                            for line in &self.logs {
-                                ui.monospace(egui::RichText::new(line).small().color(p.fg_muted));
+                }
+
+                SettingsTab::System => {
+                    inset_card(ui, p, |ui| {
+                        setting_row(ui, "Global Shortcut", Some(&self.hotkey_status), p, |ui| {
+                            if ui.small_button("Apply").clicked() {
+                                self.settings.hotkey = self.hotkey_draft.trim().to_string();
+                                if let Some(t) = &self.tray {
+                                    t.set_hotkey(&self.settings.hotkey);
+                                }
+                                let _ = settings::save(&self.settings);
+                            }
+                            ui.add(egui::TextEdit::singleline(&mut self.hotkey_draft).desired_width(150.0));
+                        });
+                        hairline(ui, p);
+                        setting_row(ui, "Launch at Windows Login", Some("Start minimized in system tray"), p, |ui| {
+                            if mac_toggle(ui, &mut self.settings.autostart_on_login, p).changed()
+                                && let Ok(exe) = std::env::current_exe()
+                            {
+                                match set_login_autostart(self.settings.autostart_on_login, &exe) {
+                                    Ok(()) => {
+                                        let _ = settings::save(&self.settings);
+                                    }
+                                    Err(e) => {
+                                        self.settings.autostart_on_login = !self.settings.autostart_on_login;
+                                        self.settings_status = e;
+                                    }
+                                }
                             }
                         });
-                });
+                        hairline(ui, p);
+                        setting_row(ui, "Overlay Fade Duration", Some("Seconds before annotations auto-fade"), p, |ui| {
+                            if ui
+                                .add(egui::Slider::new(&mut self.settings.overlay_ttl_s, 1.5..=20.0).max_decimals(1))
+                                .changed()
+                            {
+                                let _ = settings::save(&self.settings);
+                            }
+                        });
+                    });
+
+                    ui.add_space(8.0);
+                    inset_card(ui, p, |ui| {
+                        ui.horizontal(|ui| {
+                            if ghost_pill_button(ui, "Restart Engine", p).clicked() {
+                                self.restart_brain();
+                            }
+                            if ghost_pill_button(ui, "Onboarding", p).clicked() {
+                                self.panel = ActivePanel::Onboarding;
+                            }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ghost_pill_button(ui, "Quit Simmy", p).clicked() {
+                                    self.quit_cleanly(ctx);
+                                }
+                            });
+                        });
+                        ui.add_space(6.0);
+                        egui::CollapsingHeader::new(egui::RichText::new("Activity Log").small().color(p.fg_muted))
+                            .show(ui, |ui| {
+                                egui::ScrollArea::vertical()
+                                    .id_salt("diag-log-scroll")
+                                    .stick_to_bottom(true)
+                                    .max_height(88.0)
+                                    .show(ui, |ui| {
+                                        for line in &self.logs {
+                                            ui.monospace(egui::RichText::new(line).small().color(p.fg_muted));
+                                        }
+                                    });
+                            });
+                    });
+                }
             });
         }
 
@@ -1676,33 +1727,28 @@ mod windows_app {
             let p = self.palette();
             if self.pending_drive_consent {
                 let resp = egui::Modal::new(egui::Id::new("drive-consent-modal")).show(ctx, |ui| {
-                    ui.label(egui::RichText::new("Allow Desktop Control?").size(16.0).strong().color(p.fg));
-                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new("Allow Desktop Control?").font(semibold(16.0)).color(p.fg));
+                    ui.add_space(6.0);
                     ui.label(
-                        egui::RichText::new(
-                            "Simmy will move your mouse, type, and open apps via Windows SendInput.",
-                        )
-                        .color(p.fg_muted),
+                        egui::RichText::new("Simmy will move your mouse, type, and open apps via Windows SendInput.")
+                            .color(p.fg_secondary),
                     );
                     ui.label(
                         egui::RichText::new(
-                            "• Touching your mouse or keyboard interrupts Simmy immediately.\n• Press Esc twice anytime to stop everything.\n• Sensitive actions pause for your approval.",
+                            "• Manual mouse or keyboard input pauses Simmy immediately.\n• Press Esc twice anytime to stop everything.\n• Sensitive actions pause for your approval.",
                         )
                         .small()
                         .color(p.fg_muted),
                     );
-                    ui.add_space(8.0);
-                    ui.checkbox(&mut self.drive_consent_checkbox, "I allow Simmy to control my desktop.");
-                    ui.add_space(8.0);
+                    ui.add_space(10.0);
                     ui.horizontal(|ui| {
-                        let ok = ui
-                            .add_enabled(
-                                self.drive_consent_checkbox,
-                                egui::Button::new(egui::RichText::new("Allow Control").color(p.accent_fg).strong())
-                                    .fill(p.accent_bg),
-                            )
-                            .clicked();
-                        let cancel = ui.button("Cancel").clicked();
+                        mac_toggle(ui, &mut self.drive_consent_checkbox, p);
+                        ui.label(egui::RichText::new("I allow Simmy to control my desktop").color(p.fg));
+                    });
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| {
+                        let ok = primary_pill_button(ui, "Allow Control", p, self.drive_consent_checkbox).clicked();
+                        let cancel = ghost_pill_button(ui, "Cancel", p).clicked();
                         (ok, cancel)
                     })
                     .inner
@@ -1726,31 +1772,17 @@ mod windows_app {
             if let Some(pend) = self.pending_confirm.clone() {
                 let rem = (pend.countdown_s - pend.received_at.elapsed().as_secs_f64()).max(0.0);
                 let resp = egui::Modal::new(egui::Id::new("approval-modal")).show(ctx, |ui| {
-                    ui.label(egui::RichText::new("Approve action?").size(16.0).strong().color(p.fg));
-                    ui.add_space(4.0);
-                    egui::Frame::new()
-                        .fill(p.surface)
-                        .stroke(egui::Stroke::new(1.0_f32, p.border))
-                        .corner_radius(egui::CornerRadius::same(8))
-                        .inner_margin(egui::Margin::symmetric(10, 8))
-                        .show(ui, |ui| {
-                            ui.monospace(egui::RichText::new(&pend.summary).color(p.fg));
-                        });
-                    ui.add_space(4.0);
-                    ui.label(
-                        egui::RichText::new(format!("Auto-denies in {:.0}s.", rem))
-                            .small()
-                            .color(p.fg_muted),
-                    );
-                    ui.add_space(8.0);
+                    ui.label(egui::RichText::new("Approve action?").font(semibold(16.0)).color(p.fg));
+                    ui.add_space(6.0);
+                    inset_card(ui, p, |ui| {
+                        ui.monospace(egui::RichText::new(&pend.summary).color(p.fg));
+                    });
+                    ui.add_space(6.0);
+                    ui.label(egui::RichText::new(format!("Auto-denies in {:.0}s", rem)).small().color(p.fg_muted));
+                    ui.add_space(10.0);
                     ui.horizontal(|ui| {
-                        let approve = ui
-                            .add(
-                                egui::Button::new(egui::RichText::new("Approve once").color(p.accent_fg).strong())
-                                    .fill(p.accent_bg),
-                            )
-                            .clicked();
-                        let deny = ui.button("Deny").clicked();
+                        let approve = primary_pill_button(ui, "Approve once", p, true).clicked();
+                        let deny = ghost_pill_button(ui, "Deny", p).clicked();
                         (approve, deny)
                     })
                     .inner
@@ -1773,7 +1805,6 @@ mod windows_app {
         fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
             self.poll_all(ctx);
 
-            // OS close (Alt+F4 / taskbar close) quits cleanly and releases screen capture immediately!
             if ctx.input(|i| i.viewport().close_requested()) && !self.quitting {
                 self.quitting = true;
                 if let Some(w) = &self.worker {
@@ -1810,24 +1841,30 @@ mod windows_app {
                 .frame(
                     egui::Frame::central_panel(&ctx.style())
                         .fill(p.bg)
-                        .inner_margin(egui::Margin::symmetric(12, 9))
-                        .stroke(egui::Stroke::new(1.0_f32, p.border))
-                        .corner_radius(egui::CornerRadius::same(14)),
+                        .inner_margin(egui::Margin::symmetric(14, 12))
+                        .stroke(Stroke::NONE)
+                        .corner_radius(CornerRadius::ZERO),
                 )
                 .show(ctx, |ui| {
-                    self.draw_floating_bar(ui, ctx);
-                    match self.panel {
-                        ActivePanel::Compact => {}
-                        ActivePanel::Conversation => self.draw_conversation_panel(ui),
-                        ActivePanel::Settings => self.draw_settings(ui, ctx),
-                        ActivePanel::Onboarding => self.draw_onboarding(ui),
+                    if self.panel == ActivePanel::Onboarding {
+                        self.draw_onboarding(ui, ctx);
+                    } else {
+                        self.draw_floating_bar(ui, ctx);
+                        match self.panel {
+                            ActivePanel::Compact => {}
+                            ActivePanel::Conversation => self.draw_conversation_panel(ui),
+                            ActivePanel::Settings => self.draw_settings(ui, ctx),
+                            ActivePanel::Onboarding => {}
+                        }
                     }
                 });
 
             self.draw_modals(ctx);
 
             if self.visible {
-                let repaint = if self.is_busy() || self.pending_confirm.is_some() {
+                let repaint = if self.mic_on {
+                    Duration::from_millis(50)
+                } else if self.is_busy() || self.pending_confirm.is_some() {
                     Duration::from_millis(100)
                 } else if !self.brain_connected {
                     Duration::from_secs(1)

@@ -1,0 +1,527 @@
+//! Luxury monochrome macOS / Skydive-inspired UI kit for Simmy.
+//!
+//! Pure obsidian & alabaster palette (zero blue/cyan/teal AI-slop accents),
+//! native Segoe UI Variable typography, custom anti-aliased vector icons,
+//! macOS capsule toggles, segmented controls, and inset grouped cards.
+
+#![cfg(windows)]
+
+use std::f32::consts::PI;
+
+use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect, Response, Sense, Stroke, StrokeKind, TextStyle, Ui, vec2};
+
+use crate::settings::ThemeMode;
+
+/// Pure monochrome design tokens (Obsidian Dark & Alabaster Light).
+#[derive(Clone, Copy)]
+pub struct Palette {
+    pub dark: bool,
+    pub bg: Color32,
+    pub elevated: Color32,
+    pub surface: Color32,
+    pub surface_hover: Color32,
+    pub hairline: Color32,
+    pub hairline_strong: Color32,
+    pub fg: Color32,
+    pub fg_secondary: Color32,
+    pub fg_muted: Color32,
+    pub pill_bg: Color32,
+    pub pill_fg: Color32,
+    pub danger_bg: Color32,
+    pub danger_fg: Color32,
+}
+
+impl Palette {
+    pub fn for_theme(theme: ThemeMode) -> Self {
+        match theme {
+            ThemeMode::Dark => Self {
+                dark: true,
+                bg: Color32::from_rgb(12, 12, 14),
+                elevated: Color32::from_rgb(20, 20, 23),
+                surface: Color32::from_rgb(28, 28, 32),
+                surface_hover: Color32::from_rgb(40, 40, 45),
+                hairline: Color32::from_rgb(38, 38, 43),
+                hairline_strong: Color32::from_rgb(58, 58, 65),
+                fg: Color32::from_rgb(245, 245, 247),
+                fg_secondary: Color32::from_rgb(164, 164, 172),
+                fg_muted: Color32::from_rgb(112, 112, 120),
+                pill_bg: Color32::from_rgb(245, 245, 247),
+                pill_fg: Color32::from_rgb(11, 11, 13),
+                danger_bg: Color32::from_rgb(198, 56, 56),
+                danger_fg: Color32::WHITE,
+            },
+            ThemeMode::Light => Self {
+                dark: false,
+                bg: Color32::from_rgb(250, 250, 251),
+                elevated: Color32::from_rgb(242, 242, 245),
+                surface: Color32::from_rgb(232, 232, 237),
+                surface_hover: Color32::from_rgb(220, 220, 226),
+                hairline: Color32::from_rgb(224, 224, 230),
+                hairline_strong: Color32::from_rgb(196, 196, 204),
+                fg: Color32::from_rgb(14, 14, 16),
+                fg_secondary: Color32::from_rgb(86, 86, 94),
+                fg_muted: Color32::from_rgb(138, 138, 148),
+                pill_bg: Color32::from_rgb(16, 16, 18),
+                pill_fg: Color32::WHITE,
+                danger_bg: Color32::from_rgb(192, 48, 48),
+                danger_fg: Color32::WHITE,
+            },
+        }
+    }
+}
+
+pub fn semibold_family() -> FontFamily {
+    FontFamily::Name("semibold".into())
+}
+
+pub fn semibold(size: f32) -> FontId {
+    FontId::new(size, semibold_family())
+}
+
+/// Load Windows' native Segoe UI Variable / Segoe UI Semibold so typography
+/// looks genuinely native macOS / Fluent luxury instead of generic egui fonts.
+pub fn install_luxury_fonts(ctx: &egui::Context) {
+    let mut fonts = FontDefinitions::default();
+    let regular_paths = [
+        r"C:\Windows\Fonts\SegUIVar.ttf",
+        r"C:\Windows\Fonts\segoeui.ttf",
+    ];
+    let semibold_paths = [
+        r"C:\Windows\Fonts\seguisb.ttf",
+        r"C:\Windows\Fonts\SegUIVar.ttf",
+        r"C:\Windows\Fonts\segoeui.ttf",
+    ];
+
+    if let Some(bytes) = regular_paths.iter().find_map(|p| std::fs::read(p).ok()) {
+        fonts
+            .font_data
+            .insert("simmy_ui".into(), FontData::from_owned(bytes).into());
+        fonts
+            .families
+            .entry(FontFamily::Proportional)
+            .or_default()
+            .insert(0, "simmy_ui".into());
+    }
+    if let Some(bytes) = semibold_paths.iter().find_map(|p| std::fs::read(p).ok()) {
+        fonts
+            .font_data
+            .insert("simmy_sb".into(), FontData::from_owned(bytes).into());
+        fonts
+            .families
+            .insert(semibold_family(), vec!["simmy_sb".into(), "simmy_ui".into()]);
+    } else {
+        let fallback = fonts
+            .families
+            .get(&FontFamily::Proportional)
+            .cloned()
+            .unwrap_or_default();
+        fonts.families.insert(semibold_family(), fallback);
+    }
+
+    ctx.set_fonts(fonts);
+}
+
+/// Apply strict monochrome luxury visuals & Apple-like spacing rhythm.
+pub fn apply_luxury_theme(ctx: &egui::Context, theme: ThemeMode) {
+    let p = Palette::for_theme(theme);
+    let mut v = if p.dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
+
+    v.window_fill = p.bg;
+    v.panel_fill = p.bg;
+    v.extreme_bg_color = p.elevated;
+    v.faint_bg_color = p.elevated;
+    v.override_text_color = Some(p.fg);
+
+    v.widgets.noninteractive.bg_fill = p.bg;
+    v.widgets.noninteractive.weak_bg_fill = p.elevated;
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.hairline);
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.fg);
+    v.widgets.noninteractive.corner_radius = CornerRadius::same(10);
+
+    v.widgets.inactive.bg_fill = p.surface;
+    v.widgets.inactive.weak_bg_fill = p.surface;
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.hairline);
+    v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.fg);
+    v.widgets.inactive.corner_radius = CornerRadius::same(10);
+
+    v.widgets.hovered.bg_fill = p.surface_hover;
+    v.widgets.hovered.weak_bg_fill = p.surface_hover;
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.hairline_strong);
+    v.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, p.fg);
+    v.widgets.hovered.corner_radius = CornerRadius::same(10);
+
+    v.widgets.active.bg_fill = p.pill_bg;
+    v.widgets.active.weak_bg_fill = p.pill_bg;
+    v.widgets.active.bg_stroke = Stroke::new(1.0_f32, p.pill_bg);
+    v.widgets.active.fg_stroke = Stroke::new(1.0_f32, p.pill_fg);
+    v.widgets.active.corner_radius = CornerRadius::same(10);
+
+    v.selection.bg_fill = if p.dark {
+        Color32::from_rgba_unmultiplied(245, 245, 247, 46)
+    } else {
+        Color32::from_rgba_unmultiplied(14, 14, 16, 36)
+    };
+    v.selection.stroke = Stroke::new(1.0_f32, p.fg);
+    v.text_cursor.stroke = Stroke::new(1.5_f32, p.fg);
+    v.window_corner_radius = CornerRadius::same(14);
+    v.window_stroke = Stroke::new(1.0_f32, p.hairline);
+    v.popup_shadow = egui::Shadow::NONE;
+    v.window_shadow = egui::Shadow::NONE;
+    ctx.set_visuals(v);
+
+    let mut style = (*ctx.style()).clone();
+    style.spacing.item_spacing = vec2(8.0, 8.0);
+    style.spacing.button_padding = vec2(12.0, 6.0);
+    style.spacing.combo_height = 220.0;
+    style.text_styles.insert(TextStyle::Body, FontId::proportional(13.5));
+    style.text_styles.insert(TextStyle::Button, FontId::proportional(13.0));
+    style.text_styles.insert(TextStyle::Small, FontId::proportional(11.5));
+    style.text_styles.insert(TextStyle::Heading, semibold(19.0));
+    style.text_styles.insert(TextStyle::Monospace, FontId::monospace(12.0));
+    ctx.set_style(style);
+}
+
+/// Embedded bespoke 64x64 monochrome squircle app icon for the Win32 window & Alt+Tab.
+pub fn simmy_viewport_icon() -> egui::IconData {
+    static RGBA: &[u8] = include_bytes!("../assets/simmy-icon-64.rgba");
+    egui::IconData {
+        rgba: RGBA.to_vec(),
+        width: 64,
+        height: 64,
+    }
+}
+
+/// Paint the sculpted monochrome Simmy squircle mark (used in bar & onboarding).
+pub fn paint_simmy_mark(painter: &egui::Painter, rect: Rect, p: Palette, active: bool, time: f64) {
+    let r = rect.width().min(rect.height());
+    let cr = (r * 0.28).round().clamp(4.0, 14.0) as u8;
+
+    // Subtle breathing monochrome halo when actively thinking/listening
+    if active {
+        let pulse = 0.5 + 0.5 * (time as f32 * 3.4).sin();
+        let halo_alpha = (22.0 + 36.0 * pulse) as u8;
+        let halo = Color32::from_rgba_unmultiplied(p.fg.r(), p.fg.g(), p.fg.b(), halo_alpha);
+        painter.rect_stroke(
+            rect.expand(2.5),
+            CornerRadius::same(cr.saturating_add(2)),
+            Stroke::new(1.5_f32, halo),
+            StrokeKind::Outside,
+        );
+    }
+
+    // Obsidian squircle body with crisp specular rim
+    let badge_fill = if p.dark {
+        Color32::from_rgb(24, 24, 28)
+    } else {
+        Color32::from_rgb(18, 18, 21)
+    };
+    let rim = Color32::from_rgba_unmultiplied(255, 255, 255, if p.dark { 46 } else { 32 });
+    painter.rect_filled(rect, CornerRadius::same(cr), badge_fill);
+    painter.rect_stroke(rect, CornerRadius::same(cr), Stroke::new(1.0_f32, rim), StrokeKind::Inside);
+
+    // Sculpted continuous geometric "S" twin-arc ribbon inside the badge
+    let c = rect.center();
+    let rm = r * 0.145;
+    let sw = (r * 0.095).max(1.8);
+    let stroke = Stroke::new(sw, Color32::from_rgb(248, 248, 250));
+
+    let arc_pts = |ac: Pos2, a0: f32, a1: f32| -> Vec<Pos2> {
+        let steps = 18;
+        (0..=steps)
+            .map(|i| {
+                let a = a0 + (a1 - a0) * (i as f32 / steps as f32);
+                Pos2::new(ac.x + rm * a.cos(), ac.y + rm * a.sin())
+            })
+            .collect()
+    };
+
+    let upper = arc_pts(Pos2::new(c.x, c.y - rm), 0.50 * PI, 1.76 * PI);
+    let lower = arc_pts(Pos2::new(c.x, c.y + rm), -0.50 * PI, 0.76 * PI);
+    painter.add(egui::Shape::line(upper, stroke));
+    painter.add(egui::Shape::line(lower, stroke));
+}
+
+/// Crisp SF-Symbols-style capsule microphone vector icon.
+pub fn paint_mic_icon(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
+    let s = size * 0.5;
+    let stroke = Stroke::new(1.5_f32, color);
+
+    // Capsule body
+    let cap_w = s * 0.62;
+    let cap_h = s * 1.05;
+    let cap = Rect::from_center_size(Pos2::new(center.x, center.y - s * 0.22), vec2(cap_w, cap_h));
+    painter.rect_stroke(cap, CornerRadius::same((cap_w * 0.5).round() as u8), stroke, StrokeKind::Middle);
+
+    // Lower U-cradle arc
+    let cradle_r = s * 0.58;
+    let cradle_c = Pos2::new(center.x, center.y - s * 0.14);
+    let pts: Vec<Pos2> = (0..=14)
+        .map(|i| {
+            let a = 0.08 * PI + 0.84 * PI * (i as f32 / 14.0);
+            Pos2::new(cradle_c.x + cradle_r * a.cos(), cradle_c.y + cradle_r * a.sin())
+        })
+        .collect();
+    painter.add(egui::Shape::line(pts, stroke));
+
+    // Stem + base
+    let stem_top = cradle_c.y + cradle_r;
+    let stem_bot = center.y + s * 0.78;
+    painter.line_segment([Pos2::new(center.x, stem_top), Pos2::new(center.x, stem_bot)], stroke);
+    painter.line_segment(
+        [
+            Pos2::new(center.x - s * 0.36, stem_bot),
+            Pos2::new(center.x + s * 0.36, stem_bot),
+        ],
+        stroke,
+    );
+}
+
+/// Smooth 4-bar monochrome live voice equalizer (Apple/Skydive style).
+pub fn paint_waveform(painter: &egui::Painter, rect: Rect, color: Color32, level: f32, time: f64) {
+    let bars = 4usize;
+    let bar_w = 2.4_f32;
+    let gap = 2.6_f32;
+    let total_w = bars as f32 * bar_w + (bars - 1) as f32 * gap;
+    let x0 = rect.center().x - total_w * 0.5;
+    let cy = rect.center().y;
+    let max_h = rect.height() * 0.85;
+    let amp = (level * 5.0).clamp(0.18, 1.0);
+    let t = time as f32;
+
+    for i in 0..bars {
+        let phase = t * 6.5 + i as f32 * 1.15;
+        let wave = 0.35 + 0.65 * phase.sin().abs();
+        let h = (max_h * (0.24 + 0.76 * amp * wave)).clamp(3.2, max_h);
+        let x = x0 + i as f32 * (bar_w + gap);
+        let r = Rect::from_center_size(Pos2::new(x + bar_w * 0.5, cy), vec2(bar_w, h));
+        painter.rect_filled(r, CornerRadius::same(2), color);
+    }
+}
+
+/// Clean rounded Stop square icon.
+pub fn paint_stop_icon(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
+    let r = Rect::from_center_size(center, vec2(size * 0.62, size * 0.62));
+    painter.rect_filled(r, CornerRadius::same(2), color);
+}
+
+/// Minimal rounded speech bubble outline icon (Conversation drawer).
+pub fn paint_chat_icon(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
+    let stroke = Stroke::new(1.4_f32, color);
+    let r = Rect::from_center_size(Pos2::new(center.x, center.y - 0.5), vec2(size * 0.86, size * 0.66));
+    painter.rect_stroke(r, CornerRadius::same(3), stroke, StrokeKind::Middle);
+    // Subtle inner two text lines
+    let l1_y = r.center().y - 1.6;
+    let l2_y = r.center().y + 1.6;
+    painter.line_segment(
+        [Pos2::new(r.left() + 3.0, l1_y), Pos2::new(r.right() - 3.0, l1_y)],
+        Stroke::new(1.1_f32, color),
+    );
+    painter.line_segment(
+        [Pos2::new(r.left() + 3.0, l2_y), Pos2::new(r.right() - 5.2, l2_y)],
+        Stroke::new(1.1_f32, color),
+    );
+}
+
+/// Sleek macOS sliders icon (Settings — cleaner than Unicode gear!).
+pub fn paint_sliders_icon(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
+    let half = size * 0.44;
+    let stroke = Stroke::new(1.35_f32, color);
+    let y1 = center.y - size * 0.22;
+    let y2 = center.y + size * 0.22;
+    let k1 = center.x - half * 0.25;
+    let k2 = center.x + half * 0.30;
+    let kr = 2.1_f32;
+
+    painter.line_segment([Pos2::new(center.x - half, y1), Pos2::new(k1 - kr, y1)], stroke);
+    painter.line_segment([Pos2::new(k1 + kr, y1), Pos2::new(center.x + half, y1)], stroke);
+    painter.circle_stroke(Pos2::new(k1, y1), kr, stroke);
+
+    painter.line_segment([Pos2::new(center.x - half, y2), Pos2::new(k2 - kr, y2)], stroke);
+    painter.line_segment([Pos2::new(k2 + kr, y2), Pos2::new(center.x + half, y2)], stroke);
+    painter.circle_stroke(Pos2::new(k2, y2), kr, stroke);
+}
+
+/// Razor-thin horizontal dash (Hide to tray).
+pub fn paint_minus_icon(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
+    let half = size * 0.36;
+    painter.line_segment(
+        [Pos2::new(center.x - half, center.y), Pos2::new(center.x + half, center.y)],
+        Stroke::new(1.4_f32, color),
+    );
+}
+
+/// Razor-thin diagonal close cross (Quit cleanly).
+pub fn paint_close_icon(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
+    let half = size * 0.30;
+    let s = Stroke::new(1.4_f32, color);
+    painter.line_segment(
+        [Pos2::new(center.x - half, center.y - half), Pos2::new(center.x + half, center.y + half)],
+        s,
+    );
+    painter.line_segment(
+        [Pos2::new(center.x + half, center.y - half), Pos2::new(center.x - half, center.y + half)],
+        s,
+    );
+}
+
+/// Quiet circular/rounded hover-only vector icon button (macOS toolbar feel).
+pub fn icon_button(
+    ui: &mut Ui,
+    size: f32,
+    p: Palette,
+    active: bool,
+    tooltip: &str,
+    paint: impl FnOnce(&egui::Painter, Pos2, f32, Color32),
+) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let bg = if active {
+            p.surface_hover
+        } else if resp.hovered() {
+            p.surface
+        } else {
+            Color32::TRANSPARENT
+        };
+        if bg != Color32::TRANSPARENT {
+            ui.painter().rect_filled(rect, CornerRadius::same(8), bg);
+        }
+        let fg = if active || resp.hovered() { p.fg } else { p.fg_muted };
+        paint(ui.painter(), rect.center(), size * 0.52, fg);
+    }
+    resp.on_hover_text(tooltip)
+}
+
+/// Authentic macOS / iOS capsule pill toggle switch (zero clunky square checkboxes!).
+pub fn mac_toggle(ui: &mut Ui, on: &mut bool, p: Palette) -> Response {
+    let desired = vec2(36.0, 20.0);
+    let (rect, mut resp) = ui.allocate_exact_size(desired, Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    if ui.is_rect_visible(rect) {
+        let how_on = ui.ctx().animate_bool_responsive(resp.id, *on);
+        let track_fill = if *on {
+            p.pill_bg
+        } else if resp.hovered() {
+            p.surface_hover
+        } else {
+            p.surface
+        };
+        let track_stroke = if *on {
+            Stroke::NONE
+        } else {
+            Stroke::new(1.0_f32, p.hairline_strong)
+        };
+        ui.painter().rect_filled(rect, CornerRadius::same(10), track_fill);
+        if track_stroke != Stroke::NONE {
+            ui.painter()
+                .rect_stroke(rect, CornerRadius::same(10), track_stroke, StrokeKind::Inside);
+        }
+        let r = rect.height() * 0.38;
+        let cx = egui::lerp((rect.left() + r + 2.5)..=(rect.right() - r - 2.5), how_on);
+        let thumb_color = if *on { p.pill_fg } else { p.fg };
+        ui.painter().circle_filled(Pos2::new(cx, rect.center().y), r, thumb_color);
+    }
+    resp
+}
+
+/// Authentic macOS segmented pill control (for Settings tabs & Dark/Light selector).
+pub fn mac_segmented<T: Copy + PartialEq>(ui: &mut Ui, current: &mut T, items: &[(T, &str)], p: Palette) -> bool {
+    let mut changed = false;
+    egui::Frame::new()
+        .fill(p.elevated)
+        .stroke(Stroke::new(1.0_f32, p.hairline))
+        .corner_radius(CornerRadius::same(9))
+        .inner_margin(egui::Margin::same(3))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.horizontal(|ui| {
+                for &(val, label) in items {
+                    let selected = *current == val;
+                    let text_color = if selected { p.pill_fg } else { p.fg_secondary };
+                    let fill = if selected { p.pill_bg } else { Color32::TRANSPARENT };
+                    let btn = egui::Button::new(
+                        egui::RichText::new(label)
+                            .font(if selected {
+                                semibold(12.5)
+                            } else {
+                                FontId::proportional(12.5)
+                            })
+                            .color(text_color),
+                    )
+                    .fill(fill)
+                    .stroke(Stroke::NONE)
+                    .corner_radius(CornerRadius::same(7));
+                    if ui.add(btn).clicked() && !selected {
+                        *current = val;
+                        changed = true;
+                    }
+                }
+            });
+        });
+    changed
+}
+
+/// Primary pure-monochrome capsule button (pure white in Dark mode, pure obsidian in Light mode).
+pub fn primary_pill_button(ui: &mut Ui, label: &str, p: Palette, enabled: bool) -> Response {
+    let btn = egui::Button::new(
+        egui::RichText::new(label)
+            .font(semibold(13.0))
+            .color(if enabled { p.pill_fg } else { p.fg_muted }),
+    )
+    .fill(if enabled { p.pill_bg } else { p.surface })
+    .stroke(Stroke::NONE)
+    .corner_radius(CornerRadius::same(16));
+    ui.add_enabled(enabled, btn)
+}
+
+/// Secondary subtle monochrome capsule button.
+pub fn ghost_pill_button(ui: &mut Ui, label: &str, p: Palette) -> Response {
+    let btn = egui::Button::new(egui::RichText::new(label).font(FontId::proportional(13.0)).color(p.fg))
+        .fill(p.surface)
+        .stroke(Stroke::new(1.0_f32, p.hairline))
+        .corner_radius(CornerRadius::same(16));
+    ui.add(btn)
+}
+
+/// macOS System Settings style inset grouped card container.
+pub fn inset_card(ui: &mut Ui, p: Palette, add_contents: impl FnOnce(&mut Ui)) {
+    egui::Frame::new()
+        .fill(p.elevated)
+        .stroke(Stroke::new(1.0_f32, p.hairline))
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(egui::Margin::symmetric(14, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add_contents(ui);
+        });
+}
+
+/// Subtle 1px horizontal hairline divider inside inset cards.
+pub fn hairline(ui: &mut Ui, p: Palette) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let y = rect.center().y;
+        ui.painter()
+            .line_segment([Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)], Stroke::new(1.0_f32, p.hairline));
+    }
+}
+
+/// macOS System Settings row: title + optional muted subtitle on left, right-aligned control on right.
+pub fn setting_row(ui: &mut Ui, title: &str, subtitle: Option<&str>, p: Palette, right: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.5;
+            ui.label(egui::RichText::new(title).font(semibold(13.0)).color(p.fg));
+            if let Some(sub) = subtitle {
+                ui.label(egui::RichText::new(sub).font(FontId::proportional(11.5)).color(p.fg_muted));
+            }
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), right);
+    });
+}
