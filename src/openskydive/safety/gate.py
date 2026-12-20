@@ -37,6 +37,7 @@ import re
 import time
 from dataclasses import dataclass
 from typing import Awaitable, Callable
+from urllib.parse import urlsplit
 
 from .. import draw
 from ..commands import MUTATING, POINTER, Command, describe_command, element_text
@@ -119,6 +120,15 @@ WINDOWS_SAFE_COMBOS = [{"control", key} for key in ("l", "t", "f", "c", "a", "z"
     {"control", "shift", "t"},
 ]
 CHECK_VERBS = {"click", "double", "drag", "type", "press", "el_press", "el_type", "open", "close"}
+# Harmless OS window-management / media controls allowed by the deterministic
+# local gate (still gated when confirm_every_action is enabled via MUTATING).
+HARMLESS_OS_VERBS = {"focus_win", "arrange", "media"}
+_URL_EXEC_EXT = re.compile(r"\.(?:exe|msi|bat|cmd|ps1|vbs|scr|dll|hta|jar|com|pif|reg|sh|dmg|pkg)$", re.I)
+_URL_SENSITIVE_PATH = re.compile(
+    r"(?:^|/)(?:checkout|pay|payment|purchase|transfer|wire|delete|remove|destroy|unsubscribe|billing|password|reset[-_]?password|credentials?)(?:/|$)",
+    re.I,
+)
+_METADATA_HOSTS = frozenset({"169.254.169.254", "metadata.google.internal"})
 # Element commands are gated like the pixel commands they replace: `press #N`
 # like a click (always risk-checked, with the element's role and name in the
 # question), `type #N "..."` like type (deny rules too). `focus #N` only moves
@@ -195,9 +205,28 @@ class SafetyGate:
             keys = {k.removeprefix("right") if k.startswith("right") and k != "right" else k for k in cmd.args["keys"]}
             if any(c <= keys for c in self.confirm_combos):
                 return Verdict("confirm", f"deletes: {'+'.join(cmd.args['keys'])}")
+        if cmd.verb == "url":
+            u = str(cmd.args.get("url") or "")
+            if not u or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in u):
+                return Verdict("deny", "invalid URL characters")
+            parsed = urlsplit(u)
+            if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+                return Verdict("deny", "only http:// and https:// URLs are allowed")
+            if parsed.username is not None or parsed.password is not None:
+                return Verdict("deny", "URL contains embedded credentials")
+            host = (parsed.hostname or "").lower()
+            if host in _METADATA_HOSTS:
+                return Verdict("deny", "blocked cloud metadata URL")
+            path = parsed.path or ""
+            if _URL_EXEC_EXT.search(path):
+                return Verdict("confirm", "URL points to a downloadable executable or script")
+            if _URL_SENSITIVE_PATH.search(path):
+                return Verdict("confirm", f"sensitive URL path: {path[:80]}")
         return None
 
     def needs_risk_check(self, cmd: Command) -> bool:
+        if cmd.verb in HARMLESS_OS_VERBS or cmd.verb == "url":
+            return False
         if self.mode != "off" and cmd.verb == "hold" and cmd.args.get("key") == "mouse":
             return True  # a button press, same risk as a click
         if self.mode == "off" or cmd.verb not in CHECK_VERBS:

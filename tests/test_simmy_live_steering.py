@@ -1684,3 +1684,507 @@ def test_live_agent_drag_and_drop_file_selection_and_edge_resize():
             await s.close()
 
     asyncio.run(run())
+
+
+# ---------------------------------------------------------------------------
+# Beyond-Skydive OS wire verbs (url, focus_win, arrange, media) + SafetyGate
+# ---------------------------------------------------------------------------
+
+
+def test_commands_parse_and_reject_beyond_skydive_os_verbs():
+    from openskydive.commands import (
+        ARRANGE_LAYOUTS,
+        GUIDE_VERBS,
+        MEDIA_ACTIONS,
+        MUTATING,
+        VERBS,
+        Rejected,
+        describe_command,
+    )
+
+    for v in ("url", "focus_win", "arrange", "media"):
+        assert v in VERBS
+        assert v in MUTATING
+        assert v not in GUIDE_VERBS
+
+    # url: valid http / https
+    c_https = parse_line('url "https://www.youtube.com/results?search_query=one+piece"')
+    assert isinstance(c_https, Command)
+    assert c_https.verb == "url"
+    assert c_https.args == {"url": "https://www.youtube.com/results?search_query=one+piece"}
+    assert c_https.raw == 'url "https://www.youtube.com/results?search_query=one+piece"'
+    assert "open URL" in describe_command(c_https)
+
+    c_http = parse_line('url "http://localhost:3000/dashboard"')
+    assert isinstance(c_http, Command)
+    assert c_http.args["url"] == "http://localhost:3000/dashboard"
+
+    # url: reject non-http(s), whitespace, control chars, >2000 chars, missing host
+    for bad_url in (
+        'url "file:///C:/Windows/System32/cmd.exe"',
+        'url "javascript:alert(1)"',
+        'url "ftp://example.com/file"',
+        'url "mailto:test@example.com"',
+        'url "https://example.com/has space"',
+        'url "https://example.com/has\\ttab"',
+        'url "https://"',
+        'url ""',
+        f'url "https://example.com/{"a" * 2000}"',
+    ):
+        res = parse_line(bad_url)
+        assert isinstance(res, Rejected), f"expected Rejected for {bad_url!r}, got {res!r}"
+
+    # focus_win: valid & invalid
+    c_fw = parse_line('focus_win "Google Chrome"')
+    assert isinstance(c_fw, Command)
+    assert c_fw.verb == "focus_win"
+    assert c_fw.args == {"text": "Google Chrome"}
+    assert c_fw.raw == 'focus_win "Google Chrome"'
+    assert "focus window" in describe_command(c_fw)
+
+    assert isinstance(parse_line('focus_win ""'), Rejected)
+    assert isinstance(parse_line(f'focus_win "{"x" * 201}"'), Rejected)
+
+    # arrange: all 12 valid layouts + _active + invalid layouts
+    for layout in sorted(ARRANGE_LAYOUTS):
+        c_arr = parse_line(f'arrange "_active" {layout}')
+        assert isinstance(c_arr, Command), layout
+        assert c_arr.verb == "arrange"
+        assert c_arr.args == {"text": "_active", "layout": layout}
+        assert c_arr.raw == f'arrange "_active" {layout}'
+
+    c_arr_app = parse_line('arrange "Visual Studio Code" top-right')
+    assert isinstance(c_arr_app, Command)
+    assert c_arr_app.args == {"text": "Visual Studio Code", "layout": "top-right"}
+    assert "arrange" in describe_command(c_arr_app)
+
+    for bad_arr in (
+        'arrange "Chrome" sideways',
+        'arrange "" left',
+        'arrange "Chrome"',
+        'arrange "Chrome" left extra',
+        'arrange "unterminated left',
+    ):
+        assert isinstance(parse_line(bad_arr), Rejected), bad_arr
+
+    # media: all 6 valid actions + invalid actions
+    for act in sorted(MEDIA_ACTIONS):
+        c_med = parse_line(f"media {act}")
+        assert isinstance(c_med, Command), act
+        assert c_med.verb == "media"
+        assert c_med.args == {"action": act}
+        assert c_med.raw == f"media {act}"
+        assert "media" in describe_command(c_med)
+
+    for bad_med in ("media", "media rewind", "media play_pause next"):
+        assert isinstance(parse_line(bad_med), Rejected), bad_med
+
+
+def test_safety_gate_handles_url_focus_win_arrange_and_media():
+    from openskydive.safety.gate import SafetyGate
+
+    gate = SafetyGate(decider=None, platform="windows")
+
+    async def check(line: str, g: SafetyGate = gate):
+        cmd = parse_line(line)
+        assert isinstance(cmd, Command), line
+        return await g.check(cmd)
+
+    # Harmless window management, media, and benign web navigation allowed immediately.
+    for safe_line in (
+        'focus_win "Chrome"',
+        'arrange "_active" left',
+        'arrange "VS Code" right',
+        "media play_pause",
+        "media vol_up",
+        'url "https://www.google.com/search?q=how+to+delete+a+file"',
+        'url "https://www.youtube.com/results?search_query=lofi"',
+        'url "http://localhost:3000/"',
+    ):
+        v = asyncio.run(check(safe_line))
+        assert v.action == "allow", (safe_line, v)
+
+    # Suspicious / downloadable executable / sensitive path URLs ask for confirmation.
+    for confirm_url in (
+        'url "https://example.com/setup/installer.exe"',
+        'url "https://example.com/script.ps1"',
+        'url "https://shop.example.com/checkout/step1"',
+        'url "https://bank.example.com/transfer/wire"',
+    ):
+        v = asyncio.run(check(confirm_url))
+        assert v.action == "confirm", (confirm_url, v)
+
+    # Embedded credentials & cloud metadata SSRF URLs are hard-denied.
+    for deny_url in (
+        'url "https://user:pass' + '@' + 'example.com/login"',
+        'url "http://169.254.169.254/latest/meta-data/"',
+    ):
+        v = asyncio.run(check(deny_url))
+        assert v.action == "deny", (deny_url, v)
+
+    # Defense-in-depth: non-http Command("url", ...) crafted directly is hard-denied.
+    v_scheme = asyncio.run(gate.check(Command("url", {"url": "file:///C:/Windows/win.ini"}, 'url "file://..."')))
+    assert v_scheme.action == "deny"
+
+    # confirm_every_action=True still gates all 4 new MUTATING verbs.
+    strict_gate = SafetyGate(decider=None, confirm_every_action=True, platform="windows")
+    for line in ('focus_win "Chrome"', 'arrange "_active" left', "media mute", 'url "https://example.com"'):
+        assert asyncio.run(check(line, strict_gate)).action == "confirm", line
+
+
+# ---------------------------------------------------------------------------
+# tools_win.py: safe file search, safe text read, system_info, clipboard safety
+# ---------------------------------------------------------------------------
+
+
+def test_tools_win_safe_file_search_and_read_block_secrets_and_binaries(tmp_path):
+    import os
+    from openskydive.live import tools_win
+
+    home = tmp_path / "home"
+    docs = home / "Documents"
+    desktop = home / "Desktop"
+    ssh_dir = home / ".ssh"
+    appdata = home / "AppData" / "Local" / "Google" / "Chrome"
+    node_mods = docs / "node_modules" / "pkg"
+    for d in (docs, desktop, ssh_dir, appdata, node_mods):
+        d.mkdir(parents=True)
+
+    # Benign files
+    older_note = docs / "project_notes.md"
+    older_note.write_text("# Project Notes\nSummary of Q4 architecture.\n", encoding="utf-8")
+    os.utime(older_note, (1_700_000_000, 1_700_000_000))
+
+    newer_note = desktop / "meeting_notes.txt"
+    newer_note.write_text(
+        f"Agenda: ship Simmy.\nAccidental key in note: {FAKE_GEMINI_KEY}\n",
+        encoding="utf-8",
+    )
+    os.utime(newer_note, (1_750_000_000, 1_750_000_000))
+
+    # Secret & ignored files that must NEVER appear in search or be readable
+    (docs / ".env").write_text("API_KEY=supersecret123456\n", encoding="utf-8")
+    (docs / ".env.local").write_text("SECRET=abc123456789\n", encoding="utf-8")
+    (docs / "server.key").write_text("-----BEGIN PRIVATE KEY-----\nabc\n", encoding="utf-8")
+    (docs / "cert.pem").write_text("-----BEGIN CERTIFICATE-----\nabc\n", encoding="utf-8")
+    (docs / "credentials_notes.json").write_text('{"token":"abc"}', encoding="utf-8")
+    (docs / "my_secret_notes.txt").write_text("top secret", encoding="utf-8")
+    (ssh_dir / "id_rsa").write_text("ssh private key", encoding="utf-8")
+    (appdata / "Login Data").write_text("chrome logins", encoding="utf-8")
+    (appdata / "Cookies").write_text("chrome cookies", encoding="utf-8")
+    (node_mods / "notes_ignored.txt").write_text("ignored dep", encoding="utf-8")
+
+    # Binary file inside Documents
+    bin_file = docs / "archive.bin"
+    bin_file.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+    null_txt = docs / "corrupt.txt"
+    null_txt.write_bytes(b"hello\x00world\x00binary")
+
+    # Outside home file
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside allowed root", encoding="utf-8")
+
+    # 1) search_local_files finds benign matches sorted most-recent first, skipping secrets & node_modules.
+    search_res = tools_win.search_local_files("notes", folder="user", limit=15, home_dir=home)
+    assert search_res["ok"] is True
+    names = [m["name"] for m in search_res["matches"]]
+    assert names == ["meeting_notes.txt", "project_notes.md"]
+
+    # Searching directly for secret filenames returns 0 matches.
+    for secret_q in (".env", "id_rsa", ".key", ".pem", "credentials", "secret"):
+        res = tools_win.search_local_files(secret_q, folder="home", limit=15, home_dir=home)
+        assert res["ok"] is True
+        assert res["matches"] == [], (secret_q, res["matches"])
+
+    # 2) read_local_text_file reads safe files and redacts accidental embedded API keys.
+    read_ok = tools_win.read_local_text_file(str(newer_note), max_chars=4000, allowed_roots=(home,))
+    assert read_ok["ok"] is True
+    assert "Agenda: ship Simmy." in read_ok["content"]
+    assert FAKE_GEMINI_KEY not in read_ok["content"]
+    assert "[redacted]" in read_ok["content"]
+
+    # 3) read_local_text_file strictly refuses secrets, AppData, .ssh, binaries, and outside-root paths.
+    for blocked_path in (
+        docs / ".env",
+        docs / ".env.local",
+        docs / "server.key",
+        docs / "cert.pem",
+        docs / "credentials_notes.json",
+        docs / "my_secret_notes.txt",
+        ssh_dir / "id_rsa",
+        appdata / "Login Data",
+        appdata / "Cookies",
+        bin_file,
+        null_txt,
+        outside,
+    ):
+        res = tools_win.read_local_text_file(str(blocked_path), allowed_roots=(home,))
+        assert res["ok"] is False, f"expected refusal for {blocked_path}"
+        assert res.get("blocked") is True, (blocked_path, res)
+
+
+def test_tools_win_clipboard_redaction_and_system_info():
+    from openskydive.live import tools_win
+
+    # Normal text passes cleanly and supports max_chars truncation.
+    ok = tools_win.sanitize_clipboard_text("Hello Simmy, summarize this paragraph.", max_chars=20)
+    assert ok["ok"] is True
+    assert ok["text"] == "Hello Simmy, summari"
+    assert ok["truncated"] is True
+    assert ok["length"] == 38
+
+    # Raw API keys, JWTs, private keys, AWS keys, GitHub tokens, and password assignments are refused!
+    for secret_text in (
+        FAKE_GEMINI_KEY,
+        "sk-proj-abc1234567890defghijk",
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0In0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c",
+        "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA...",
+        "AKIAIOSFODNN7EXAMPLE",
+        "ghp_1234567890abcdefghij1234567890abcdef",
+        "Authorization: Bearer supersecrettoken12345",
+        "password=MySuperSecretPassword99!",
+    ):
+        blocked = tools_win.sanitize_clipboard_text(secret_text)
+        assert blocked["ok"] is False, secret_text
+        assert blocked.get("blocked") is True, secret_text
+
+    # clipboard_write enforces 16,000 char cap cleanly.
+    too_big = tools_win.clipboard_write("a" * 16_001)
+    assert too_big["ok"] is False
+    assert "16000" in too_big["error"]
+
+    # _parse_tasklist_csv aggregates multi-process apps (like Chrome) and sorts top RAM users.
+    sample_csv = "\n".join(
+        [
+            '"chrome.exe","101","Console","1","450,000 K"',
+            '"chrome.exe","102","Console","1","550,000 K"',
+            '"Code.exe","201","Console","1","620,000 K"',
+            '"notepad.exe","301","Console","1","12,000 K"',
+            '"System Idle Process","0","Services","0","8 K"',
+        ]
+    )
+    top = tools_win._parse_tasklist_csv(sample_csv, top_n=5)
+    assert top[0]["name"] == "chrome.exe"
+    assert top[0]["processes"] == 2
+    assert top[0]["memory_mb"] == pytest.approx(1_000_000 / 1024, abs=0.2)
+    assert top[1]["name"] == "Code.exe"
+    assert all(p["name"] != "System Idle Process" for p in top)
+
+    # get_system_info always returns a structured snapshot without crashing on any platform.
+    info = tools_win.get_system_info()
+    assert info["ok"] is True
+    assert info["local_time"]
+    assert info["date"]
+    assert info["weekday"]
+    assert isinstance(info["memory"], dict)
+    assert isinstance(info["top_processes"], list)
+
+
+# ---------------------------------------------------------------------------
+# LiveAgent: all 11 beyond-Skydive OS / workspace / clipboard / file / media tools
+# ---------------------------------------------------------------------------
+
+
+def test_live_agent_beyond_skydive_os_workspace_clipboard_file_and_media_tools(monkeypatch, tmp_path):
+    from openskydive.live import tools_win
+    from openskydive.live.agent import MUTATING_LIVE_TOOLS
+
+    for mut in ("focus_window", "arrange_window", "open_url", "web_search", "clipboard_write", "media_control"):
+        assert mut in MUTATING_LIVE_TOOLS
+    for ro in ("list_open_windows", "clipboard_read", "search_files", "read_text_file", "system_info"):
+        assert ro not in MUTATING_LIVE_TOOLS
+
+    async def run():
+        s, _ = _make_ws_session()
+        await s.create({"mode": "drive", "drive_consent": True, "modes": ["dry-run", "guide", "drive"], "displays": []})
+        await s.live_start("fake:fixture")
+        agent: LiveAgent = s.live
+        for task in agent.loops:
+            task.cancel()
+        await asyncio.gather(*agent.loops, return_exceptions=True)
+        agent.loops.clear()
+
+        dispatched: list[str] = []
+        tool_replies: list[tuple[str, str, dict]] = []
+        seq_counter = 1
+
+        async def stub_live_act(lines):
+            nonlocal seq_counter
+            for line in lines:
+                parsed = parse_line(line, width=320, height=200)
+                assert isinstance(parsed, Command), f"invalid wire line: {line!r} -> {parsed!r}"
+            dispatched.extend(lines)
+            seq_counter += 1
+            s.ring.push(Frame(_jpeg(320, 200, "teal"), 320, 200, s.clock.now() + 0.05, changed=True), seq=seq_counter)
+            return [f"{line} (ok)" for line in lines]
+
+        async def spy_reply(call_id: str, name: str, result: dict) -> None:
+            tool_replies.append((call_id, name, result))
+
+        s.live_act = stub_live_act  # type: ignore[method-assign]
+        agent.backend.send_tool_result = spy_reply  # type: ignore[method-assign]
+
+        # Stub OS helpers cleanly so tests are deterministic and never touch the host clipboard.
+        fake_clipboard = {"text": "Copied report draft"}
+        fake_windows = [
+            {"app": "chrome", "title": "One Piece - Google Chrome", "state": "normal", "rect": [0, 0, 960, 1040]},
+            {"app": "code", "title": "simmy - Visual Studio Code", "state": "normal", "rect": [960, 0, 960, 1040]},
+        ]
+        monkeypatch.setattr(tools_win, "list_open_windows", lambda limit=25: fake_windows[:limit])
+        monkeypatch.setattr(
+            tools_win,
+            "clipboard_read",
+            lambda max_chars=4000: tools_win.sanitize_clipboard_text(fake_clipboard["text"], max_chars=max_chars),
+        )
+
+        def fake_clip_write(text: str) -> dict:
+            fake_clipboard["text"] = text
+            return {"ok": True, "length": len(text)}
+
+        monkeypatch.setattr(tools_win, "clipboard_write", fake_clip_write)
+
+        home = tmp_path / "userhome"
+        docs = home / "Documents"
+        docs.mkdir(parents=True)
+        sample_doc = docs / "roadmap.md"
+        sample_doc.write_text("# Simmy Roadmap\n- Instant window tiling\n", encoding="utf-8")
+        orig_search = tools_win.search_local_files
+        orig_read = tools_win.read_local_text_file
+        monkeypatch.setattr(
+            tools_win,
+            "search_local_files",
+            lambda query, folder="user", limit=15: orig_search(query, folder, limit, home_dir=home),
+        )
+        monkeypatch.setattr(
+            tools_win,
+            "read_local_text_file",
+            lambda path, max_chars=4000: orig_read(path, max_chars, allowed_roots=(home,)),
+        )
+        monkeypatch.setattr(
+            tools_win,
+            "get_system_info",
+            lambda: {
+                "ok": True,
+                "local_time": "2026-12-20 14:30:00 EST",
+                "date": "2026-12-20",
+                "weekday": "Sunday",
+                "platform": "win32",
+                "battery": {"has_battery": True, "percent": 85, "plugged_in": True},
+                "memory": {"total_gb": 16.0, "used_gb": 9.2, "free_gb": 6.8, "used_percent": 58},
+                "top_processes": [{"name": "chrome.exe", "memory_mb": 1420.5, "processes": 12}],
+            },
+        )
+
+        async def invoke(call_id: str, name: str, args: dict) -> dict:
+            await agent._on_event(LiveEvent("tool_call", call_id=call_id, name=name, args=args))
+            await asyncio.gather(*list(agent.tasks))
+            assert tool_replies[-1][0] == call_id
+            assert tool_replies[-1][1] == name
+            return tool_replies[-1][2]
+
+        try:
+            # 1) list_open_windows
+            r_list = await invoke("w1", "list_open_windows", {})
+            assert r_list["ok"] is True and r_list["count"] == 2
+            assert r_list["windows"][0]["app"] == "chrome"
+
+            # 2) focus_window
+            r_focus = await invoke("w2", "focus_window", {"target": "Visual Studio Code"})
+            assert r_focus["ok"] is True
+            assert dispatched[-1] == 'focus_win "Visual Studio Code"'
+
+            # 3) arrange_window (default _active + explicit target + invalid layout rejection)
+            r_arr1 = await invoke("w3", "arrange_window", {"layout": "left", "target": "Chrome"})
+            assert r_arr1["ok"] is True
+            assert dispatched[-1] == 'arrange "Chrome" left'
+
+            r_arr2 = await invoke("w4", "arrange_window", {"layout": "maximize"})
+            assert r_arr2["ok"] is True
+            assert dispatched[-1] == 'arrange "_active" maximize'
+
+            r_arr_bad = await invoke("w5", "arrange_window", {"layout": "diagonal"})
+            assert r_arr_bad["ok"] is False
+
+            # 4) open_url (valid https + rejects file:// and javascript:)
+            r_url = await invoke("w6", "open_url", {"url": "https://github.com/openskydive"})
+            assert r_url["ok"] is True
+            assert dispatched[-1] == 'url "https://github.com/openskydive"'
+
+            assert (await invoke("w7", "open_url", {"url": "file:///C:/Windows/win.ini"}))["ok"] is False
+            assert (await invoke("w8", "open_url", {"url": "javascript:alert(1)"}))["ok"] is False
+
+            # 5) web_search across all 5 supported engines
+            for idx, (eng, expected_prefix) in enumerate(
+                [
+                    ("google", 'url "https://www.google.com/search?q=one+piece+1100"'),
+                    ("youtube", 'url "https://www.youtube.com/results?search_query=one+piece+1100"'),
+                    ("github", 'url "https://github.com/search?q=one+piece+1100"'),
+                    ("wikipedia", 'url "https://en.wikipedia.org/w/index.php?search=one+piece+1100"'),
+                    ("maps", 'url "https://www.google.com/maps/search/?api=1&query=one+piece+1100"'),
+                ],
+                1,
+            ):
+                r_ws = await invoke(f"ws{idx}", "web_search", {"query": "one piece 1100", "engine": eng})
+                assert r_ws["ok"] is True
+                assert r_ws["engine"] == eng
+                assert dispatched[-1] == expected_prefix
+
+            assert (await invoke("ws_bad", "web_search", {"query": "cats", "engine": "bing"}))["ok"] is False
+
+            # 6) media_control
+            r_med = await invoke("m1", "media_control", {"action": "play_pause"})
+            assert r_med["ok"] is True
+            assert dispatched[-1] == "media play_pause"
+            assert (await invoke("m_bad", "media_control", {"action": "eject"}))["ok"] is False
+
+            # 7) clipboard_read & clipboard_write
+            r_cr = await invoke("c1", "clipboard_read", {})
+            assert r_cr["ok"] is True and r_cr["text"] == "Copied report draft"
+
+            r_cw = await invoke("c2", "clipboard_write", {"text": "Polished report draft"})
+            assert r_cw["ok"] is True and r_cw["length"] == len("Polished report draft")
+            assert fake_clipboard["text"] == "Polished report draft"
+
+            # 8) search_files & read_text_file
+            r_sf = await invoke("f1", "search_files", {"query": "roadmap", "folder": "documents"})
+            assert r_sf["ok"] is True and r_sf["count"] == 1
+            assert r_sf["matches"][0]["name"] == "roadmap.md"
+
+            r_rf = await invoke("f2", "read_text_file", {"path": str(sample_doc)})
+            assert r_rf["ok"] is True and "Instant window tiling" in r_rf["content"]
+
+            # 9) system_info
+            r_sys = await invoke("s1", "system_info", {})
+            assert r_sys["ok"] is True
+            assert r_sys["battery"]["percent"] == 85
+            assert r_sys["memory"]["used_percent"] == 58
+            assert r_sys["top_processes"][0]["name"] == "chrome.exe"
+
+            # 10) Guide mode blocks mutating OS tools (including clipboard_write) but allows read-only tools!
+            s.mode = "guide"
+            for cid, tname, targs in (
+                ("g1", "focus_window", {"target": "Chrome"}),
+                ("g2", "arrange_window", {"layout": "left"}),
+                ("g3", "open_url", {"url": "https://example.com"}),
+                ("g4", "web_search", {"query": "python"}),
+                ("g5", "clipboard_write", {"text": "blocked"}),
+                ("g6", "media_control", {"action": "mute"}),
+            ):
+                blocked = await invoke(cid, tname, targs)
+                assert blocked["ok"] is False and blocked["mode"] == "guide", (tname, blocked)
+
+            assert (await invoke("g_cr", "clipboard_read", {}))["ok"] is True
+            assert (await invoke("g_lw", "list_open_windows", {}))["ok"] is True
+            assert (await invoke("g_sf", "search_files", {"query": "roadmap"}))["ok"] is True
+            assert (await invoke("g_rf", "read_text_file", {"path": str(sample_doc)}))["ok"] is True
+            assert (await invoke("g_si", "system_info", {}))["ok"] is True
+
+            # 11) Dry-run mode reports simulated=True and does not modify clipboard on clipboard_write.
+            s.mode = "dry-run"
+            r_dry = await invoke("d_cw", "clipboard_write", {"text": "should not overwrite"})
+            assert r_dry["ok"] is False and r_dry["simulated"] is True
+            assert fake_clipboard["text"] == "Polished report draft"
+        finally:
+            await s.close()
+
+    asyncio.run(run())

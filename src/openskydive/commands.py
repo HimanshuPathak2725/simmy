@@ -37,6 +37,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from typing import Any, Union
+from urllib.parse import urlsplit
 
 from . import draw
 from .act.keys import MODIFIERS, normalize_key, parse_combo
@@ -63,6 +64,10 @@ VERBS = {
     "focus",
     "open",
     "close",
+    "url",
+    "focus_win",
+    "arrange",
+    "media",
     "ink",
     "copy",
 } | INK_VERBS
@@ -85,7 +90,22 @@ VERB_ALIASES = {
 # Element commands (internal verbs; the wire line is `press #N`, `type #N "..."`,
 # `focus #N`). They act on an accessibility element by its id in the table.
 ELEMENT_VERBS = {"el_press", "el_type", "el_focus"}
-MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open", "close", "copy"} | ELEMENT_VERBS
+MUTATING = {
+    "click",
+    "double",
+    "drag",
+    "type",
+    "press",
+    "hold",
+    "scroll",
+    "open",
+    "close",
+    "url",
+    "focus_win",
+    "arrange",
+    "media",
+    "copy",
+} | ELEMENT_VERBS
 POINTER = {"move", "click", "double", "drag", "scroll", "inspect"}
 # Rectangles of the screenshot: X Y W H.
 RECT_VERBS = {"inspect", "highlight", "copy"}
@@ -100,14 +120,32 @@ COORD_VERBS = POINTER | {"point_at", "circle", "arrow", "highlight", "copy"}
 # refused in code (brain and client), so a verb added later is refused until
 # it is listed here.
 GUIDE_VERBS = {"say", "done", "note", "task", "wait", "inspect"} | SHOW_VERBS
-STRING_VERBS = {"type", "say", "done", "note", "point", "open", "close"}
+STRING_VERBS = {"type", "say", "done", "note", "point", "open", "close", "focus_win"}
 MAX_WAIT_MS = 10_000
 MIN_COPY_PX = 8  # copy X Y W H: smaller than this is a slip, not a picture
 MAX_TYPE_CHARS = 2_000
+MAX_URL_CHARS = 2_000
 MAX_POINT_CHARS = 200
 MAX_OPEN_CHARS = 200
 MAX_LABEL_CHARS = 120
 MAX_ELEMENT_ID = 100_000
+ARRANGE_LAYOUTS = frozenset(
+    {
+        "left",
+        "right",
+        "top",
+        "bottom",
+        "top-left",
+        "top-right",
+        "bottom-left",
+        "bottom-right",
+        "maximize",
+        "minimize",
+        "restore",
+        "center",
+    }
+)
+MEDIA_ACTIONS = frozenset({"play_pause", "next", "prev", "vol_up", "vol_down", "mute"})
 _ELEMENT = re.compile(r"#(\d{1,6})\b(.*)$", re.S)
 
 
@@ -147,7 +185,17 @@ def describe_command(cmd: "Command") -> str:
     """The line plus what an element id stands for, for the confirmation pill
     and logs: `press #12 (button "Send")`."""
     what = element_text(cmd)
-    return f"{cmd.raw} ({what})" if what else cmd.raw
+    if what:
+        return f"{cmd.raw} ({what})"
+    if cmd.verb == "url":
+        return f"open URL {cmd.args.get('url', '')[:120]}"
+    if cmd.verb == "focus_win":
+        return f"focus window {quote(str(cmd.args.get('text', ''))[:80])}"
+    if cmd.verb == "arrange":
+        return f"arrange {quote(str(cmd.args.get('text', ''))[:80])} ({cmd.args.get('layout', '')})"
+    if cmd.verb == "media":
+        return f"media {cmd.args.get('action', '')}"
+    return cmd.raw
 
 
 @dataclass
@@ -214,6 +262,23 @@ def _unterminated_quote(text: str) -> bool:
             return False
         i += 1
     return True
+
+
+def _split_quoted_head(text: str) -> tuple[str, str] | None:
+    """Split a leading quoted string from its remainder, or None if unterminated."""
+    s = text.strip()
+    if not s or s[0] not in "\"'":
+        return None
+    qchar = s[0]
+    i = 1
+    while i < len(s):
+        if s[i] == "\\":
+            i += 2
+            continue
+        if s[i] == qchar:
+            return _unquote(s[: i + 1]), s[i + 1 :].strip()
+        i += 1
+    return None
 
 
 def _clean(line: str) -> str:
@@ -372,6 +437,64 @@ def parse_line(
     if verb in INK_VERBS:
         return draw.parse(verb, verb_word, rest, raw, index, in_bounds, (width, height), elements, Command)
 
+    if verb == "url":
+        if rest.startswith(":"):
+            rest = rest[1:].strip()
+        quoted = len(rest) >= 2 and rest[0] in "\"'" and rest[-1] == rest[0]
+        if not quoted and verb_word[0].isupper():
+            return None
+        if _unterminated_quote(rest):
+            return bad("unterminated quoted string")
+        u = _unquote(rest)
+        if not u:
+            return bad('url needs an http:// or https:// address: url "https://..."')
+        if len(u) > MAX_URL_CHARS:
+            return bad(f"url longer than {MAX_URL_CHARS} chars")
+        if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in u):
+            return bad("url must not contain whitespace or control characters")
+        parsed_url = urlsplit(u)
+        if parsed_url.scheme.lower() not in {"http", "https"} or not parsed_url.netloc:
+            return bad("url must use http:// or https:// with a host")
+        line_out = f"url {quote(u)}"
+        return Command("url", {"url": u}, line_out, index, source=raw if raw != line_out else None)
+
+    if verb == "arrange":
+        if not rest:
+            return None if verb_word[0].isupper() else bad('arrange needs "target" <layout>')
+        if rest[0] in "\"'":
+            split = _split_quoted_head(rest)
+            if split is None:
+                return bad("unterminated quoted string")
+            target, tail = split
+        else:
+            parts = rest.split()
+            if verb_word[0].isupper() and len(parts) != 2:
+                return None
+            target = parts[0]
+            tail = " ".join(parts[1:])
+        if not (target.strip() and len(target) <= MAX_OPEN_CHARS and target.isprintable()):
+            return bad(f"arrange needs a target (1-{MAX_OPEN_CHARS} printable chars)")
+        tail_tokens = tail.split()
+        if len(tail_tokens) != 1:
+            return bad('arrange needs "target" <layout>')
+        layout = tail_tokens[0].strip("\"'").lower()
+        if layout not in ARRANGE_LAYOUTS:
+            return bad(f"unknown arrange layout {tail_tokens[0]!r}")
+        line_out = f"arrange {quote(target)} {layout}"
+        return Command("arrange", {"text": target, "layout": layout}, line_out, index, source=raw if raw != line_out else None)
+
+    if verb == "media":
+        media_tokens = [t for t in re.split(r"[\s,]+", rest) if t]
+        if not media_tokens:
+            return None if verb_word[0].isupper() else bad("media needs an action")
+        if len(media_tokens) != 1:
+            return None if verb_word[0].isupper() else bad("media takes exactly one action")
+        action = media_tokens[0].strip("\"'").lower()
+        if action not in MEDIA_ACTIONS:
+            return None if verb_word[0].isupper() else bad(f"unknown media action {media_tokens[0]!r}")
+        line_out = f"media {action}"
+        return Command("media", {"action": action}, line_out, index, source=raw if raw != line_out else None)
+
     if verb in STRING_VERBS:
         quoted = len(rest) >= 2 and rest[0] in "\"'" and rest[-1] == rest[0]
         if not quoted and m.group(1)[0].isupper():
@@ -387,8 +510,14 @@ def parse_line(
             return bad(f"type text longer than {MAX_TYPE_CHARS} chars")
         if verb == "point" and not (text.strip() and len(text) <= MAX_POINT_CHARS and text.isprintable()):
             return bad(f"point needs one short instruction (1-{MAX_POINT_CHARS} printable chars)")
-        if verb in {"open", "close"} and not (text.strip() and len(text) <= MAX_OPEN_CHARS and text.isprintable()):
-            return bad(f"{verb} needs an app name (1-{MAX_OPEN_CHARS} printable chars)")
+        if verb in {"open", "close", "focus_win"} and not (
+            text.strip() and len(text) <= MAX_OPEN_CHARS and text.isprintable()
+        ):
+            label = "a window target" if verb == "focus_win" else "an app name"
+            return bad(f"{verb} needs {label} (1-{MAX_OPEN_CHARS} printable chars)")
+        if verb == "focus_win":
+            line_out = f"focus_win {quote(text)}"
+            return Command("focus_win", {"text": text}, line_out, index, source=raw if raw != line_out else None)
         return Command(verb, {"text": text}, raw, index)
 
     tokens = [t for t in re.split(r"[\s,]+", rest) if t]
