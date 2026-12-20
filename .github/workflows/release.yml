@@ -82,10 +82,43 @@ jobs:
             --out-dir rendered
           cp rendered/simmy.json "assets/simmy-scoop.json"
           (cd rendered/winget && zip -qr "../../assets/Simmy-${version}-winget-manifests.zip" .)
-      - name: SBOM (SPDX from GitHub dependency graph)
+      - name: SBOM (SPDX from GitHub dependency graph or pinned pyproject.toml)
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh api "repos/$GITHUB_REPOSITORY/dependency-graph/sbom" --jq .sbom > assets/simmy-sbom.spdx.json
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/dependency-graph/sbom" --jq .sbom > assets/simmy-sbom.spdx.json 2>/dev/null && [ -s assets/simmy-sbom.spdx.json ]; then
+            echo "Exported SPDX SBOM from GitHub dependency graph."
+          else
+            rm -f assets/simmy-sbom.spdx.json
+            python3 - "$TAG" "assets/simmy-sbom.spdx.json" <<'PY'
+          import datetime as dt, json, pathlib, sys, tomllib
+          tag, out_path = sys.argv[1], pathlib.Path(sys.argv[2])
+          data = tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf-8"))
+          pkgs = []
+          for dep in data["project"]["dependencies"]:
+              name, _, ver = dep.split(";", 1)[0].strip().partition("==")
+              pkgs.append({
+                  "name": name.strip(),
+                  "SPDXID": f"SPDXRef-pypi-{name.strip().replace('_', '-')}",
+                  "versionInfo": ver.strip(),
+                  "downloadLocation": "NOASSERTION",
+              })
+          sbom = {
+              "spdxVersion": "SPDX-2.3",
+              "dataLicense": "CC0-1.0",
+              "SPDXID": "SPDXRef-DOCUMENT",
+              "name": f"simmy-{tag}",
+              "creationInfo": {
+                  "created": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                  "creators": ["Tool: simmy-release-workflow"],
+              },
+              "packages": pkgs,
+          }
+          out_path.write_text(json.dumps(sbom, indent=2) + "\n", encoding="utf-8")
+          PY
+            echo "Generated SPDX SBOM from pinned pyproject.toml dependencies."
+          fi
       - name: Compute SHA256SUMS.txt
         working-directory: assets
         run: |
