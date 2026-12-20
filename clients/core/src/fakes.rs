@@ -169,7 +169,7 @@ impl ProcessProbe for FakeProbe {
     }
 }
 
-/// Records `open_app` and `close_app` calls without touching real OS apps.
+/// Records `AppLauncher` calls without touching real OS apps or windows.
 #[derive(Default, Clone)]
 pub struct FakeLauncher {
     pub calls: Rc<RefCell<Vec<String>>>,
@@ -183,6 +183,22 @@ impl AppLauncher for FakeLauncher {
     fn close_app(&mut self, name: &str) -> Result<&'static str, String> {
         self.calls.borrow_mut().push(format!("close:{name}"));
         Ok("fake-close")
+    }
+    fn open_url(&mut self, url: &str) -> Result<&'static str, String> {
+        self.calls.borrow_mut().push(format!("url:{url}"));
+        Ok("fake-url")
+    }
+    fn focus_window(&mut self, target: &str) -> Result<&'static str, String> {
+        self.calls.borrow_mut().push(format!("focus:{target}"));
+        Ok("fake-focus")
+    }
+    fn arrange_window(&mut self, target: &str, layout: &str) -> Result<&'static str, String> {
+        self.calls.borrow_mut().push(format!("arrange:{target}:{layout}"));
+        Ok("fake-arrange")
+    }
+    fn media_action(&mut self, action: &str) -> Result<&'static str, String> {
+        self.calls.borrow_mut().push(format!("media:{action}"));
+        Ok("fake-media")
     }
 }
 

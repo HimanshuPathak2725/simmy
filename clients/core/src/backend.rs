@@ -85,11 +85,24 @@ pub trait Input {
     }
 }
 
-/// Opens or politely closes an application by name without passing through a shell.
+/// Opens or politely closes an application by name without passing through a shell,
+/// and handles safe native OS actions (HTTP(S) URLs, window focus/tiling, media keys).
 pub trait AppLauncher {
     fn open_app(&mut self, name: &str) -> Result<&'static str, String>;
     fn close_app(&mut self, _name: &str) -> Result<&'static str, String> {
         Err("close_unsupported".into())
+    }
+    fn open_url(&mut self, _url: &str) -> Result<&'static str, String> {
+        Err("url_unsupported".into())
+    }
+    fn focus_window(&mut self, _target: &str) -> Result<&'static str, String> {
+        Err("focus_unsupported".into())
+    }
+    fn arrange_window(&mut self, _target: &str, _layout: &str) -> Result<&'static str, String> {
+        Err("arrange_unsupported".into())
+    }
+    fn media_action(&mut self, _action: &str) -> Result<&'static str, String> {
+        Err("media_unsupported".into())
     }
 }
 

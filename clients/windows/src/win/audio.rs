@@ -300,12 +300,14 @@ enum SpeakerCmd {
 pub struct SpeakerStream {
     tx: Sender<SpeakerCmd>,
     speaking: Arc<AtomicBool>,
+    level: Arc<AtomicU32>,
     thread: Option<JoinHandle<()>>,
 }
 
 struct ActiveOutBuf {
     _data: Box<[u8]>,
     hdr: Box<WaveHdr>,
+    rms: f32,
 }
 
 impl SpeakerStream {
@@ -317,6 +319,8 @@ impl SpeakerStream {
         let (tx, rx) = mpsc::channel::<SpeakerCmd>();
         let speaking = Arc::new(AtomicBool::new(false));
         let speaking_c = speaking.clone();
+        let level = Arc::new(AtomicU32::new(0));
+        let level_c = level.clone();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
 
         let thread = thread::Builder::new()
@@ -334,6 +338,7 @@ impl SpeakerStream {
 
                 let hdr_size = size_of::<WaveHdr>() as u32;
                 let mut active: Vec<ActiveOutBuf> = Vec::new();
+                let mut smoothed_level = 0.0f32;
 
                 let reclaim = |hwo: *mut c_void, active: &mut Vec<ActiveOutBuf>| {
                     active.retain_mut(|b| {
@@ -351,10 +356,20 @@ impl SpeakerStream {
 
                 loop {
                     reclaim(hwo, &mut active);
-                    speaking_c.store(!active.is_empty(), Ordering::Relaxed);
+                    if active.is_empty() {
+                        speaking_c.store(false, Ordering::Relaxed);
+                        smoothed_level = 0.0;
+                        level_c.store(0.0f32.to_bits(), Ordering::Relaxed);
+                    } else {
+                        speaking_c.store(true, Ordering::Relaxed);
+                        let active_max = active.iter().map(|b| b.rms).fold(0.0f32, f32::max);
+                        smoothed_level = active_max.max(smoothed_level * 0.85).clamp(0.0, 1.0);
+                        level_c.store(smoothed_level.to_bits(), Ordering::Relaxed);
+                    }
                     match rx.recv_timeout(Duration::from_millis(12)) {
                         Ok(SpeakerCmd::Play(pcm)) if pcm.len() >= 2 => {
                             let len = pcm.len() - (pcm.len() % 2);
+                            let rms = pcm16_rms(&pcm[..len]);
                             let mut data = pcm[..len].to_vec().into_boxed_slice();
                             let mut hdr = Box::new(WaveHdr {
                                 lp_data: data.as_mut_ptr(),
@@ -369,8 +384,15 @@ impl SpeakerStream {
                             unsafe {
                                 if waveOutPrepareHeader(hwo, hdr.as_mut(), hdr_size) == MMSYSERR_NOERROR {
                                     let _ = waveOutWrite(hwo, hdr.as_mut(), hdr_size);
-                                    active.push(ActiveOutBuf { _data: data, hdr });
+                                    active.push(ActiveOutBuf {
+                                        _data: data,
+                                        hdr,
+                                        rms,
+                                    });
                                     speaking_c.store(true, Ordering::Relaxed);
+                                    let active_max = active.iter().map(|b| b.rms).fold(rms, f32::max);
+                                    smoothed_level = active_max.max(smoothed_level * 0.85).clamp(0.0, 1.0);
+                                    level_c.store(smoothed_level.to_bits(), Ordering::Relaxed);
                                 }
                             }
                         }
@@ -392,10 +414,13 @@ impl SpeakerStream {
                                         let _ = waveOutClose(hwo);
                                     }
                                     speaking_c.store(false, Ordering::Relaxed);
+                                    level_c.store(0.0f32.to_bits(), Ordering::Relaxed);
                                     return;
                                 }
                             }
+                            smoothed_level = 0.0;
                             speaking_c.store(false, Ordering::Relaxed);
+                            level_c.store(0.0f32.to_bits(), Ordering::Relaxed);
                         }
                         Ok(SpeakerCmd::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                         Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -410,6 +435,7 @@ impl SpeakerStream {
                     let _ = waveOutClose(hwo);
                 }
                 speaking_c.store(false, Ordering::Relaxed);
+                level_c.store(0.0f32.to_bits(), Ordering::Relaxed);
             })
             .map_err(|e| format!("speaker thread: {e}"))?;
 
@@ -420,6 +446,7 @@ impl SpeakerStream {
         Ok(Self {
             tx,
             speaking,
+            level,
             thread: Some(thread),
         })
     }
@@ -432,11 +459,17 @@ impl SpeakerStream {
 
     /// Immediately cut off any in-flight spoken audio (barge-in / Stop).
     pub fn flush(&self) {
+        self.level.store(0.0f32.to_bits(), Ordering::Relaxed);
         let _ = self.tx.send(SpeakerCmd::Flush);
     }
 
     pub fn is_speaking(&self) -> bool {
         self.speaking.load(Ordering::Relaxed)
+    }
+
+    /// Real-time smoothed RMS output level in `0.0..=1.0` for adaptive echo gating.
+    pub fn output_level(&self) -> f32 {
+        f32::from_bits(self.level.load(Ordering::Relaxed)).clamp(0.0, 1.0)
     }
 }
 
@@ -446,5 +479,43 @@ impl Drop for SpeakerStream {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pcm16_rms_silence_vs_loud_waveforms() {
+        assert_eq!(pcm16_rms(&[]), 0.0);
+        assert_eq!(pcm16_rms(&[0x7f]), 0.0);
+
+        let silence = vec![0u8; 960 * 2];
+        assert_eq!(pcm16_rms(&silence), 0.0);
+
+        // Square wave at +/-16384 => exact normalized RMS of 0.5.
+        let mut square = Vec::with_capacity(960 * 2);
+        for i in 0..960 {
+            let sample: i16 = if i % 2 == 0 { 16_384 } else { -16_384 };
+            square.extend_from_slice(&sample.to_le_bytes());
+        }
+        let sq_rms = pcm16_rms(&square);
+        assert!((sq_rms - 0.5).abs() < 1e-4, "expected ~0.5 square RMS, got {sq_rms}");
+
+        // Loud 500 Hz sine wave (20 exact cycles in 40 ms @ 24 kHz, peak 0.8 => RMS ~0.5657).
+        let mut sine = Vec::with_capacity(960 * 2);
+        let peak = 0.8 * 32_767.0;
+        for i in 0..960 {
+            let t = i as f64 / SAMPLE_RATE as f64;
+            let sample = (peak * (2.0 * std::f64::consts::PI * 500.0 * t).sin()).round() as i16;
+            sine.extend_from_slice(&sample.to_le_bytes());
+        }
+        let sine_rms = pcm16_rms(&sine);
+        assert!(
+            (sine_rms - 0.5657).abs() < 0.01,
+            "expected ~0.5657 sine RMS, got {sine_rms}"
+        );
+        assert!(sine_rms > sq_rms);
     }
 }

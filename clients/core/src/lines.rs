@@ -6,7 +6,8 @@
 //! drag X1 Y1 X2 Y2    scroll X Y DX DY                       type "text"
 //! press KEY[+KEY]     hold KEY | release KEY                 wait MS
 //! press #N            type #N "text"                         focus #N
-//! open "App or folder"  close "App"
+//! open "App or folder"  close "App"                          url "https://..."
+//! focus_win "target"    arrange "target" <layout>            media <action>
 //! inspect/say/done/note/task/point ...   (no input: acknowledged as noop)
 //! ```
 //!
@@ -91,6 +92,23 @@ pub enum Line {
     Close {
         target: String,
     },
+    /// Open an `http://` or `https://` URL in the default browser.
+    OpenUrl {
+        url: String,
+    },
+    /// Focus/restore a top-level window by process name/alias or title substring.
+    FocusWindow {
+        target: String,
+    },
+    /// Tile, center, maximize, minimize, or restore a window (`_active` or target).
+    ArrangeWindow {
+        target: String,
+        layout: String,
+    },
+    /// System media/volume key (`play_pause`, `next`, `prev`, `vol_up`, `vol_down`, `mute`).
+    Media {
+        action: String,
+    },
     /// Overlay drawing command (box, arrow, circle, step, label, card, answer,
     /// point, pen, marker, erase, clear). Never posts OS input.
     Draw {
@@ -105,6 +123,24 @@ pub enum Line {
 pub const MAX_TYPE_CHARS: usize = 2_000;
 pub const MAX_WAIT_MS: u64 = 10_000;
 pub const MAX_OPEN_CHARS: usize = 200;
+pub const MAX_URL_CHARS: usize = 2_000;
+
+pub const ARRANGE_LAYOUTS: &[&str] = &[
+    "left",
+    "right",
+    "top",
+    "bottom",
+    "top-left",
+    "top-right",
+    "bottom-left",
+    "bottom-right",
+    "maximize",
+    "minimize",
+    "restore",
+    "center",
+];
+
+pub const MEDIA_ACTIONS: &[&str] = &["play_pause", "next", "prev", "vol_up", "vol_down", "mute"];
 
 impl Line {
     pub fn is_element(&self) -> bool {
@@ -355,11 +391,114 @@ pub fn parse(line: &str) -> Result<Line, String> {
             }
             Line::Close { target }
         }
+        "url" => parse_url(quoted)?,
+        "focus_win" => {
+            let target = unquote(quoted)?;
+            if target.trim().is_empty()
+                || target.chars().count() > MAX_OPEN_CHARS
+                || target.chars().any(char::is_control)
+            {
+                return Err("focus_win needs a window target".into());
+            }
+            Line::FocusWindow { target }
+        }
+        "arrange" => parse_arrange(rest)?,
+        "media" => {
+            let action = toks.next().ok_or("media needs an action")?.to_ascii_lowercase();
+            if toks.next().is_some() {
+                return Err("media takes a single action".into());
+            }
+            if !MEDIA_ACTIONS.contains(&action.as_str()) {
+                return Err(format!("unknown media action {action:?}"));
+            }
+            Line::Media { action }
+        }
         "inspect" | "say" | "done" | "note" | "task" => Line::NoInput { verb: verb.into() },
         other if crate::draw::is_draw_verb(other) => Line::Draw { raw: line.to_string() },
         "" => return Err("empty line".into()),
         other => return Err(format!("unknown verb {other}")),
     })
+}
+
+fn take_quoted_prefix(s: &str) -> Result<(String, &str), String> {
+    let mut chars = s.char_indices();
+    let Some((_, quote)) = chars.next().filter(|(_, c)| matches!(c, '"' | '\'')) else {
+        return Err("expected quoted string".into());
+    };
+    let mut out = String::new();
+    while let Some((idx, c)) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some((_, 'n')) => out.push('\n'),
+                Some((_, 't')) => out.push('\t'),
+                Some((_, esc @ ('"' | '\'' | '\\'))) => out.push(esc),
+                Some((_, other)) => out.extend(['\\', other]),
+                None => return Err("unterminated string".into()),
+            }
+            continue;
+        }
+        if c == quote {
+            let rest = &s[idx + quote.len_utf8()..];
+            return Ok((out, rest));
+        }
+        out.push(c);
+    }
+    Err("unterminated string".into())
+}
+
+fn parse_url(quoted: &str) -> Result<Line, String> {
+    let url = unquote(quoted)?;
+    if url.is_empty()
+        || url.chars().count() > MAX_URL_CHARS
+        || url.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err("url must be a single http:// or https:// URL without whitespace or control chars".into());
+    }
+    let lower = url.to_ascii_lowercase();
+    let after_scheme = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+        .ok_or("url must start with http:// or https://")?;
+    if after_scheme.is_empty() {
+        return Err("url needs a host".into());
+    }
+    Ok(Line::OpenUrl { url })
+}
+
+fn parse_arrange(rest: &str) -> Result<Line, String> {
+    let rest = rest.trim();
+    if rest.is_empty() {
+        return Err("arrange needs a window target and layout".into());
+    }
+    let (target, layout_raw) = if rest.starts_with(['"', '\'']) {
+        let (target, tail) = take_quoted_prefix(rest)?;
+        if !tail.is_empty() && !tail.starts_with(|c: char| c.is_whitespace() || c == ',') {
+            return Err("arrange needs whitespace between target and layout".into());
+        }
+        let mut tail_toks = tokens(tail);
+        let layout = tail_toks.next().ok_or("arrange needs a layout")?;
+        if tail_toks.next().is_some() {
+            return Err("arrange takes only target and layout".into());
+        }
+        (target, layout)
+    } else {
+        let (raw_target, layout) = rest
+            .rsplit_once(|c: char| c.is_whitespace() || c == ',')
+            .ok_or("arrange needs a window target and layout")?;
+        let target = raw_target.trim().trim_end_matches(',').trim().to_string();
+        (target, layout)
+    };
+    if target.trim().is_empty()
+        || target.chars().count() > MAX_OPEN_CHARS
+        || target.chars().any(char::is_control)
+    {
+        return Err("arrange needs a valid window target".into());
+    }
+    let layout = layout_raw.to_ascii_lowercase();
+    if !ARRANGE_LAYOUTS.contains(&layout.as_str()) {
+        return Err(format!("unknown arrange layout {layout_raw:?}"));
+    }
+    Ok(Line::ArrangeWindow { target, layout })
 }
 
 /// `press #N`, `click #N`, `type #N "text"`, `focus #N`.
@@ -542,5 +681,109 @@ mod tests {
         }
         let long = format!("type \"{}\"", "a".repeat(MAX_TYPE_CHARS + 1));
         assert!(parse(&long).is_err());
+    }
+
+    #[test]
+    fn parses_native_os_superpower_verbs_and_rejects_unsafe_inputs() {
+        // url
+        let u = parse(r#"url "https://example.com/docs?q=1&p=2#top""#).unwrap();
+        assert_eq!(
+            u,
+            Line::OpenUrl {
+                url: "https://example.com/docs?q=1&p=2#top".into()
+            }
+        );
+        assert!(u.posts_input());
+        assert_eq!(
+            parse("url HTTP://localhost:8080/health").unwrap(),
+            Line::OpenUrl {
+                url: "HTTP://localhost:8080/health".into()
+            }
+        );
+        for bad_url in [
+            r#"url """#,
+            r#"url "https://""#,
+            r#"url "http://""#,
+            r#"url "file:///etc/passwd""#,
+            r#"url "javascript:alert(1)""#,
+            r#"url "cmd:/c calc""#,
+            r#"url "ms-settings:display""#,
+            r#"url "https://example.com/with space""#,
+            "url \"https://example.com/\nfoo\"",
+            r#"url "https://example.com" extra"#,
+        ] {
+            assert!(parse(bad_url).is_err(), "{bad_url}");
+        }
+        let too_long_url = format!("url \"https://example.com/{}\"", "a".repeat(MAX_URL_CHARS));
+        assert!(parse(&too_long_url).is_err());
+
+        // focus_win
+        let fw = parse(r#"focus_win "Visual Studio Code""#).unwrap();
+        assert_eq!(
+            fw,
+            Line::FocusWindow {
+                target: "Visual Studio Code".into()
+            }
+        );
+        assert!(fw.posts_input());
+        assert!(parse(r#"focus_win """#).is_err());
+        assert!(parse("focus_win \"a\nb\"").is_err());
+        let too_long_focus = format!("focus_win \"{}\"", "x".repeat(MAX_OPEN_CHARS + 1));
+        assert!(parse(&too_long_focus).is_err());
+
+        // arrange (all 12 layouts + _active + unquoted)
+        for layout in ARRANGE_LAYOUTS {
+            let line = format!(r#"arrange "Chrome" {layout}"#);
+            let parsed = parse(&line).unwrap();
+            assert_eq!(
+                parsed,
+                Line::ArrangeWindow {
+                    target: "Chrome".into(),
+                    layout: (*layout).into()
+                }
+            );
+            assert!(parsed.posts_input());
+        }
+        assert_eq!(
+            parse(r#"arrange "_active" center"#).unwrap(),
+            Line::ArrangeWindow {
+                target: "_active".into(),
+                layout: "center".into()
+            }
+        );
+        assert_eq!(
+            parse("arrange _active maximize").unwrap(),
+            Line::ArrangeWindow {
+                target: "_active".into(),
+                layout: "maximize".into()
+            }
+        );
+        for bad_arrange in [
+            "arrange",
+            r#"arrange "Chrome""#,
+            r#"arrange "" left"#,
+            r#"arrange "Chrome" sideways"#,
+            r#"arrange "Chrome" left right"#,
+            "arrange left",
+            "arrange \"a\nb\" left",
+        ] {
+            assert!(parse(bad_arrange).is_err(), "{bad_arrange}");
+        }
+
+        // media (all 6 actions)
+        for action in MEDIA_ACTIONS {
+            let line = format!("media {action}");
+            let parsed = parse(&line).unwrap();
+            assert_eq!(
+                parsed,
+                Line::Media {
+                    action: (*action).into()
+                }
+            );
+            assert!(parsed.posts_input());
+        }
+        for bad_media in ["media", "media stop", "media play_pause next", r#"media """#] {
+            assert!(parse(bad_media).is_err(), "{bad_media}");
+        }
     }
 }

@@ -325,6 +325,10 @@ pub fn plan(line: &Line, map: &Mapping) -> Result<Vec<PlannedEvent>, String> {
         | Line::FocusElement { .. }
         | Line::Open { .. }
         | Line::Close { .. }
+        | Line::OpenUrl { .. }
+        | Line::FocusWindow { .. }
+        | Line::ArrangeWindow { .. }
+        | Line::Media { .. }
         | Line::Draw { .. }
         | Line::NoInput { .. } => vec![],
     })

@@ -617,11 +617,19 @@ impl<T: Transport> Client<T> {
         }
         let target = self.binding();
         // A full-screen Background session has no bound app until one is
-        // launched. Allow only explicit `open` and `close` commands in that
-        // state so the user can start or close an app without pointer input.
+        // launched. Allow explicit launcher/window/media verbs in that state
+        // so the user can launch/manage apps or media without pointer input.
         let open_to_start_app = self.cfg.mode == Mode::Background
             && target.is_none()
-            && matches!(&line, Line::Open { .. } | Line::Close { .. })
+            && matches!(
+                &line,
+                Line::Open { .. }
+                    | Line::Close { .. }
+                    | Line::OpenUrl { .. }
+                    | Line::FocusWindow { .. }
+                    | Line::ArrangeWindow { .. }
+                    | Line::Media { .. }
+            )
             && c.mode.map(|mode| mode == self.cfg.mode).unwrap_or(true);
         if !open_to_start_app {
             safety::check_mode(self.cfg.mode, c.mode, self.cfg.drive_consent, target.is_some())?;
@@ -642,6 +650,18 @@ impl<T: Transport> Client<T> {
         if let Line::Close { target } = &line {
             return self.close_app(target);
         }
+        if let Line::OpenUrl { url } = &line {
+            return self.open_url(url);
+        }
+        if let Line::FocusWindow { target } = &line {
+            return self.focus_win(target);
+        }
+        if let Line::ArrangeWindow { target, layout } = &line {
+            return self.arrange_win(target, layout);
+        }
+        if let Line::Media { action } = &line {
+            return self.media(action);
+        }
         let seq = c.frame_seq.or(c.seq).ok_or("no_frame_mapping")?;
         let mapping = self
             .frames
@@ -659,19 +679,66 @@ impl<T: Transport> Client<T> {
             _ => None,
         }) {
             self.last_pointer = Some((gx, gy));
-            // Subtle progress indicator ring on the desktop overlay when acting.
+            // Live monochrome action pill & drag-path arrow on the desktop overlay when acting.
             if self.cfg.mode != Mode::DryRun
                 && let Some(handler) = self.overlay_handler.as_mut()
             {
-                let _ = handler(OverlayOp::Add(OverlayItem {
-                    id: Some("_simmy_action".into()),
-                    shape: OverlayShape::Point { x: gx, y: gy },
-                    color: [245, 245, 247, 235],
-                    width: 2.5,
-                    label: None,
-                    keep: false,
-                    ttl_ms: 900,
-                }));
+                match &line {
+                    Line::Drag { x1, y1, x2, y2 } => {
+                        if let (Ok((gx1, gy1)), Ok((gx2, gy2))) =
+                            (mapping.to_global(*x1, *y1), mapping.to_global(*x2, *y2))
+                        {
+                            let _ = handler(OverlayOp::Add(OverlayItem {
+                                id: Some("_simmy_drag".into()),
+                                shape: OverlayShape::Arrow {
+                                    x1: gx1,
+                                    y1: gy1,
+                                    x2: gx2,
+                                    y2: gy2,
+                                    straight: true,
+                                },
+                                color: [245, 245, 247, 235],
+                                width: 2.5,
+                                label: Some("Dragging".into()),
+                                keep: false,
+                                ttl_ms: 1100,
+                            }));
+                        }
+                    }
+                    Line::Click { .. } => {
+                        let _ = handler(OverlayOp::Add(OverlayItem {
+                            id: Some("_simmy_action".into()),
+                            shape: OverlayShape::Point { x: gx, y: gy },
+                            color: [245, 245, 247, 235],
+                            width: 2.5,
+                            label: Some("Click".into()),
+                            keep: false,
+                            ttl_ms: 850,
+                        }));
+                    }
+                    Line::Double { .. } => {
+                        let _ = handler(OverlayOp::Add(OverlayItem {
+                            id: Some("_simmy_action".into()),
+                            shape: OverlayShape::Point { x: gx, y: gy },
+                            color: [245, 245, 247, 235],
+                            width: 2.5,
+                            label: Some("Double-click".into()),
+                            keep: false,
+                            ttl_ms: 850,
+                        }));
+                    }
+                    _ => {
+                        let _ = handler(OverlayOp::Add(OverlayItem {
+                            id: Some("_simmy_action".into()),
+                            shape: OverlayShape::Point { x: gx, y: gy },
+                            color: [245, 245, 247, 235],
+                            width: 2.5,
+                            label: None,
+                            keep: false,
+                            ttl_ms: 900,
+                        }));
+                    }
+                }
             }
         }
         if self.cfg.mode == Mode::DryRun {
@@ -762,6 +829,60 @@ impl<T: Transport> Client<T> {
             return Ok(json!({ "via": "dry-run", "planned": ["close"] }));
         }
         let via = self.b.launcher.close_app(name)?;
+        Ok(json!({ "via": via }))
+    }
+
+    /// `url "https://..."`: open a validated HTTP(S) URL in the default browser.
+    /// Refused in Private mode to preserve single-app isolation.
+    fn open_url(&mut self, url: &str) -> Result<Value, String> {
+        if matches!(&self.cfg.scope, CaptureScope::Private { .. }) {
+            return Err("off_target_app".into());
+        }
+        if self.cfg.mode == Mode::DryRun {
+            return Ok(json!({ "via": "dry-run", "planned": ["url"] }));
+        }
+        let via = self.b.launcher.open_url(url)?;
+        Ok(json!({ "via": via }))
+    }
+
+    /// `focus_win "target"`: focus/restore a top-level window. Private mode
+    /// permits focusing only the bound target app.
+    fn focus_win(&mut self, name: &str) -> Result<Value, String> {
+        let app = |s: &str| s.trim().to_lowercase().trim_end_matches(".exe").to_string();
+        if let CaptureScope::Private { name: target, .. } = &self.cfg.scope
+            && app(name) != app(target)
+        {
+            return Err("off_target_app".into());
+        }
+        if self.cfg.mode == Mode::DryRun {
+            return Ok(json!({ "via": "dry-run", "planned": ["focus_win"] }));
+        }
+        let via = self.b.launcher.focus_window(name)?;
+        Ok(json!({ "via": via }))
+    }
+
+    /// `arrange "target" <layout>`: tile, center, maximize, minimize, or restore
+    /// a window. Private mode permits arranging only the bound target app.
+    fn arrange_win(&mut self, name: &str, layout: &str) -> Result<Value, String> {
+        let app = |s: &str| s.trim().to_lowercase().trim_end_matches(".exe").to_string();
+        if let CaptureScope::Private { name: target, .. } = &self.cfg.scope
+            && app(name) != app(target)
+        {
+            return Err("off_target_app".into());
+        }
+        if self.cfg.mode == Mode::DryRun {
+            return Ok(json!({ "via": "dry-run", "planned": [format!("arrange {layout}")] }));
+        }
+        let via = self.b.launcher.arrange_window(name, layout)?;
+        Ok(json!({ "via": via }))
+    }
+
+    /// `media <action>`: dispatch a system media/volume key.
+    fn media(&mut self, action: &str) -> Result<Value, String> {
+        if self.cfg.mode == Mode::DryRun {
+            return Ok(json!({ "via": "dry-run", "planned": [format!("media {action}")] }));
+        }
+        let via = self.b.launcher.media_action(action)?;
         Ok(json!({ "via": via }))
     }
 
@@ -1011,5 +1132,209 @@ mod tests {
             .unwrap();
         assert_eq!(res, json!({ "via": "fake-close" }));
         assert_eq!(*calls.borrow(), ["close:notepad.exe"]);
+    }
+
+    #[test]
+    fn native_os_verbs_respect_dry_run_modes_and_private_isolation() {
+        // 1. DryRun plans all 4 verbs without calling the launcher.
+        let (client_end, _brain_end) = mem_pair();
+        let (mut backends, _handles) = fakes::backends(None);
+        let launcher = FakeLauncher::default();
+        let calls = launcher.calls.clone();
+        backends.launcher = Box::new(launcher);
+        let mut dry = Client::new(ClientConfig::new("openskydive-windows/0.1"), client_end, backends);
+        assert_eq!(
+            dry.run(&wire_cmd(r#"url "https://example.com""#, Mode::DryRun))
+                .unwrap(),
+            json!({ "via": "dry-run", "planned": ["url"] })
+        );
+        assert_eq!(
+            dry.run(&wire_cmd(r#"focus_win "Chrome""#, Mode::DryRun)).unwrap(),
+            json!({ "via": "dry-run", "planned": ["focus_win"] })
+        );
+        assert_eq!(
+            dry.run(&wire_cmd(r#"arrange "Chrome" left"#, Mode::DryRun)).unwrap(),
+            json!({ "via": "dry-run", "planned": ["arrange left"] })
+        );
+        assert_eq!(
+            dry.run(&wire_cmd("media play_pause", Mode::DryRun)).unwrap(),
+            json!({ "via": "dry-run", "planned": ["media play_pause"] })
+        );
+        assert!(calls.borrow().is_empty());
+
+        // 2. Full-screen Background allows all 4 verbs.
+        let (client_end, _brain_end) = mem_pair();
+        let (mut backends, _handles) = fakes::backends(None);
+        let launcher = FakeLauncher::default();
+        let calls = launcher.calls.clone();
+        backends.launcher = Box::new(launcher);
+        let mut cfg = ClientConfig::new("openskydive-windows/0.1");
+        cfg.mode = Mode::Background;
+        let mut bg = Client::new(cfg, client_end, backends);
+        assert_eq!(
+            bg.run(&wire_cmd(r#"url "https://example.com""#, Mode::Background))
+                .unwrap(),
+            json!({ "via": "fake-url" })
+        );
+        assert_eq!(
+            bg.run(&wire_cmd(r#"focus_win "Chrome""#, Mode::Background)).unwrap(),
+            json!({ "via": "fake-focus" })
+        );
+        assert_eq!(
+            bg.run(&wire_cmd(r#"arrange "_active" top-right"#, Mode::Background))
+                .unwrap(),
+            json!({ "via": "fake-arrange" })
+        );
+        assert_eq!(
+            bg.run(&wire_cmd("media vol_up", Mode::Background)).unwrap(),
+            json!({ "via": "fake-media" })
+        );
+        assert_eq!(
+            *calls.borrow(),
+            [
+                "url:https://example.com",
+                "focus:Chrome",
+                "arrange:_active:top-right",
+                "media:vol_up"
+            ]
+        );
+
+        // 3. Drive mode with consent allows all 4 verbs; without consent refuses.
+        let (client_end, _brain_end) = mem_pair();
+        let (mut backends, _handles) = fakes::backends(None);
+        let launcher = FakeLauncher::default();
+        let calls = launcher.calls.clone();
+        backends.launcher = Box::new(launcher);
+        let mut cfg = ClientConfig::new("openskydive-windows/0.1");
+        cfg.mode = Mode::Drive;
+        cfg.drive_consent = false;
+        let mut no_consent = Client::new(cfg, client_end, backends);
+        assert!(no_consent.run(&wire_cmd("media mute", Mode::Drive)).is_err());
+        assert!(calls.borrow().is_empty());
+
+        let (client_end, _brain_end) = mem_pair();
+        let (mut backends, _handles) = fakes::backends(None);
+        let launcher = FakeLauncher::default();
+        let calls = launcher.calls.clone();
+        backends.launcher = Box::new(launcher);
+        let mut cfg = ClientConfig::new("openskydive-windows/0.1");
+        cfg.mode = Mode::Drive;
+        cfg.drive_consent = true;
+        let mut drive = Client::new(cfg, client_end, backends);
+        assert_eq!(
+            drive
+                .run(&wire_cmd(r#"arrange "VS Code" center"#, Mode::Drive))
+                .unwrap(),
+            json!({ "via": "fake-arrange" })
+        );
+        assert_eq!(*calls.borrow(), ["arrange:VS Code:center"]);
+
+        // 4. Private mode refuses OpenUrl and off-target FocusWindow / ArrangeWindow.
+        let target = TargetBinding { pid: 10, start_time: 1 };
+        let (client_end, _brain_end) = mem_pair();
+        let (mut backends, _handles) = fakes::backends(Some(target));
+        let launcher = FakeLauncher::default();
+        let calls = launcher.calls.clone();
+        backends.launcher = Box::new(launcher);
+        let mut cfg = ClientConfig::new("openskydive-windows/0.1");
+        cfg.mode = Mode::Background;
+        cfg.scope = CaptureScope::Private {
+            display: 1,
+            binding: target,
+            name: "Notepad".into(),
+        };
+        let mut priv_client = Client::new(cfg, client_end, backends);
+        assert_eq!(
+            priv_client.run(&wire_cmd(r#"url "https://example.com""#, Mode::Background)),
+            Err("off_target_app".into())
+        );
+        assert_eq!(
+            priv_client.run(&wire_cmd(r#"focus_win "Chrome""#, Mode::Background)),
+            Err("off_target_app".into())
+        );
+        assert_eq!(
+            priv_client.run(&wire_cmd(r#"arrange "Chrome" left"#, Mode::Background)),
+            Err("off_target_app".into())
+        );
+        assert_eq!(
+            priv_client.run(&wire_cmd(r#"arrange "_active" left"#, Mode::Background)),
+            Err("off_target_app".into())
+        );
+        // On-target focus & arrange and system media are permitted.
+        assert_eq!(
+            priv_client
+                .run(&wire_cmd(r#"focus_win "notepad.exe""#, Mode::Background))
+                .unwrap(),
+            json!({ "via": "fake-focus" })
+        );
+        assert_eq!(
+            priv_client
+                .run(&wire_cmd(r#"arrange "Notepad" right"#, Mode::Background))
+                .unwrap(),
+            json!({ "via": "fake-arrange" })
+        );
+        assert_eq!(
+            priv_client.run(&wire_cmd("media mute", Mode::Background)).unwrap(),
+            json!({ "via": "fake-media" })
+        );
+        assert_eq!(
+            *calls.borrow(),
+            ["focus:notepad.exe", "arrange:Notepad:right", "media:mute"]
+        );
+    }
+
+    #[test]
+    fn emits_monochrome_drag_arrow_and_click_labels_on_overlay() {
+        let (client_end, _brain_end) = mem_pair();
+        let (backends, _handles) = fakes::backends(None);
+        let mut cfg = ClientConfig::new("openskydive-windows/0.1");
+        cfg.mode = Mode::Drive;
+        cfg.drive_consent = true;
+        let mut client = Client::new(cfg, client_end, backends);
+        client.capture_once().unwrap();
+
+        let emitted = std::rc::Rc::new(std::cell::RefCell::new(Vec::<OverlayOp>::new()));
+        let sink = emitted.clone();
+        client.set_overlay_handler(Box::new(move |op| {
+            sink.borrow_mut().push(op);
+            Ok(())
+        }));
+
+        let mut cmd = wire_cmd("drag 100 100 400 300", Mode::Drive);
+        cmd.frame_seq = Some(1);
+        client.run(&cmd).unwrap();
+
+        let mut click_cmd = wire_cmd("click 200 150", Mode::Drive);
+        click_cmd.frame_seq = Some(1);
+        client.run(&click_cmd).unwrap();
+
+        let mut dbl_cmd = wire_cmd("double 220 180", Mode::Drive);
+        dbl_cmd.frame_seq = Some(1);
+        client.run(&dbl_cmd).unwrap();
+
+        let ops = emitted.borrow();
+        assert_eq!(ops.len(), 3);
+        let OverlayOp::Add(drag_item) = &ops[0] else {
+            panic!("expected drag overlay item");
+        };
+        assert_eq!(drag_item.id.as_deref(), Some("_simmy_drag"));
+        assert_eq!(drag_item.label.as_deref(), Some("Dragging"));
+        assert_eq!(drag_item.ttl_ms, 1100);
+        assert_eq!(drag_item.color, [245, 245, 247, 235]);
+        assert!(matches!(drag_item.shape, OverlayShape::Arrow { straight: true, .. }));
+
+        let OverlayOp::Add(click_item) = &ops[1] else {
+            panic!("expected click overlay item");
+        };
+        assert_eq!(click_item.id.as_deref(), Some("_simmy_action"));
+        assert_eq!(click_item.label.as_deref(), Some("Click"));
+        assert_eq!(click_item.ttl_ms, 850);
+
+        let OverlayOp::Add(dbl_item) = &ops[2] else {
+            panic!("expected double-click overlay item");
+        };
+        assert_eq!(dbl_item.id.as_deref(), Some("_simmy_action"));
+        assert_eq!(dbl_item.label.as_deref(), Some("Double-click"));
+        assert_eq!(dbl_item.ttl_ms, 850);
     }
 }
