@@ -77,9 +77,16 @@ def test_get_ui_returns_liquid_glass_html_with_zero_external_cdn_links():
         "payload.api_key = pendingKey",
         "app.lastServerPanel = null",
         "els.customInstructionsInput.value = ''",
+        "Content-Security-Policy",
+        "window.chrome.webview.postMessage(payload)",
+        "function sendUI(",
+        "function renderMarkdown(",
+        "!parsed.username && !parsed.password",
     ):
         assert required_id in html, f"Missing expected UI control/token in simmy_glass.html: {required_id}"
+    assert "window.chrome.webview.postMessage(JSON.stringify" not in html
     assert "localStorage" not in html, "API keys or secrets must never use localStorage"
+    assert "innerHTML" not in html, "Untrusted HTML must never be assigned via innerHTML"
 
 
 def test_health_endpoint_and_unset_ui_ws_closes_1008():

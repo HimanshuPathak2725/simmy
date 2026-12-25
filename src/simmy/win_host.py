@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import contextlib
 import copy
 import inspect
@@ -42,9 +43,10 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from . import redact as redact_mod
-from . import win_capture
+from . import win_audio, win_capture
 from .brain.dual_track import TrackAExecutor, TrackRouter
 from .brain.guards import (
     ApprovalStabilityGuard,
@@ -61,9 +63,18 @@ from .config import (
 from .draw import ALL_DRAW_VERBS
 from .live.tools_consolidated import CONSOLIDATED_TOOLS
 from .redact import redact
-from .server import Hub, _start_windows_control, create_app, socket_path
+from .server import Hub, UI_HTML_PATH, _start_windows_control, socket_path
 from .server.session import HEADER
 from .server.transport import InProcessTransport
+from .win_audio import (
+    BackchannelFilter,
+    BargeInAction,
+    FullDuplexAudioEngine,
+    PhysicalTakeoverHook,
+    ProcessVolumeDucker,
+    enumerate_audio_devices,
+    should_yield_to_human,
+)
 from .win_capture import check_uipi_access
 from .win_cred import (
     delete_gemini_api_key,
@@ -75,8 +86,23 @@ from .win_cred import (
     resolve_gemini_api_key,
     roaming_dir,
     save_gemini_api_key,
+    skills_dir,
+    vfs_dir,
 )
-from .win_uia import extract_window_context, format_uia_summary, query_foreground_ax
+from .win_dcomp import DirectCompositionOverlay
+from .win_uia import (
+    extract_window_context,
+    format_uia_summary,
+    is_sensitive_element,
+    query_foreground_ax,
+)
+from .win_webview2 import (
+    WebView2GlassHost,
+    Win32PillFallback,
+    find_webview2_loader,
+    is_webview2_runtime_installed,
+)
+from .win_wic import RawImage
 
 log = logging.getLogger("simmy.win_host")
 
@@ -137,6 +163,10 @@ def _configure_win_user32(dll: Any) -> Any:
         dll.GetForegroundWindow.argtypes = []
         dll.GetForegroundWindow.restype = wintypes.HWND
 
+    if hasattr(dll, "SetForegroundWindow"):
+        dll.SetForegroundWindow.argtypes = [wintypes.HWND]
+        dll.SetForegroundWindow.restype = wintypes.BOOL
+
     if hasattr(dll, "GetWindowRect"):
         dll.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
         dll.GetWindowRect.restype = wintypes.BOOL
@@ -184,6 +214,57 @@ def _get_win_kernel32() -> Any:
     return _win_kernel32_cached
 
 
+def _get_foreground_hwnd() -> int:
+    """Return the active Win32 foreground HWND (0 on non-Windows)."""
+    if sys.platform != "win32":
+        return 0
+    user32 = _get_win_user32()
+    if user32 is None or not hasattr(user32, "GetForegroundWindow"):
+        return 0
+    try:
+        return int(user32.GetForegroundWindow() or 0)
+    except Exception:
+        return 0
+
+
+def _scale_pcm16(pcm: bytes, gain: float) -> bytes:
+    """Scale signed 16-bit LE PCM bytes by ``gain`` using ``win_audio.scale_pcm16_volume`` when available."""
+    scale_fn = getattr(win_audio, "scale_pcm16_volume", None)
+    if callable(scale_fn):
+        return bytes(scale_fn(pcm, gain))
+    g = max(0.0, min(1.0, float(gain)))
+    if not pcm or g >= 0.999:
+        return pcm
+    if g <= 0.001:
+        return b"\x00" * len(pcm)
+    n = len(pcm) // 2
+    if n <= 0:
+        return pcm
+    samples = struct.unpack(f"<{n}h", pcm[: n * 2])
+    scaled = [max(-32768, min(32767, int(round(s * g)))) for s in samples]
+    return struct.pack(f"<{n}h", *scaled) + pcm[n * 2 :]
+
+
+def _filter_supported_kwargs(callable_obj: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Return only keyword arguments accepted by ``callable_obj`` (or all if it accepts ``**kwargs``)."""
+    try:
+        sig = inspect.signature(callable_obj)
+    except (TypeError, ValueError):
+        return dict(kwargs)
+    params = sig.parameters
+    if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return dict(kwargs)
+    return {k: v for k, v in kwargs.items() if k in params}
+
+
+def _is_link_or_junction(path: Path) -> bool:
+    """Return True if ``path`` is a symbolic link or an NTFS junction point."""
+    if path.is_symlink():
+        return True
+    is_junc = getattr(path, "is_junction", None)
+    return bool(is_junc()) if callable(is_junc) else False
+
+
 VALID_THEMES = frozenset({"dark", "light"})
 VALID_MODES = frozenset({"drive"})
 VALID_ACTION_SPEEDS = frozenset({"careful", "slow", "deliberate", "balanced", "fast"})
@@ -200,6 +281,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "overlays_enabled": True,
     "overlay_ttl_s": 6.0,
     "voice_enabled": True,
+    "mute_replies": False,
+    "mic_device_id": "",
+    "speaker_device_id": "",
     "echo_guard": True,
     "live_primary": True,
     "track_a_direct": False,
@@ -212,6 +296,13 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "autostart_on_login": False,
     "window_pos": None,
 }
+
+MAX_CHAT_HISTORY = 100
+MAX_INSERT_TEXT_CHARS = 4000
+VFS_ALLOWED_FILES = frozenset({"notes.md", "preferences.md", "workflows.md"})
+VFS_MAX_BYTES = 16 * 1024
+MAX_SKILLS_LIST = 50
+_INSERT_STRIP_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\u200e-\u200f\u061c]")
 
 
 # -------------------------------------------------------------------- settings
@@ -284,10 +375,15 @@ def sanitize_settings(raw: dict[str, Any] | None) -> dict[str, Any]:
     target_app = out.get("target_app")
     out["target_app"] = str(target_app).strip()[:256] if isinstance(target_app, str) else ""
 
+    for dkey in ("mic_device_id", "speaker_device_id"):
+        dval = out.get(dkey)
+        out[dkey] = str(dval).strip()[:256] if isinstance(dval, str) else ""
+
     for bkey in (
         "onboarding_complete",
         "overlays_enabled",
         "voice_enabled",
+        "mute_replies",
         "echo_guard",
         "live_primary",
         "track_a_direct",
@@ -343,6 +439,148 @@ def save_settings(settings: dict[str, Any], path: Path | None = None) -> dict[st
         tmp_path.unlink(missing_ok=True)
         raise
     return clean
+
+
+# ------------------------------------------------------- chat history & safety
+def chat_history_path() -> Path:
+    """Return ``%APPDATA%\\Simmy\\chat_history.json`` (or XDG fallback on POSIX)."""
+    return roaming_dir() / "chat_history.json"
+
+
+def _sanitize_chat_entries(raw: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw, list):
+        return []
+    cleaned: list[dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        raw_role = str(item.get("role") or "").strip().lower()
+        if raw_role == "user":
+            role = "user"
+        elif raw_role in ("assistant", "agent"):
+            role = "assistant"
+        else:
+            continue
+        raw_text = item.get("text")
+        if not isinstance(raw_text, str):
+            continue
+        text = redact(raw_text.strip())
+        if not text:
+            continue
+        ts_val = item.get("ts")
+        ts = (
+            round(float(ts_val), 3)
+            if isinstance(ts_val, (int, float)) and not isinstance(ts_val, bool) and math.isfinite(ts_val)
+            else 0.0
+        )
+        cleaned.append({"role": role, "text": text, "ts": ts})
+    if len(cleaned) > MAX_CHAT_HISTORY:
+        cleaned = cleaned[-MAX_CHAT_HISTORY:]
+    return cleaned
+
+
+def load_chat_history(path: Path | None = None) -> list[dict[str, Any]]:
+    """Load persisted redacted chat history (capped at 100 entries)."""
+    target = path or chat_history_path()
+    try:
+        raw = target.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    clean = raw.lstrip("\ufeff").strip()
+    if not clean:
+        return []
+    try:
+        parsed = json.loads(clean)
+    except (ValueError, TypeError):
+        return []
+    return _sanitize_chat_entries(parsed)
+
+
+def save_chat_history(entries: list[dict[str, Any]], path: Path | None = None) -> list[dict[str, Any]]:
+    """Redact, cap at 100 entries, and atomically persist ``chat_history.json``."""
+    clean = _sanitize_chat_entries(entries)
+    target = path or chat_history_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(clean, indent=2, ensure_ascii=False) + "\n"
+    fd, tmp_name = tempfile.mkstemp(dir=str(target.parent), prefix=target.name + ".", suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(payload)
+        os.replace(tmp_path, target)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return clean
+
+
+def sanitize_insert_text(text: str) -> str:
+    """Strip C0/C1 control chars and Unicode BiDi overrides, capped at 4000 chars."""
+    if not isinstance(text, str):
+        return ""
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    cleaned = _INSERT_STRIP_RE.sub("", normalized)
+    return cleaned[:MAX_INSERT_TEXT_CHARS]
+
+
+def resolve_jailed_vfs_path(filename: str, base_dir: Path | None = None) -> tuple[Path | None, str | None]:
+    """Strictly jail a VFS filename to allowlisted Markdown files inside ``vfs_dir()``."""
+    if not isinstance(filename, str):
+        return None, "Invalid VFS filename."
+    raw = filename.strip()
+    if not raw or "\x00" in raw or "/" in raw or "\\" in raw or ".." in raw:
+        return None, "Path traversal or separator rejected."
+    if raw not in VFS_ALLOWED_FILES:
+        return None, f"Filename {raw!r} is not in allowlist ({', '.join(sorted(VFS_ALLOWED_FILES))})."
+
+    root = base_dir if base_dir is not None else vfs_dir()
+    if _is_link_or_junction(root):
+        return None, "Refused: VFS root directory is a symlink or junction."
+    target = root / raw
+    if _is_link_or_junction(target):
+        return None, "Refused: VFS target file is a symlink or junction."
+    try:
+        resolved_root = root.resolve(strict=False)
+        resolved_target = target.resolve(strict=False)
+        if resolved_target.parent != resolved_root or not resolved_target.is_relative_to(resolved_root):
+            return None, "Refused: path escapes VFS directory."
+    except OSError as exc:
+        return None, f"Invalid VFS path: {exc}"
+    return target, None
+
+
+def validate_external_https_url(url: str) -> str | None:
+    """Strictly allowlist ``https://`` URLs without credentials or control chars."""
+    if not isinstance(url, str):
+        return None
+    cleaned = url.strip()
+    if not cleaned or len(cleaned) > 2048 or any(ord(ch) < 32 or ch.isspace() for ch in cleaned):
+        return None
+    try:
+        parts = urlsplit(cleaned)
+        _ = parts.port
+    except ValueError:
+        return None
+    if (parts.scheme or "").lower() != "https":
+        return None
+    if parts.username is not None or parts.password is not None or "@" in parts.netloc:
+        return None
+    if not (parts.hostname or "").strip():
+        return None
+    return cleaned
+
+
+def open_external_https_url(url: str) -> bool:
+    """Open a strictly validated ``https://`` URL in the user's browser on Windows."""
+    clean = validate_external_https_url(url)
+    if clean is None or sys.platform != "win32":
+        return False
+    try:
+        os.startfile(clean)  # type: ignore[attr-defined]
+        return True
+    except OSError as exc:
+        log.warning("Could not open external URL: %s", exc)
+        return False
 
 
 # --------------------------------------------------------------- API key / env
@@ -779,7 +1017,7 @@ def _build_brain_config(settings: dict[str, Any]) -> Config:
 
 # ----------------------------------------------------------- Simmy Glass Host
 class SimmyHost:
-    """Coordinates in-process brain, native Windows backends, Edge app window, and /ui/ws."""
+    """Coordinates in-process brain, native Windows backends, WebView2/Pill UI, and optional /ui/ws."""
 
     def __init__(
         self,
@@ -789,13 +1027,18 @@ class SimmyHost:
         initial_panel: str | None = None,
         minimized: bool = False,
         settings_file: Path | None = None,
+        chat_history_file: Path | None = None,
         native_mod: Any = None,
+        server_mode: bool = False,
+        edge_fallback: bool = False,
     ) -> None:
         self.port = int(port)
         self.settings_file = settings_file
         self.settings = sanitize_settings(settings) if settings is not None else load_settings(settings_file)
         self.minimized = minimized
         self.native = native_mod
+        self.server_mode = bool(server_mode)
+        self.edge_fallback = bool(edge_fallback)
 
         if initial_panel in VALID_PANELS:
             self.panel = initial_panel
@@ -807,13 +1050,15 @@ class SimmyHost:
         self.cfg = _build_brain_config(self.settings)
         self.hub = Hub(self.cfg)
         self._window_nonce: str = secrets.token_hex(16)
-        self.app = create_app(self.cfg, hub=self.hub, ui_ws_handler=self.handle_ui_ws)
-        self.app.state.ui_ws_token = self._window_nonce
+        self._app: Any = None
 
         # Runtime state
         self.loop: asyncio.AbstractEventLoop | None = None
         self.stop_event = asyncio.Event()
         self.ui_clients: set[Any] = set()
+        self.ui_host: Any = None
+        self.ui_transport_mode: str = "headless"
+        self._webview2_crashes: int = 0
         self.brain_ws: Any = None
         self._brain_transport_mode: str = "in_process"
         self.brain_ready = False
@@ -831,13 +1076,20 @@ class SimmyHost:
         self.negation_lock = NegationLock()
         self._last_route: Any = None
         self._last_frame_jpeg: bytes = b""
+        self._pending_snip_jpeg: bytes = b""
         self._track_a_history: list[dict[str, Any]] = []
         self._suppress_live_stop_idle: bool = False
         self._stale_frame_refreshes: int = 0
         self._last_uia_summary: str = ""
         self._last_uia_elements: list[dict[str, Any]] = []
+        self._chat_history_file: Path | None = (
+            chat_history_file
+            if chat_history_file is not None
+            else ((settings_file.parent / "chat_history.json") if settings_file is not None else None)
+        )
+        self.chat_history: list[dict[str, Any]] = load_chat_history(self._chat_history_file)
 
-        # Media / capture / echo guard state
+        # Media / capture / echo guard / backchannel state
         self._epoch = time.monotonic()
         self._frame_seq = 0
         self._audio_seq = 0
@@ -849,7 +1101,9 @@ class SimmyHost:
         self._speaker_guard_until = 0.0
         self._barge_in_streak = 0
         self._last_mic_ui_push = 0.0
+        self._user_speech_started_at = 0.0
         self._mic_queue: queue.SimpleQueue[bytes] = queue.SimpleQueue()
+        self.backchannel_filter: BackchannelFilter = BackchannelFilter()
 
         # Native handles (Windows only)
         self.capture: Any = None
@@ -857,6 +1111,9 @@ class SimmyHost:
         self.overlay: Any = None
         self.mic: Any = None
         self.speaker: Any = None
+        self.full_duplex_audio: Any = None
+        self.volume_ducker: Any = None
+        self.takeover_hook: Any = None
         self.tray: Any = None
         self.esc_hook: Any = None
         self.guard: Any = None
@@ -872,6 +1129,29 @@ class SimmyHost:
         self._chrome_h = 33
         self._chrome_w = 0
 
+    @property
+    def app(self) -> Any:
+        """Lazily build the Starlette ASGI app only when explicitly accessed."""
+        if self._app is None:
+            from .server import create_app as _create_app
+
+            self._app = _create_app(self.cfg, hub=self.hub, ui_ws_handler=self.handle_ui_ws)
+            self._app.state.ui_ws_token = self._window_nonce
+        return self._app
+
+    @app.setter
+    def app(self, value: Any) -> None:
+        self._app = value
+
+    @property
+    def audio_engine(self) -> Any:
+        """Alias for ``self.full_duplex_audio`` used by audio scaling and AEC hooks."""
+        return self.full_duplex_audio
+
+    @audio_engine.setter
+    def audio_engine(self, value: Any) -> None:
+        self.full_duplex_audio = value
+
     # ----------------------------------------------------------- init / state
     def init_payload(self) -> dict[str, Any]:
         has_key = has_gemini_api_key()
@@ -885,11 +1165,32 @@ class SimmyHost:
             "hotkey": self.settings["hotkey"],
             "brain_ready": self.brain_ready,
             "panel": self.panel,
+            "chat_history": copy.deepcopy(self.chat_history[-50:]),
             "models": {
                 "live": list(PERMITTED_GEMINI_LIVE_MODELS),
                 "planner": list(PERMITTED_GEMINI_PLANNER_MODELS),
             },
         }
+
+    def append_chat_history(self, role: str, text: str) -> dict[str, Any] | None:
+        """Redact, append, cap at 100 entries, and atomically persist chat history."""
+        norm_role = "user" if str(role or "").strip().lower() == "user" else "assistant"
+        clean_text = redact(str(text or "").strip())
+        if not clean_text:
+            return None
+        if (
+            self.chat_history
+            and self.chat_history[-1].get("role") == norm_role
+            and self.chat_history[-1].get("text") == clean_text
+        ):
+            return self.chat_history[-1]
+        entry = {"role": norm_role, "text": clean_text, "ts": round(time.time(), 3)}
+        self.chat_history.append(entry)
+        if len(self.chat_history) > MAX_CHAT_HISTORY:
+            del self.chat_history[:-MAX_CHAT_HISTORY]
+        with contextlib.suppress(OSError):
+            save_chat_history(self.chat_history, self._chat_history_file)
+        return entry
 
     def state_payload(self) -> dict[str, Any]:
         return {
@@ -902,6 +1203,9 @@ class SimmyHost:
         }
 
     async def broadcast_ui(self, payload: dict[str, Any]) -> None:
+        if self.ui_host is not None and hasattr(self.ui_host, "post_json"):
+            with contextlib.suppress(Exception):
+                self.ui_host.post_json(payload)
         if not self.ui_clients:
             return
         text = json.dumps(payload, allow_nan=False)
@@ -977,10 +1281,14 @@ class SimmyHost:
         if not kind:
             return
 
-        if kind == "submit_text":
+        if kind == "ui_ready":
+            await self.broadcast_ui(self.init_payload())
+            await self.broadcast_ui(self.state_payload())
+            await self.broadcast_ui({"type": "overlay_count", "count": self._overlay_count})
+        elif kind == "submit_text":
             text = str(msg.get("text") or "").strip()
             if text:
-                await self._handle_submit_text(text)
+                await self._handle_submit_text(text, use_snip=bool(msg.get("use_snip", False)))
         elif kind == "toggle_mic":
             await self._handle_toggle_mic()
         elif kind == "stop":
@@ -1036,12 +1344,34 @@ class SimmyHost:
             self.request_shutdown()
         elif kind == "clear_memory":
             await self._handle_clear_memory()
+        elif kind == "clear_chat":
+            await self._handle_clear_chat()
         elif kind == "test_api_key":
             await self._handle_test_api_key(msg)
         elif kind == "delete_api_key":
             await self._handle_delete_api_key()
         elif kind == "open_api_key_page":
             await self._handle_open_api_key_page()
+        elif kind == "insert_at_cursor":
+            await self._handle_insert_at_cursor(msg)
+        elif kind == "region_snip":
+            await self._handle_region_snip(msg)
+        elif kind == "clear_snip":
+            self._pending_snip_jpeg = b""
+        elif kind == "list_audio_devices":
+            await self._handle_list_audio_devices()
+        elif kind == "vfs_read":
+            await self._handle_vfs_read(msg)
+        elif kind == "vfs_write":
+            await self._handle_vfs_write(msg)
+        elif kind == "list_skills":
+            await self._handle_list_skills()
+        elif kind == "save_window_pos":
+            await self._handle_save_window_pos(msg)
+        elif kind == "copy_text":
+            await self._handle_copy_text(msg)
+        elif kind == "open_external_url":
+            await self._handle_open_external_url(msg)
 
     async def _wait_for_brain(self, timeout_s: float = 5.0) -> bool:
         deadline = time.monotonic() + timeout_s
@@ -1113,12 +1443,19 @@ class SimmyHost:
             return "", []
 
     # ------------------------------------------------------- UI action handlers
-    async def _handle_submit_text(self, text: str) -> None:
+    async def _handle_submit_text(self, text: str, *, use_snip: bool = False) -> None:
         self._last_activity_at = time.monotonic()
         self.paused = False
         self._flush_speaker()
         self.negation_lock.update_from_turn(text, from_user=True)
+        self.append_chat_history("user", text)
         await self.broadcast_ui({"type": "transcript", "role": "user", "text": text, "final": True})
+
+        snip_jpeg = b""
+        if use_snip and self._pending_snip_jpeg:
+            snip_jpeg = self._pending_snip_jpeg
+            self._pending_snip_jpeg = b""
+            self._last_frame_jpeg = snip_jpeg
 
         decision = TrackRouter.decide(
             input_kind="text",
@@ -1167,7 +1504,14 @@ class SimmyHost:
         if self.settings.get("focus_policy") == "automatic":
             self._restore_external_focus()
 
-        await self._capture_and_send_frame()
+        if snip_jpeg and self.brain_ws is not None:
+            self._frame_seq += 1
+            self._last_frame_at = time.monotonic()
+            header = HEADER.pack(1, self._last_frame_at - self._epoch, self._frame_seq)
+            await self.brain_ws.send(header + snip_jpeg)
+            await self._send_brain("media.frame.meta", seq=self._frame_seq, display=1, scale=self._display[4])
+        else:
+            await self._capture_and_send_frame()
 
         if decision.track == "track_b":
             # Track B (Voice / Live Co-Pilot): only active when mic / live voice is on.
@@ -1243,6 +1587,7 @@ class SimmyHost:
                 if contradiction:
                     log.warning("Track A done contradiction: %s", contradiction)
                     await self.emit_log(f"Consistency warning: {contradiction}")
+                self.append_chat_history("assistant", reply)
                 await self.broadcast_ui({"type": "transcript", "role": "agent", "text": reply, "final": True})
             return True, "", False
 
@@ -1253,6 +1598,7 @@ class SimmyHost:
                 if contradiction:
                     log.warning("Track A say contradiction: %s", contradiction)
                     await self.emit_log(f"Consistency warning: {contradiction}")
+                self.append_chat_history("assistant", reply)
                 await self.broadcast_ui({"type": "transcript", "role": "agent", "text": reply, "final": True})
             return True, "", False
 
@@ -1402,6 +1748,7 @@ class SimmyHost:
                 await self._capture_and_send_frame()
             reply_text = str(getattr(result, "text", "") or "").strip()
             if reply_text:
+                self.append_chat_history("assistant", reply_text)
                 await self.broadcast_ui({"type": "transcript", "role": "agent", "text": reply_text, "final": True})
         elif getattr(result, "blocked_reason", ""):
             await self.emit_log(f"Track A blocked: {result.blocked_reason}")
@@ -1443,6 +1790,9 @@ class SimmyHost:
         self.paused = True
         self.pending_text_after_live = None
         self._release_all_input()
+        if self.volume_ducker is not None and hasattr(self.volume_ducker, "restore"):
+            with contextlib.suppress(Exception):
+                self.volume_ducker.restore()
         if scope == "escape":
             self._clear_overlays_local()
             await self.emit_overlay_count()
@@ -1602,6 +1952,19 @@ class SimmyHost:
             self._speaker_guard_until = 0.0
             self._barge_in_streak = 0
 
+        if self.settings["mute_replies"] and not prev["mute_replies"]:
+            self._flush_speaker()
+
+        if (
+            self.settings["mic_device_id"] != prev["mic_device_id"]
+            or self.settings["speaker_device_id"] != prev["speaker_device_id"]
+        ) and self.full_duplex_audio is not None:
+            with contextlib.suppress(Exception):
+                self.full_duplex_audio.input_device_id = self.settings["mic_device_id"] or None
+                self.full_duplex_audio.output_device_id = self.settings["speaker_device_id"] or None
+                if hasattr(self.full_duplex_audio, "signal_device_change"):
+                    self.full_duplex_audio.signal_device_change()
+
         if self.settings["autostart_on_login"] != prev["autostart_on_login"]:
             update_autostart_registry(bool(self.settings["autostart_on_login"]))
 
@@ -1651,6 +2014,519 @@ class SimmyHost:
         await self.broadcast_ui(self.init_payload())
         await self.emit_log("Session memory cleared.")
 
+    async def _handle_clear_chat(self) -> None:
+        self.chat_history = []
+        target = self._chat_history_file or chat_history_path()
+        with contextlib.suppress(OSError):
+            target.unlink(missing_ok=True)
+        await self.broadcast_ui({"type": "chat_cleared"})
+
+    def _raw_foreground_hwnd(self) -> int:
+        if self.native is not None and hasattr(self.native, "foreground_hwnd"):
+            with contextlib.suppress(Exception):
+                return int(self.native.foreground_hwnd() or 0)
+        return _get_foreground_hwnd()
+
+    def _get_hwnd_pid(self, hwnd: int) -> int:
+        if not hwnd:
+            return 0
+        if self.native is not None and hasattr(self.native, "get_window_pid"):
+            with contextlib.suppress(Exception):
+                pid = int(self.native.get_window_pid(hwnd) or 0)
+                if pid > 0:
+                    return pid
+        if sys.platform == "win32":
+            user32 = _get_win_user32()
+            if user32 is not None:
+                with contextlib.suppress(Exception):
+                    import ctypes
+                    from ctypes import wintypes
+
+                    dw_pid = wintypes.DWORD(0)
+                    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(dw_pid))
+                    return int(dw_pid.value)
+        return 0
+
+    async def _is_focused_control_sensitive(self, target_hwnd: int) -> bool:
+        """Fail-closed check whether the focused control in ``target_hwnd`` is a password/secret field."""
+        try:
+            if target_hwnd and is_sensitive_element(hwnd=target_hwnd):
+                return True
+
+            ax_fn = (
+                getattr(self.native, "query_foreground_ax", None)
+                if self.native is not None and callable(getattr(self.native, "query_foreground_ax", None))
+                else query_foreground_ax
+            )
+            if not callable(ax_fn):
+                return True
+
+            fw, fh = self._last_frame_size
+            _label, elements = await asyncio.to_thread(
+                ax_fn,
+                fw,
+                fh,
+                self._last_display_rect,
+                set(self.own_pids),
+            )
+            if elements is None or not isinstance(elements, list):
+                return True
+
+            el_list = [e for e in elements if isinstance(e, dict)]
+            if not el_list and self._last_uia_elements:
+                el_list = [e for e in self._last_uia_elements if isinstance(e, dict)]
+
+            # Refuse if ANY active/enabled password input is present in the target window.
+            for el in el_list:
+                if bool(el.get("is_password", False)) and el.get("enabled", True) is not False:
+                    return True
+
+            focused_candidates = [e for e in el_list if e.get("focused") is True]
+            inspect_list = focused_candidates if focused_candidates else el_list
+            for el in inspect_list:
+                raw_ct = el.get("control_type")
+                ct = int(raw_ct) if isinstance(raw_ct, int) and not isinstance(raw_ct, bool) else None
+                if is_sensitive_element(
+                    is_password=bool(el.get("is_password", False)),
+                    control_type=ct,
+                    role=str(el.get("role") or ""),
+                    name=str(el.get("name") or el.get("title") or ""),
+                    label=str(el.get("label") or ""),
+                    placeholder=str(el.get("placeholder") or ""),
+                    automation_id=str(el.get("id") or el.get("automation_id") or ""),
+                    help_text=str(el.get("help_text") or ""),
+                    hwnd=int(el.get("hwnd") or 0),
+                ):
+                    return True
+            return False
+        except Exception as exc:
+            log.warning("Fail-closed sensitivity check error (%s); refusing insert_at_cursor.", exc)
+            return True
+
+    async def _handle_insert_at_cursor(self, msg: dict[str, Any]) -> bool:
+        """Sanitize and fail-closed inject text into the previous external foreground window."""
+        cleaned = sanitize_insert_text(str(msg.get("text") or ""))
+        if not cleaned.strip():
+            await self.broadcast_ui({"type": "toast", "ok": False, "message": "Nothing to insert."})
+            return False
+
+        raw_fg = self._raw_foreground_hwnd()
+        if self.prev_foreground_hwnd and self.prev_foreground_hwnd != self.ui_hwnd:
+            target_hwnd = int(self.prev_foreground_hwnd)
+        else:
+            target_hwnd = int(raw_fg)
+
+        if not target_hwnd or (self.ui_hwnd and target_hwnd == self.ui_hwnd):
+            await self.broadcast_ui({"type": "toast", "ok": False, "message": "Refused: no external target window."})
+            return False
+
+        if sys.platform == "win32":
+            user32 = _get_win_user32()
+            if user32 is not None and not bool(user32.IsWindow(target_hwnd)):
+                await self.broadcast_ui(
+                    {"type": "toast", "ok": False, "message": "Refused: target window no longer exists."}
+                )
+                return False
+
+        target_pid = self._get_hwnd_pid(target_hwnd)
+        if target_pid and target_pid in self.own_pids:
+            await self.broadcast_ui(
+                {"type": "toast", "ok": False, "message": "Refused: cannot insert into Simmy's own window."}
+            )
+            return False
+
+        # Restore external foreground FIRST to eliminate TOCTOU on inactive windows' focus state.
+        if self.native is not None and hasattr(self.native, "restore_foreground"):
+            try:
+                restored = bool(self.native.restore_foreground(target_hwnd))
+            except Exception:
+                restored = False
+            if not restored:
+                await self.broadcast_ui(
+                    {"type": "toast", "ok": False, "message": "Could not restore target window focus."}
+                )
+                return False
+        elif sys.platform == "win32":
+            restored = False
+            user32 = _get_win_user32()
+            if user32 is not None and hasattr(user32, "SetForegroundWindow"):
+                with contextlib.suppress(Exception):
+                    restored = bool(user32.SetForegroundWindow(target_hwnd))
+            if not restored:
+                await self.broadcast_ui(
+                    {"type": "toast", "ok": False, "message": "Could not restore target window focus."}
+                )
+                return False
+
+        # Re-verify actual foreground HWND AFTER restore before running UIPI / sensitivity / typing.
+        if sys.platform == "win32" or (self.native is not None and hasattr(self.native, "foreground_hwnd")):
+            fg_now = self._raw_foreground_hwnd()
+            if not fg_now or fg_now != target_hwnd or (self.ui_hwnd and fg_now == self.ui_hwnd):
+                await self.broadcast_ui(
+                    {"type": "toast", "ok": False, "message": "Could not restore target window focus."}
+                )
+                return False
+            fg_pid = self._get_hwnd_pid(fg_now)
+            if fg_pid and fg_pid in self.own_pids:
+                await self.broadcast_ui(
+                    {"type": "toast", "ok": False, "message": "Refused: cannot insert into Simmy's own window."}
+                )
+                return False
+
+        uipi = check_uipi_access(target_hwnd)
+        if getattr(uipi, "blocked", False):
+            reason = str(getattr(uipi, "reason", "") or "Target window is elevated (UIPI blocked).")
+            await self.broadcast_ui({"type": "toast", "ok": False, "message": f"Refused: {reason}"})
+            return False
+
+        if await self._is_focused_control_sensitive(target_hwnd):
+            await self.broadcast_ui(
+                {"type": "toast", "ok": False, "message": "Refused: focused field is a password or sensitive input."}
+            )
+            return False
+
+        driver = self._ensure_input_driver()
+        if driver is None:
+            await self.broadcast_ui({"type": "toast", "ok": False, "message": "Input driver unavailable."})
+            return False
+
+        try:
+            if hasattr(driver, "type_text") and callable(driver.type_text):
+                await asyncio.to_thread(driver.type_text, cleaned)
+            elif hasattr(driver, "execute_line") and callable(driver.execute_line):
+                fw, fh = self._last_frame_size
+                speed = str(self.settings.get("action_speed", "balanced"))
+                ok, _info, err = await asyncio.to_thread(
+                    driver.execute_line,
+                    f"type {quote(cleaned)}",
+                    fw,
+                    fh,
+                    self._last_display_rect,
+                    speed,
+                    "drive",
+                )
+                if not ok:
+                    await self.broadcast_ui({"type": "toast", "ok": False, "message": str(err or "Insert failed.")})
+                    return False
+            else:
+                await self.broadcast_ui({"type": "toast", "ok": False, "message": "Input driver cannot type text."})
+                return False
+        except Exception as exc:
+            await self.broadcast_ui({"type": "toast", "ok": False, "message": f"Insert failed: {exc}"})
+            return False
+
+        await self.broadcast_ui({"type": "toast", "ok": True, "message": "Inserted at cursor."})
+        return True
+
+    async def _handle_region_snip(self, msg: dict[str, Any]) -> bool:
+        """Grab active display or requested [x, y, w, h] crop and encode compact PNG data URL."""
+        jpeg_bytes = b""
+        cap = self._ensure_capture()
+        if cap is not None and hasattr(cap, "grab"):
+            with contextlib.suppress(Exception):
+                grabbed = await asyncio.to_thread(cap.grab)
+                jpeg_bytes = self._extract_jpeg_bytes(grabbed)
+        if not jpeg_bytes:
+            jpeg_bytes = self._last_frame_jpeg
+        if not jpeg_bytes:
+            await self.broadcast_ui(
+                {
+                    "type": "region_snip_result",
+                    "ok": False,
+                    "data_url": "",
+                    "width": 0,
+                    "height": 0,
+                    "error": "Screen capture unavailable.",
+                }
+            )
+            return False
+
+        try:
+            img = await asyncio.to_thread(RawImage.from_bytes, jpeg_bytes)
+        except Exception as exc:
+            await self.broadcast_ui(
+                {
+                    "type": "region_snip_result",
+                    "ok": False,
+                    "data_url": "",
+                    "width": 0,
+                    "height": 0,
+                    "error": f"Could not decode screen image: {exc}",
+                }
+            )
+            return False
+
+        rect = msg.get("rect")
+        if (
+            isinstance(rect, (list, tuple))
+            and len(rect) == 4
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in rect)
+        ):
+            rx, ry, rw, rh = int(rect[0]), int(rect[1]), int(rect[2]), int(rect[3])
+            if rw > 0 and rh > 0:
+                x0 = max(0, min(img.width - 1, rx))
+                y0 = max(0, min(img.height - 1, ry))
+                x1 = max(x0 + 1, min(img.width, x0 + rw))
+                y1 = max(y0 + 1, min(img.height, y0 + rh))
+                img = img.crop((x0, y0, x1, y1))
+
+        self._pending_snip_jpeg = await asyncio.to_thread(img.to_jpeg, 80)
+
+        preview = img
+        if preview.width > 480:
+            new_h = max(1, int(round(preview.height * (480.0 / float(preview.width)))))
+            preview = await asyncio.to_thread(preview.resize, (480, new_h))
+        png_bytes = await asyncio.to_thread(preview.to_png)
+        data_url = "data:image/png;base64," + base64.b64encode(png_bytes).decode("ascii")
+        await self.broadcast_ui(
+            {
+                "type": "region_snip_result",
+                "ok": True,
+                "data_url": data_url,
+                "width": img.width,
+                "height": img.height,
+            }
+        )
+        return True
+
+    async def _handle_list_audio_devices(self) -> None:
+        try:
+            devices = await asyncio.to_thread(enumerate_audio_devices)
+        except Exception as exc:
+            log.debug("enumerate_audio_devices error: %s", exc)
+            devices = {"inputs": [], "outputs": []}
+        await self.broadcast_ui(
+            {
+                "type": "audio_devices",
+                "inputs": list(devices.get("inputs") or []),
+                "outputs": list(devices.get("outputs") or []),
+                "selected_in": str(self.settings.get("mic_device_id") or ""),
+                "selected_out": str(self.settings.get("speaker_device_id") or ""),
+            }
+        )
+
+    async def _handle_vfs_read(self, msg: dict[str, Any]) -> None:
+        filename = str(msg.get("filename") or "")
+        target, err = resolve_jailed_vfs_path(filename)
+        if target is None:
+            await self.broadcast_ui(
+                {"type": "vfs_data", "ok": False, "filename": filename, "content": "", "error": err or "Rejected."}
+            )
+            return
+        content = ""
+        try:
+            if target.exists():
+                if _is_link_or_junction(target) or not target.is_file():
+                    await self.broadcast_ui(
+                        {
+                            "type": "vfs_data",
+                            "ok": False,
+                            "filename": filename,
+                            "content": "",
+                            "error": "Refused: invalid VFS file.",
+                        }
+                    )
+                    return
+                raw_bytes = target.read_bytes()[:VFS_MAX_BYTES]
+                content = redact(raw_bytes.decode("utf-8", errors="replace"))
+        except OSError as exc:
+            await self.broadcast_ui(
+                {"type": "vfs_data", "ok": False, "filename": filename, "content": "", "error": str(exc)}
+            )
+            return
+        await self.broadcast_ui({"type": "vfs_data", "ok": True, "filename": target.name, "content": content})
+
+    async def _handle_vfs_write(self, msg: dict[str, Any]) -> None:
+        filename = str(msg.get("filename") or "")
+        content = msg.get("content")
+        target, err = resolve_jailed_vfs_path(filename)
+        if target is None:
+            await self.broadcast_ui(
+                {"type": "vfs_saved", "ok": False, "filename": filename, "error": err or "Rejected."}
+            )
+            return
+        if not isinstance(content, str):
+            await self.broadcast_ui(
+                {"type": "vfs_saved", "ok": False, "filename": target.name, "error": "Content must be text."}
+            )
+            return
+
+        raw_bytes = content.encode("utf-8")
+        if len(raw_bytes) > VFS_MAX_BYTES:
+            await self.broadcast_ui(
+                {
+                    "type": "vfs_saved",
+                    "ok": False,
+                    "filename": target.name,
+                    "error": f"File exceeds {VFS_MAX_BYTES // 1024} KB limit.",
+                }
+            )
+            return
+
+        from .live.tools_win import looks_like_secret
+
+        secret_reason = looks_like_secret(content)
+        if secret_reason is not None or redact(content) != content:
+            await self.broadcast_ui(
+                {
+                    "type": "vfs_saved",
+                    "ok": False,
+                    "filename": target.name,
+                    "blocked": True,
+                    "error": f"Refused: content appears to contain a sensitive {secret_reason or 'secret'}.",
+                }
+            )
+            return
+
+        root = target.parent
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+            if _is_link_or_junction(root) or _is_link_or_junction(target):
+                await self.broadcast_ui(
+                    {
+                        "type": "vfs_saved",
+                        "ok": False,
+                        "filename": target.name,
+                        "error": "Refused: symlink or junction detected.",
+                    }
+                )
+                return
+            fd, tmp_name = tempfile.mkstemp(dir=str(root), prefix=f".{target.name}.", suffix=".tmp")
+            tmp_path = Path(tmp_name)
+            try:
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(raw_bytes)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp_path, target)
+            except BaseException:
+                tmp_path.unlink(missing_ok=True)
+                raise
+        except OSError as exc:
+            await self.broadcast_ui({"type": "vfs_saved", "ok": False, "filename": target.name, "error": str(exc)})
+            return
+
+        await self.broadcast_ui({"type": "vfs_saved", "ok": True, "filename": target.name, "bytes": len(raw_bytes)})
+
+    async def _handle_list_skills(self) -> None:
+        root = skills_dir()
+        skills: list[dict[str, Any]] = []
+        if root.is_dir() and not root.is_symlink():
+            try:
+                with os.scandir(root) as entries:
+                    json_entries = sorted(
+                        (
+                            e
+                            for e in entries
+                            if e.name.endswith(".json") and not e.is_symlink() and e.is_file(follow_symlinks=False)
+                        ),
+                        key=lambda e: e.name.lower(),
+                    )
+                for entry in json_entries[:MAX_SKILLS_LIST]:
+                    try:
+                        p = Path(entry.path)
+                        raw = p.read_bytes()[:65536].decode("utf-8-sig", errors="replace")
+                        parsed = json.loads(raw)
+                    except (OSError, ValueError, TypeError):
+                        continue
+                    if not isinstance(parsed, dict):
+                        continue
+                    steps = parsed.get("steps")
+                    steps_count = len(steps) if isinstance(steps, list) else 0
+                    skills.append(
+                        {
+                            "id": redact(str(parsed.get("id") or p.stem)[:120]),
+                            "name": redact(str(parsed.get("name") or p.stem)[:120]),
+                            "description": redact(str(parsed.get("description") or "")[:240]),
+                            "steps_count": steps_count,
+                            "filename": entry.name,
+                        }
+                    )
+            except OSError as exc:
+                log.debug("list_skills scan error: %s", exc)
+        await self.broadcast_ui({"type": "skills_list", "skills": skills})
+
+    def _save_window_pos_sync(self, x: Any, y: Any) -> list[float] | None:
+        if (
+            not isinstance(x, (int, float))
+            or isinstance(x, bool)
+            or not isinstance(y, (int, float))
+            or isinstance(y, bool)
+            or not (math.isfinite(x) and math.isfinite(y))
+        ):
+            return None
+        dx, dy, dw, dh, _ = self._display
+        max_x = dx + max(0, dw - 240)
+        max_y = dy + max(0, dh - 48)
+        cx = float(max(dx, min(max_x, int(round(x)))))
+        cy = float(max(dy, min(max_y, int(round(y)))))
+        self.settings["window_pos"] = [cx, cy]
+        self.settings = save_settings(self.settings, self.settings_file)
+        return self.settings["window_pos"]
+
+    async def _handle_save_window_pos(self, msg: dict[str, Any]) -> None:
+        saved = self._save_window_pos_sync(msg.get("x"), msg.get("y"))
+        if saved is not None and self.ui_host is not None and hasattr(self.ui_host, "set_position"):
+            with contextlib.suppress(Exception):
+                self.ui_host.set_position(int(saved[0]), int(saved[1]))
+
+    async def _handle_copy_text(self, msg: dict[str, Any]) -> None:
+        text = msg.get("text")
+        if not isinstance(text, str) or not text:
+            await self.broadcast_ui({"type": "toast", "ok": False, "message": "Nothing to copy."})
+            return
+        from .live.tools_win import clipboard_write, looks_like_secret
+
+        reason = looks_like_secret(text)
+        if reason is not None or redact(text) != text:
+            await self.broadcast_ui(
+                {"type": "toast", "ok": False, "message": f"Refused: text appears to contain a {reason or 'secret'}."}
+            )
+            return
+        res = await asyncio.to_thread(clipboard_write, text)
+        if res.get("ok"):
+            await self.broadcast_ui({"type": "toast", "ok": True, "message": "Copied to clipboard."})
+        else:
+            await self.broadcast_ui({"type": "toast", "ok": False, "message": str(res.get("error") or "Copy failed.")})
+
+    async def _handle_open_external_url(self, msg: dict[str, Any]) -> bool:
+        raw_url = str(msg.get("url") or "")
+        clean = validate_external_https_url(raw_url)
+        if clean is None:
+            await self.broadcast_ui(
+                {"type": "toast", "ok": False, "message": "Blocked: only https:// links are allowed."}
+            )
+            return False
+        opened = open_external_https_url(clean)
+        if not opened and sys.platform == "win32":
+            await self.emit_log("Could not open external link in browser.")
+        return opened
+
+    def _sync_volume_ducker_pids(self) -> None:
+        ducker = self.volume_ducker
+        if ducker is None:
+            return
+        pids = set(self.own_pids)
+        if hasattr(ducker, "set_own_pids") and callable(ducker.set_own_pids):
+            with contextlib.suppress(Exception):
+                ducker.set_own_pids(pids)
+        elif hasattr(ducker, "own_pids"):
+            with contextlib.suppress(Exception):
+                if isinstance(ducker.own_pids, set):
+                    ducker.own_pids.update(pids)
+                else:
+                    ducker.own_pids = set(pids)
+        if hasattr(ducker, "_own_pids") and isinstance(ducker._own_pids, set):
+            with contextlib.suppress(Exception):
+                ducker._own_pids.update(pids)
+
+    def _duck_other_audio(self) -> None:
+        if self.volume_ducker is None or not hasattr(self.volume_ducker, "duck"):
+            return
+        self._sync_volume_ducker_pids()
+        with contextlib.suppress(Exception):
+            self.volume_ducker.duck()
+
     # ------------------------------------------------------------ Live & audio
     async def _start_live(self, *, with_mic: bool) -> None:
         if self.brain_ws is None:
@@ -1659,6 +2535,7 @@ class SimmyHost:
             if with_mic and not self.mic_on:
                 if self._start_mic_device():
                     self.mic_on = True
+                    self._duck_other_audio()
                     await self._capture_and_send_frame()
                     await self.emit_state("listening")
             return
@@ -1666,6 +2543,7 @@ class SimmyHost:
         if with_mic:
             if self._start_mic_device():
                 self.mic_on = True
+                self._duck_other_audio()
             else:
                 await self.emit_log("Microphone unavailable — continuing Gemini Live with typing + speakers.")
                 self.mic_on = False
@@ -1680,6 +2558,9 @@ class SimmyHost:
         self._stop_mic_device()
         self.mic_on = False
         self.mic_level = 0.0
+        if self.volume_ducker is not None and hasattr(self.volume_ducker, "restore"):
+            with contextlib.suppress(Exception):
+                self.volume_ducker.restore()
         if self.live_on and self.brain_ws is not None:
             await self._send_brain("input.audio.end")
         await self.emit_state("thinking" if self.task_active else "idle", mic_level=0.0)
@@ -1689,16 +2570,34 @@ class SimmyHost:
             self._mic_queue.put(bytes(chunk))
 
     def _start_mic_device(self) -> bool:
-        if self.mic is not None:
+        if self.mic is not None or self.full_duplex_audio is not None:
             return True
-        if self.native is None or not hasattr(self.native, "MicRecorder"):
-            return False
         # Drain any stale buffered chunks
         while True:
             try:
                 self._mic_queue.get_nowait()
             except queue.Empty:
                 break
+        if sys.platform == "win32" and (
+            self.native is None or getattr(self.native, "__name__", "").endswith("win_native")
+        ):
+            try:
+                engine = FullDuplexAudioEngine(
+                    on_audio_frame=self._on_mic_chunk,
+                    backchannel_filter=self.backchannel_filter,
+                    input_device_id=self.settings.get("mic_device_id") or None,
+                    output_device_id=self.settings.get("speaker_device_id") or None,
+                )
+                if engine.start() and getattr(engine, "backend_name", "none") != "none":
+                    self.full_duplex_audio = engine
+                    self.mic = engine
+                    return True
+                with contextlib.suppress(Exception):
+                    engine.stop()
+            except Exception as exc:
+                log.debug("FullDuplexAudioEngine unavailable, falling back to MicRecorder: %s", exc)
+        if self.native is None or not hasattr(self.native, "MicRecorder"):
+            return False
         try:
             rec = self.native.MicRecorder(on_chunk=self._on_mic_chunk)
             rec.start()
@@ -1709,6 +2608,12 @@ class SimmyHost:
             return False
 
     def _stop_mic_device(self) -> None:
+        if self.full_duplex_audio is not None:
+            with contextlib.suppress(Exception):
+                self.full_duplex_audio.stop()
+            if self.mic is self.full_duplex_audio:
+                self.mic = None
+            self.full_duplex_audio = None
         if self.mic is None:
             return
         with contextlib.suppress(Exception):
@@ -1732,6 +2637,12 @@ class SimmyHost:
         if self.speaker is not None:
             with contextlib.suppress(Exception):
                 self.speaker.flush()
+        if self.audio_engine is not None and hasattr(self.audio_engine, "set_tts_volume"):
+            with contextlib.suppress(Exception):
+                self.audio_engine.set_tts_volume(1.0)
+        if self.backchannel_filter is not None and hasattr(self.backchannel_filter, "reset"):
+            with contextlib.suppress(Exception):
+                self.backchannel_filter.reset()
         self._speaker_guard_until = 0.0
         self._barge_in_streak = 0
         self._last_voice_out_at = 0.0
@@ -1787,8 +2698,32 @@ class SimmyHost:
             try:
                 if self.brain_ws is not None and self.live_on and self.mic_on and self.mic is not None:
                     chunks = self._drain_mic_chunks()
+                    aec_backend = str(getattr(self.audio_engine, "backend_name", "") or "").lower()
+                    hw_aec_active = aec_backend in ("aec_dmo", "aec")
                     echo_guarded = self._is_echo_guarded()
-                    if echo_guarded:
+                    if hw_aec_active:
+                        # Hardware AEC already cancels speaker echo; forward normal speech so
+                        # BackchannelFilter (VAD soft-duck -> classify_utterance) operates cleanly.
+                        self._barge_in_streak = 0
+                        agent_speaking = self._is_speaker_playing() or echo_guarded
+                        new_level = 0.0
+                        for chunk in chunks:
+                            rms = self._pcm_rms(chunk)
+                            new_level = rms
+                            if self.backchannel_filter is not None:
+                                vad_act = self.backchannel_filter.on_vad_frame(
+                                    rms,
+                                    agent_speaking=agent_speaking,
+                                )
+                                if (
+                                    vad_act == BargeInAction.SOFT_DUCK.value
+                                    and self.audio_engine is not None
+                                    and hasattr(self.audio_engine, "set_tts_volume")
+                                ):
+                                    with contextlib.suppress(Exception):
+                                        self.audio_engine.set_tts_volume(self.backchannel_filter.soft_duck_volume)
+                            await self._send_audio_chunk(chunk)
+                    elif echo_guarded:
                         sp_lvl = self._speaker_output_level()
                         thresh = max(0.16, sp_lvl * 1.9 + 0.05)
                         barged_in = False
@@ -1799,6 +2734,18 @@ class SimmyHost:
                                 await self._send_audio_chunk(chunk)
                                 continue
                             rms = self._pcm_rms(chunk)
+                            if self.backchannel_filter is not None:
+                                vad_act = self.backchannel_filter.on_vad_frame(
+                                    rms,
+                                    agent_speaking=self._is_speaker_playing(),
+                                )
+                                if (
+                                    vad_act == BargeInAction.SOFT_DUCK.value
+                                    and self.audio_engine is not None
+                                    and hasattr(self.audio_engine, "set_tts_volume")
+                                ):
+                                    with contextlib.suppress(Exception):
+                                        self.audio_engine.set_tts_volume(self.backchannel_filter.soft_duck_volume)
                             if rms >= thresh:
                                 self._barge_in_streak += 1
                                 if self._barge_in_streak >= 2:
@@ -1985,11 +2932,47 @@ class SimmyHost:
         kind, _ts, _seq = HEADER.unpack_from(payload)
         body = payload[HEADER.size :]
         if kind == 3 and body and self.live_on:
+            if self.settings.get("mute_replies", False):
+                return
             self._last_voice_out_at = time.monotonic()
             self._ensure_speaker()
             if self.speaker is not None:
+                out_pcm = body
+                engine = self.audio_engine
+                if engine is not None:
+                    try:
+                        tts_vol = float(getattr(engine, "tts_volume", 1.0))
+                    except (TypeError, ValueError):
+                        tts_vol = 1.0
+                    if 0.0 <= tts_vol < 0.999:
+                        out_pcm = _scale_pcm16(body, tts_vol)
                 with contextlib.suppress(Exception):
-                    self.speaker.play(body)
+                    self.speaker.play(out_pcm)
+
+    def _classify_user_barge_in(
+        self,
+        transcript: str,
+        *,
+        duration_ms: float | None = None,
+        server_interrupted: bool = False,
+    ) -> str:
+        """Classify user speech against BackchannelFilter, returning a BargeInAction value."""
+        if duration_ms is None:
+            if self._user_speech_started_at > 0.0:
+                eff_dur = max(0.0, (time.monotonic() - self._user_speech_started_at) * 1000.0)
+            else:
+                eff_dur = 0.0
+        else:
+            eff_dur = max(0.0, float(duration_ms))
+        if self.backchannel_filter is None:
+            return BargeInAction.BARGE_IN.value
+        return str(
+            self.backchannel_filter.classify_utterance(
+                transcript,
+                eff_dur,
+                server_interrupted=bool(server_interrupted),
+            )
+        )
 
     async def _handle_brain_event(self, event: dict[str, Any]) -> None:
         kind = event.get("type", "")
@@ -2020,9 +3003,30 @@ class SimmyHost:
             role = str(data.get("role") or "agent")
             text = str(data.get("text") or "")
             is_final = bool(data.get("final", data.get("is_final", False)))
+            if role == "user" and text.strip():
+                if (
+                    self._is_speaker_playing()
+                    or data.get("interrupted") is not None
+                    or data.get("duration_ms") is not None
+                ):
+                    action = self._classify_user_barge_in(
+                        text,
+                        duration_ms=data.get("duration_ms"),
+                        server_interrupted=bool(data.get("interrupted", False)),
+                    )
+                    if action == BargeInAction.BACKCHANNEL_RESTORE.value:
+                        if self.full_duplex_audio is not None and hasattr(self.full_duplex_audio, "set_tts_volume"):
+                            with contextlib.suppress(Exception):
+                                self.full_duplex_audio.set_tts_volume(1.0)
+                    elif action == BargeInAction.BARGE_IN.value and (
+                        self._is_speaker_playing() or bool(data.get("interrupted", False))
+                    ):
+                        self._flush_speaker()
             if role == "agent" and is_final:
                 self.task_active = False
                 await self.emit_state("listening" if self.mic_on else "idle", action_status="")
+            if is_final and text.strip():
+                self.append_chat_history(role, text)
             await self.broadcast_ui({"type": "transcript", "role": role, "text": text, "final": is_final})
         elif kind == "say":
             text = str(data.get("text") or "").strip()
@@ -2032,6 +3036,7 @@ class SimmyHost:
                     if contradiction:
                         log.warning("Track A contradiction in say event: %s", contradiction)
                         await self.emit_log(f"Consistency warning: {contradiction}")
+                self.append_chat_history("assistant", text)
                 await self.broadcast_ui({"type": "transcript", "role": "agent", "text": text, "final": True})
         elif kind == "live.state":
             on = bool(data.get("on", False))
@@ -2079,7 +3084,23 @@ class SimmyHost:
             interrupted = data.get("interrupted") is True
             who = str(data.get("who") or "")
             active = bool(data.get("active", False))
+            transcript_hint = str(data.get("transcript") or data.get("text") or "").strip()
+            if who == "user" and active and self._user_speech_started_at <= 0.0:
+                self._user_speech_started_at = time.monotonic()
+            should_flush = False
             if interrupted or (who == "user" and active and not self.settings.get("echo_guard", True)):
+                if transcript_hint and self.backchannel_filter is not None:
+                    action = self._classify_user_barge_in(
+                        transcript_hint,
+                        duration_ms=data.get("duration_ms"),
+                        server_interrupted=interrupted,
+                    )
+                    should_flush = action != BargeInAction.BACKCHANNEL_RESTORE.value
+                else:
+                    should_flush = True
+            if who == "user" and not active:
+                self._user_speech_started_at = 0.0
+            if should_flush:
                 self._flush_speaker()
         elif kind == "task.updated":
             st = str(data.get("state") or "")
@@ -2124,20 +3145,34 @@ class SimmyHost:
         )
         await self.emit_state("working", action_status=describe_action_line(str(primary.get("line") or "")))
 
+        has_mutating_batch = any(
+            (str(c.get("line") or "").strip().split()[:1] or [""])[0].lower() in MUTATING for c in cmds
+        )
+
         results: list[dict[str, Any]] = []
         has_window_change = False
         has_mutating = False
         overlay_touched = False
 
-        for item in cmds:
-            cmd_id = str(item.get("cmd_id") or "")
-            line = str(item.get("line") or "").strip()
-            mode = "drive"
-            ok, err, did_mutate, did_win, did_overlay = await self._execute_single_command(line, mode)
-            has_mutating = has_mutating or did_mutate
-            has_window_change = has_window_change or did_win
-            overlay_touched = overlay_touched or did_overlay
-            results.append({"cmd_id": cmd_id, "at": time.monotonic() - self._epoch, "ok": ok, "error": err})
+        hook_activated = False
+        if has_mutating_batch and self.takeover_hook is not None and hasattr(self.takeover_hook, "activate"):
+            with contextlib.suppress(Exception):
+                self.takeover_hook.activate()
+                hook_activated = True
+        try:
+            for item in cmds:
+                cmd_id = str(item.get("cmd_id") or "")
+                line = str(item.get("line") or "").strip()
+                mode = "drive"
+                ok, err, did_mutate, did_win, did_overlay = await self._execute_single_command(line, mode)
+                has_mutating = has_mutating or did_mutate
+                has_window_change = has_window_change or did_win
+                overlay_touched = overlay_touched or did_overlay
+                results.append({"cmd_id": cmd_id, "at": time.monotonic() - self._epoch, "ok": ok, "error": err})
+        finally:
+            if hook_activated and self.takeover_hook is not None and hasattr(self.takeover_hook, "deactivate"):
+                with contextlib.suppress(Exception):
+                    self.takeover_hook.deactivate()
 
         await self._send_brain("computer.command.results", results=results)
         if overlay_touched:
@@ -2295,7 +3330,15 @@ class SimmyHost:
                 except Exception as exc:
                     log.debug("DisplayFrameFence check error: %s", exc)
 
-        # Show floating Simmy Bot cursor companion on clicks/drags
+        # Cooperative yield check: if human moved mouse/typed within 250 ms, yield politely
+        if verb in MUTATING and verb not in uipi_exempt:
+            if should_yield_to_human(250):
+                await asyncio.sleep(0.28)
+                if should_yield_to_human(250):
+                    await self.emit_log("Yielding to active user input.")
+                    return False, "Yielded to active user input.", False, False, False
+
+        # Show floating Simmy Bot cursor companion / DirectComposition ghost cursor + click ripples
         if verb in ("click", "double", "move") and "x" in args and "y" in args:
             self._show_simmy_cursor(
                 args["x"],
@@ -2303,6 +3346,8 @@ class SimmyHost:
                 label="Clicking" if verb != "move" else "Moving",
                 frame_coords=True,
             )
+            if verb in ("click", "double"):
+                self._trigger_click_ripple(args["x"], args["y"], frame_coords=True)
         elif verb == "drag" and all(k in args for k in ("x1", "y1", "x2", "y2")):
             self._show_simmy_cursor(args["x2"], args["y2"], label="Dragging", frame_coords=True)
         elif verb == "drag_path" and args.get("points"):
@@ -2350,11 +3395,43 @@ class SimmyHost:
         fw, fh = self._last_frame_size
         if hasattr(self.overlay, "apply_draw_line"):
             return self.overlay.apply_draw_line(line, fw, fh, self._last_display_rect, ttl_ms=ttl_ms)
+        parsed = parse_line(line, width=fw, height=fh)
+        if parsed is None or isinstance(parsed, Rejected):
+            return True, None
+        if parsed.verb == "clear":
+            with contextlib.suppress(Exception):
+                self.overlay.clear()
+            return True, None
+        if hasattr(self.overlay, "add_annotation"):
+            args = parsed.args
+            color = str(args.get("color") or "#F5F5F7")
+            text = str(args.get("label") or args.get("text") or "")
+            if all(k in args for k in ("x", "y", "w", "h")):
+                x0, y0 = self._frame_to_screen(args["x"], args["y"])
+                x1, y1 = self._frame_to_screen(args["x"] + args["w"], args["y"] + args["h"])
+                rect = (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
+            elif all(k in args for k in ("x1", "y1", "x2", "y2")):
+                x0, y0 = self._frame_to_screen(args["x1"], args["y1"])
+                x1, y1 = self._frame_to_screen(args["x2"], args["y2"])
+                rect = (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
+            elif "x" in args and "y" in args:
+                cx, cy = self._frame_to_screen(args["x"], args["y"])
+                rect = (cx - 40, cy - 20, cx + 40, cy + 20)
+            else:
+                dx, dy, dw, dh, _ = self._display
+                rect = (dx + dw // 2 - 140, dy + dh // 2 - 40, dx + dw // 2 + 140, dy + dh // 2 + 40)
+            with contextlib.suppress(Exception):
+                self.overlay.add_annotation(parsed.verb, rect, text=text, color=color, ttl_ms=ttl_ms)
         return True, None
 
     def _show_simmy_cursor(self, x: float, y: float, *, label: str = "", frame_coords: bool = False) -> None:
         if self.overlay is None or not self.settings.get("overlays_enabled", True):
             return
+        if hasattr(self.overlay, "move_cursor"):
+            with contextlib.suppress(Exception):
+                sx, sy = self._frame_to_screen(x, y) if frame_coords else (int(round(x)), int(round(y)))
+                self.overlay.move_cursor(sx, sy, label=label)
+                return
         if hasattr(self.overlay, "show_action_bot"):
             with contextlib.suppress(Exception):
                 if frame_coords:
@@ -2370,6 +3447,14 @@ class SimmyHost:
                     )
                 else:
                     self.overlay.show_action_bot(x, y, label=label, ttl_ms=1400)
+
+    def _trigger_click_ripple(self, x: float, y: float, *, frame_coords: bool = False) -> None:
+        if self.overlay is None or not self.settings.get("overlays_enabled", True):
+            return
+        if hasattr(self.overlay, "click_ripple"):
+            with contextlib.suppress(Exception):
+                sx, sy = self._frame_to_screen(x, y) if frame_coords else (int(round(x)), int(round(y)))
+                self.overlay.click_ripple(sx, sy)
 
     def _clear_overlays_local(self) -> None:
         self._overlay_count = 0
@@ -2613,6 +3698,7 @@ class SimmyHost:
         self.own_pids.add(int(pid))
         if self.input_driver is not None and hasattr(self.input_driver, "add_exclude_pid"):
             self.input_driver.add_exclude_pid(int(pid))
+        self._sync_volume_ducker_pids()
 
     def _find_browser_hwnd(self, pid: int) -> tuple[int, bool]:
         user32 = _get_win_user32()
@@ -2743,18 +3829,82 @@ class SimmyHost:
             )
 
     def _resize_ui_window(self, width: int, height: int) -> None:
-        if not self.ui_hwnd or self.native is None or not hasattr(self.native, "resize_window"):
-            return
         if self._is_maximized:
             return
         w = max(240, min(1920, int(width)))
         h = max(44, min(1080, int(height)))
+        if self.ui_host is not None and hasattr(self.ui_host, "resize"):
+            with contextlib.suppress(Exception):
+                self.ui_host.resize(w, h)
+            return
+        if not self.ui_hwnd or self.native is None or not hasattr(self.native, "resize_window"):
+            return
         top_crop = int(getattr(self, "_chrome_h", 38))
         side_crop = int(getattr(self, "_chrome_w", 0))
         with contextlib.suppress(Exception):
             self.native.resize_window(self.ui_hwnd, w, h, top_crop=top_crop, side_crop=side_crop)
 
     async def _handle_toggle_maximize(self) -> None:
+        if self.ui_host is not None:
+            margin = 12
+            if not self._is_maximized:
+                pos = getattr(self.ui_host, "position", None)
+                cur_w = max(240, int(getattr(self.ui_host, "width", 600) or 600))
+                cur_h = max(44, int(getattr(self.ui_host, "height", 58) or 58))
+                if isinstance(pos, (tuple, list)) and len(pos) >= 2:
+                    self._pre_max_rect = (int(pos[0]), int(pos[1]), cur_w, cur_h)
+                elif self.ui_hwnd and self.native is not None and hasattr(self.native, "get_window_rect_phys"):
+                    with contextlib.suppress(Exception):
+                        self._pre_max_rect = self.native.get_window_rect_phys(self.ui_hwnd)
+                else:
+                    wpos = self.settings.get("window_pos")
+                    if isinstance(wpos, list) and len(wpos) == 2:
+                        self._pre_max_rect = (int(round(wpos[0])), int(round(wpos[1])), cur_w, cur_h)
+                    else:
+                        dx, dy, _, _, _ = self._display
+                        self._pre_max_rect = (dx + 48, dy + 48, cur_w, cur_h)
+
+                if self.ui_hwnd and self.native is not None and hasattr(self.native, "get_work_area_logical"):
+                    wl, wt, lw, lh = self.native.get_work_area_logical(self.ui_hwnd)
+                    scale = float(getattr(self.native, "_window_dpi_scale", lambda _h: self._display[4])(self.ui_hwnd))
+                    pw = round(lw * scale)
+                    ph = round(lh * scale)
+                    margin_px = round(margin * scale)
+                else:
+                    wl, wt, pw, ph, scale = self._display
+                    margin_px = round(margin * scale)
+
+                target_w = max(640, int(pw) - margin_px * 2)
+                target_h = max(420, int(ph) - margin_px * 2)
+                target_x = int(wl) + margin_px
+                target_y = int(wt) + margin_px
+                if hasattr(self.ui_host, "set_position"):
+                    with contextlib.suppress(Exception):
+                        self.ui_host.set_position(target_x, target_y)
+                if hasattr(self.ui_host, "resize"):
+                    with contextlib.suppress(Exception):
+                        self.ui_host.resize(target_w, target_h)
+                self._is_maximized = True
+            else:
+                self._is_maximized = False
+                restore_w = 600
+                restore_h = 58
+                px: int | None = None
+                py: int | None = None
+                if self._pre_max_rect is not None:
+                    px, py = int(self._pre_max_rect[0]), int(self._pre_max_rect[1])
+                    if len(self._pre_max_rect) >= 4:
+                        restore_w = max(240, int(self._pre_max_rect[2]))
+                        restore_h = max(44, int(self._pre_max_rect[3]))
+                if px is not None and py is not None and hasattr(self.ui_host, "set_position"):
+                    with contextlib.suppress(Exception):
+                        self.ui_host.set_position(px, py)
+                if hasattr(self.ui_host, "resize"):
+                    with contextlib.suppress(Exception):
+                        self.ui_host.resize(restore_w, restore_h)
+            await self.broadcast_ui({"type": "window_state", "maximized": self._is_maximized})
+            return
+
         if not self.ui_hwnd or self.native is None:
             return
         top_crop = int(getattr(self, "_chrome_h", 38))
@@ -2782,8 +3932,8 @@ class SimmyHost:
             self._is_maximized = True
         else:
             self._is_maximized = False
-            px: int | None = None
-            py: int | None = None
+            px = None
+            py = None
             if self._pre_max_rect is not None:
                 px, py = self._pre_max_rect[0], self._pre_max_rect[1]
             if hasattr(self.native, "resize_window"):
@@ -2820,20 +3970,49 @@ class SimmyHost:
             self.native.restore_foreground(self.prev_foreground_hwnd)
 
     def _show_ui_window(self, prev_foreground: int = 0) -> None:
+        self._capture_external_foreground(prev_foreground)
+        if self.ui_host is not None and hasattr(self.ui_host, "show"):
+            with contextlib.suppress(Exception):
+                if hasattr(self.ui_host, "resume_from_idle"):
+                    self.ui_host.resume_from_idle()
+                show_fn = self.ui_host.show
+                show_kwargs = _filter_supported_kwargs(show_fn, {"activate": True})
+                show_fn(**show_kwargs)
+                req_focus = getattr(self.ui_host, "request_focus", None)
+                if callable(req_focus):
+                    req_focus()
+            return
         if not self.ui_hwnd or self.native is None:
             return
-        self._capture_external_foreground(prev_foreground)
         if hasattr(self.native, "show_window"):
             with contextlib.suppress(Exception):
                 self.native.show_window(self.ui_hwnd)
 
     async def _hide_ui_window(self) -> None:
-        if self.ui_hwnd and self.native is not None and hasattr(self.native, "hide_window"):
+        if self.ui_host is not None and hasattr(self.ui_host, "hide"):
+            with contextlib.suppress(Exception):
+                self.ui_host.hide()
+                if hasattr(self.ui_host, "suspend_idle"):
+                    self.ui_host.suspend_idle()
+        elif self.ui_hwnd and self.native is not None and hasattr(self.native, "hide_window"):
             with contextlib.suppress(Exception):
                 self.native.hide_window(self.ui_hwnd)
         self._restore_external_focus()
 
     def toggle_ui_visibility(self, prev_foreground: int = 0) -> None:
+        if self.ui_host is not None:
+            if self.ui_hwnd and self.native is not None and hasattr(self.native, "is_window_visible"):
+                visible = True
+                with contextlib.suppress(Exception):
+                    visible = bool(self.native.is_window_visible(self.ui_hwnd))
+            else:
+                visible = bool(getattr(self.ui_host, "visible", getattr(self.ui_host, "_visible", True)))
+            if visible:
+                if self.loop is not None:
+                    self.loop.call_soon_threadsafe(lambda: asyncio.create_task(self._hide_ui_window()))
+            else:
+                self._show_ui_window(prev_foreground)
+            return
         if not self.ui_hwnd or self.native is None:
             return
         visible = True
@@ -2873,9 +4052,139 @@ class SimmyHost:
         else:
             self.stop_event.set()
 
+    # ------------------------------------------------- Wave 2 native callbacks
+    def _on_ui_host_message(self, payload: dict[str, Any] | str) -> None:
+        msg: Any = payload
+        if isinstance(msg, str):
+            try:
+                msg = json.loads(msg)
+            except ValueError:
+                return
+        if not isinstance(msg, dict):
+            return
+        if self.loop is not None and not self.loop.is_closed():
+            self.loop.call_soon_threadsafe(lambda m=msg: asyncio.create_task(self.handle_ui_message(m)))
+
+    def _on_ui_window_moved(self, x: int, y: int) -> None:
+        with contextlib.suppress(Exception):
+            self._save_window_pos_sync(x, y)
+
+    def _saved_window_pos_clamped(self, width: int, height: int) -> tuple[int, int] | None:
+        wpos = self.settings.get("window_pos")
+        if not (isinstance(wpos, list) and len(wpos) == 2):
+            return None
+        dx, dy, dw, dh, _ = self._display
+        px = max(dx, min(dx + max(0, dw - width), int(round(wpos[0]))))
+        py = max(dy, min(dy + max(0, dh - height), int(round(wpos[1]))))
+        return (px, py)
+
+    def _create_win32_pill(self) -> Any:
+        saved_pos = self._saved_window_pos_clamped(360, 52)
+        pill_kwargs: dict[str, Any] = {
+            "on_message": self._on_ui_host_message,
+            "on_window_moved": self._on_ui_window_moved,
+            "on_close": self.request_shutdown,
+        }
+        if saved_pos is not None:
+            pill_kwargs["x"] = saved_pos[0]
+            pill_kwargs["y"] = saved_pos[1]
+        filtered = _filter_supported_kwargs(Win32PillFallback, pill_kwargs)
+        pill = Win32PillFallback(**filtered)
+        return pill
+
+    def _on_webview2_fallback(self, reason: str = "") -> None:
+        self._webview2_crashes += 1
+        if (
+            self._webview2_crashes >= 2
+            and self.ui_host is not None
+            and getattr(self.ui_host, "fallback", None) is None
+            and getattr(self.ui_host, "backend_name", "") != "win32_pill"
+        ):
+            with contextlib.suppress(Exception):
+                self.ui_host.stop()
+            pill = self._create_win32_pill()
+            pill.start()
+            self.ui_host = pill
+        self.ui_hwnd = int(getattr(self.ui_host, "hwnd", 0) or 0)
+        self.ui_transport_mode = "win32_pill"
+        log.warning("WebView2 fell back to Win32PillFallback: %s", reason or "unavailable")
+        if self.loop is not None and not self.loop.is_closed():
+            self.loop.call_soon_threadsafe(
+                lambda r=reason: asyncio.create_task(
+                    self.emit_log(f"Switched UI to native Win32 pill ({r or 'fallback'}).")
+                )
+            )
+
+    def _on_physical_takeover(self, reason: str = "") -> None:
+        log.info("Physical user takeover detected (%s); stopping automation.", reason or "input")
+        if self.loop is not None and not self.loop.is_closed():
+            self.loop.call_soon_threadsafe(lambda: asyncio.create_task(self._handle_stop(scope="user-input")))
+        else:
+            self.paused = True
+            self.task_active = False
+
+    def _on_emergency_kill(self, reason: str = "") -> None:
+        log.info("Emergency kill triggered (%s).", reason or "escape")
+        if self.loop is not None and not self.loop.is_closed():
+            self.loop.call_soon_threadsafe(lambda: asyncio.create_task(self._handle_stop(scope="escape")))
+        else:
+            self.paused = True
+            self.task_active = False
+
+    def _start_native_ui_host(self) -> Any:
+        """Start zero-port native WebView2GlassHost, degrading automatically to Win32PillFallback."""
+        init_w = 600 if self.panel in ("", "compact") else 640
+        init_h = {"onboarding": 500, "palette": 346, "settings": 520, "chat": 400}.get(self.panel, 58)
+        saved_pos = self._saved_window_pos_clamped(init_w, init_h)
+        if is_webview2_runtime_installed() and find_webview2_loader() is not None:
+            try:
+                wv_kwargs: dict[str, Any] = {
+                    "user_data_dir": local_dir() / "webview2-profile",
+                    "on_message": self._on_ui_host_message,
+                    "on_window_moved": self._on_ui_window_moved,
+                    "on_fallback": self._on_webview2_fallback,
+                    "on_close": self.request_shutdown,
+                    "width": init_w,
+                    "height": init_h,
+                }
+                if saved_pos is not None:
+                    wv_kwargs["x"] = saved_pos[0]
+                    wv_kwargs["y"] = saved_pos[1]
+                filtered_wv = _filter_supported_kwargs(WebView2GlassHost, wv_kwargs)
+                host = WebView2GlassHost(UI_HTML_PATH, **filtered_wv)
+                host.start()
+                self.ui_host = host
+                self.ui_transport_mode = str(getattr(host, "backend_name", "webview2") or "webview2")
+                self.ui_hwnd = int(getattr(host, "hwnd", 0) or 0)
+                if saved_pos is not None and hasattr(host, "set_position"):
+                    if getattr(host, "position", None) != saved_pos:
+                        with contextlib.suppress(Exception):
+                            host.set_position(saved_pos[0], saved_pos[1])
+                if self.minimized and hasattr(host, "hide"):
+                    with contextlib.suppress(Exception):
+                        host.hide()
+                return host
+            except Exception as exc:
+                log.warning("WebView2GlassHost failed (%s); falling back to Win32PillFallback.", exc)
+
+        pill = self._create_win32_pill()
+        pill.start()
+        self.ui_host = pill
+        self.ui_transport_mode = str(getattr(pill, "backend_name", "win32_pill") or "win32_pill")
+        self.ui_hwnd = int(getattr(pill, "hwnd", 0) or 0)
+        pill_pos = self._saved_window_pos_clamped(360, 52)
+        if pill_pos is not None and hasattr(pill, "set_position"):
+            if getattr(pill, "position", None) != pill_pos:
+                with contextlib.suppress(Exception):
+                    pill.set_position(pill_pos[0], pill_pos[1])
+        if self.minimized and hasattr(pill, "hide"):
+            with contextlib.suppress(Exception):
+                pill.hide()
+        return pill
+
     # --------------------------------------------------------- Native setup
     def _init_native_subsystems(self) -> bool:
-        """Initialize DPI, single-instance guard, overlay, tray, hotkey, and Esc x2 hook."""
+        """Initialize DPI, single-instance guard, DComp overlay, audio ducker recovery, takeover hook, tray."""
         if sys.platform != "win32":
             return True
         if self.native is None:
@@ -2903,9 +4212,34 @@ class SimmyHost:
                 self._last_frame_size = (dw, dh)
                 self._last_display_rect = (dx, dy, dw, dh)
 
-        if hasattr(self.native, "WinOverlayHost"):
-            with contextlib.suppress(Exception):
-                self.overlay = self.native.WinOverlayHost(auto_start=True)
+        # Recover any audio sessions left ducked by a prior crash
+        try:
+            self.volume_ducker = ProcessVolumeDucker(own_pids=set(self.own_pids))
+            self.volume_ducker.recover_from_crash()
+        except Exception as exc:
+            log.debug("ProcessVolumeDucker recovery warning: %s", exc)
+
+        # Prefer GPU DirectComposition overlay, falling back to GDI WinOverlayHost
+        try:
+            dcomp_ov = DirectCompositionOverlay()
+            dcomp_backend = dcomp_ov.start()
+            if sys.platform == "win32" and dcomp_backend == "headless":
+                with contextlib.suppress(Exception):
+                    dcomp_ov.stop()
+                raise RuntimeError("DirectCompositionOverlay returned headless on Windows")
+            self.overlay = dcomp_ov
+        except Exception as exc:
+            log.debug("DirectCompositionOverlay unavailable (%s); falling back to WinOverlayHost.", exc)
+            if hasattr(self.native, "WinOverlayHost"):
+                with contextlib.suppress(Exception):
+                    self.overlay = self.native.WinOverlayHost(auto_start=True)
+
+        # Active-only physical takeover hook (installed ONLY during active command execution)
+        with contextlib.suppress(Exception):
+            self.takeover_hook = PhysicalTakeoverHook(
+                on_takeover=self._on_physical_takeover,
+                on_kill=self._on_emergency_kill,
+            )
 
         if hasattr(self.native, "WinTrayHost"):
             with contextlib.suppress(Exception):
@@ -2920,12 +4254,7 @@ class SimmyHost:
         if hasattr(self.native, "EscapeKillHook"):
             with contextlib.suppress(Exception):
                 self.esc_hook = self.native.EscapeKillHook(
-                    on_kill=lambda: (
-                        self.loop
-                        and self.loop.call_soon_threadsafe(
-                            lambda: asyncio.create_task(self._handle_stop(scope="escape"))
-                        )
-                    ),
+                    on_kill=lambda: self._on_emergency_kill("escape"),
                     auto_start=True,
                 )
 
@@ -2935,7 +4264,13 @@ class SimmyHost:
         self._flush_speaker()
         self._stop_mic_device()
         self._release_all_input()
-        for obj in (self.speaker, self.capture, self.overlay, self.esc_hook, self.tray, self.guard):
+        if self.takeover_hook is not None and hasattr(self.takeover_hook, "deactivate"):
+            with contextlib.suppress(Exception):
+                self.takeover_hook.deactivate()
+        if self.volume_ducker is not None and hasattr(self.volume_ducker, "restore"):
+            with contextlib.suppress(Exception):
+                self.volume_ducker.restore()
+        for obj in (self.ui_host, self.speaker, self.capture, self.overlay, self.esc_hook, self.tray, self.guard):
             if obj is None:
                 continue
             for method in ("stop", "close", "release"):
@@ -2944,7 +4279,7 @@ class SimmyHost:
                     with contextlib.suppress(Exception):
                         fn()
                     break
-        if self.ui_hwnd:
+        if self.ui_hwnd and self.ui_host is None:
             with contextlib.suppress(Exception):
                 import ctypes
                 from ctypes import wintypes
@@ -2986,8 +4321,6 @@ class SimmyHost:
 
     # --------------------------------------------------------------- Main run
     async def run(self) -> int:
-        import uvicorn
-
         self.loop = asyncio.get_running_loop()
         with contextlib.suppress(Exception):
             migrate_legacy_paths()
@@ -2998,37 +4331,61 @@ class SimmyHost:
         if not self._init_native_subsystems():
             return 0
 
-        chosen_port = _pick_available_port(self.port)
-        if chosen_port != self.port:
-            log.info("Port %d is busy; using loopback port %d instead.", self.port, chosen_port)
-            self.port = chosen_port
+        server: Any = None
+        server_task: asyncio.Task[Any] | None = None
+        use_http = bool(self.server_mode or self.edge_fallback)
+        uvicorn_mod: Any = None
+        asgi_app: Any = None
 
-        uv_cfg = uvicorn.Config(
-            self.app,
-            host="127.0.0.1",
-            port=self.port,
-            log_level="warning",
-            access_log=False,
-            ws="websockets",
-            ws_max_size=8 << 20,
-        )
-        server = uvicorn.Server(uv_cfg)
-        server_task = asyncio.create_task(server.serve())
+        if use_http:
+            try:
+                import starlette  # noqa: F401
+                import uvicorn as _uvicorn
 
-        for _ in range(100):
-            if getattr(server, "started", False) or server_task.done():
-                break
-            await asyncio.sleep(0.05)
+                uvicorn_mod = _uvicorn
+                asgi_app = self.app
+            except ImportError as exc:
+                log.warning(
+                    "HTTP server dependency unavailable (%s); falling back to zero-port native runtime.",
+                    exc,
+                )
+                use_http = False
+                uvicorn_mod = None
+                asgi_app = None
 
-        if server_task.done():
-            exc = server_task.exception()
-            if exc is not None:
-                log.error("Simmy local server failed to start on 127.0.0.1:%d: %s", self.port, exc)
-            self._cleanup_native()
-            return 1
+        if use_http and uvicorn_mod is not None and asgi_app is not None:
+            chosen_port = _pick_available_port(self.port)
+            if chosen_port != self.port:
+                log.info("Port %d is busy; using loopback port %d instead.", self.port, chosen_port)
+                self.port = chosen_port
+
+            uv_cfg = uvicorn_mod.Config(
+                asgi_app,
+                host="127.0.0.1",
+                port=self.port,
+                log_level="warning",
+                access_log=False,
+                ws="websockets",
+                ws_max_size=8 << 20,
+            )
+            server = uvicorn_mod.Server(uv_cfg)
+            server_task = asyncio.create_task(server.serve())
+
+            for _ in range(100):
+                if getattr(server, "started", False) or server_task.done():
+                    break
+                await asyncio.sleep(0.05)
+
+            if server_task.done():
+                exc = server_task.exception()
+                if exc is not None:
+                    log.error("Simmy local server failed to start on 127.0.0.1:%d: %s", self.port, exc)
+                self._cleanup_native()
+                return 1
+            self.ui_transport_mode = "edge_ws" if self.edge_fallback else "http_server"
 
         control_cm = None
-        if sys.platform == "win32":
+        if sys.platform == "win32" and use_http:
             with contextlib.suppress(Exception):
                 control_cm = await _start_windows_control(self.hub, socket_path(self.port))
 
@@ -3037,13 +4394,17 @@ class SimmyHost:
         watch_task: asyncio.Task[Any] | None = None
 
         if sys.platform == "win32":
-            self._launch_browser()
-            watch_task = asyncio.create_task(self._attach_and_watch_browser())
+            if self.edge_fallback and use_http:
+                self._launch_browser()
+                watch_task = asyncio.create_task(self._attach_and_watch_browser())
+            elif not self.server_mode:
+                self._start_native_ui_host()
 
         try:
             await self.stop_event.wait()
         finally:
-            server.should_exit = True
+            if server is not None:
+                server.should_exit = True
             for t in (pump_task, client_task, watch_task):
                 if t is not None and not t.done():
                     t.cancel()
@@ -3102,6 +4463,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Open directly to a specific Simmy UI panel",
     )
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Loopback HTTP/WS port (default: 8765)")
+    parser.add_argument("--server", action="store_true", help="Run loopback HTTP/WebSocket server via uvicorn")
+    parser.add_argument(
+        "--edge-fallback",
+        action="store_true",
+        help="Force legacy Edge --app mode over loopback HTTP/WebSocket",
+    )
     return parser
 
 
@@ -3109,7 +4476,13 @@ def main(argv: list[str] | None = None) -> int:
     _configure_pythonw_stdio()
     args = build_arg_parser().parse_args(argv)
     panel = "onboarding" if args.onboarding else args.open_panel
-    host = SimmyHost(port=args.port, initial_panel=panel, minimized=args.minimized)
+    host = SimmyHost(
+        port=args.port,
+        initial_panel=panel,
+        minimized=args.minimized,
+        server_mode=bool(args.server),
+        edge_fallback=bool(args.edge_fallback),
+    )
     try:
         return asyncio.run(host.run())
     except KeyboardInterrupt:

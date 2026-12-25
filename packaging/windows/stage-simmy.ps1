@@ -7,11 +7,15 @@
   1. Loads pinned PSF-signed embeddable Python 3.13+ URL & SHA-256 from
      packaging/windows/python-embed.json (or uses explicit -PythonUrl/-PythonSha256).
   2. Downloads and verifies the embeddable Python archive against its SHA-256.
-  3. Installs ONLY the pinned pure-Python core dependencies from pyproject.toml
+  3. Downloads and verifies the pinned Microsoft.Web.WebView2 NuGet package
+     from packaging/windows/webview2-loader.json (nupkg_sha256), extracts ONLY
+     runtimes/win-x64/native/WebView2Loader.dll into brain\webview2\, and
+     verifies the extracted DLL against dll_sha256.
+  4. Installs ONLY the 9 pinned pure-Python core dependencies from pyproject.toml
      as binary wheels (--only-binary=:all:) plus the pure-Python `simmy` package.
      Zero local AI runtimes (onnxruntime, faster-whisper, torch, numpy), zero
      Pillow, and zero unsigned `.exe`/`.dll`/`.pyd` binaries are staged.
-  4. Strips optional C accelerators (websockets/speedups*.pyd), compiles
+  5. Strips optional C accelerators (websockets/speedups*.pyd), compiles
      unchecked-hash bytecode with build-machine paths stripped, verifies every
      staged binary passes Smart App Control Authenticode signature validation
      (Python Software Foundation or Microsoft Corporation), and verifies zero
@@ -39,6 +43,8 @@ $Root = (Resolve-Path (Join-Path $Here "..\..")).Path
 $OutDefault = Join-Path $Here "out"
 if ([string]::IsNullOrWhiteSpace($CacheDir)) { $CacheDir = $OutDefault }
 if ([string]::IsNullOrWhiteSpace($StageDir)) { $StageDir = Join-Path $OutDefault "stage" }
+$CacheDir = [System.IO.Path]::GetFullPath($CacheDir)
+$StageDir = [System.IO.Path]::GetFullPath($StageDir)
 
 $EmbedSpecPath = Join-Path $Here "python-embed.json"
 if ([string]::IsNullOrWhiteSpace($PythonUrl) -or [string]::IsNullOrWhiteSpace($PythonSha256)) {
@@ -63,7 +69,7 @@ New-Item -ItemType Directory -Force -Path $CacheDir | Out-Null
 if (Test-Path -LiteralPath $StageDir) { Remove-Item -LiteralPath $StageDir -Recurse -Force }
 New-Item -ItemType Directory -Force -Path (Join-Path $StageDir "bin"), (Join-Path $StageDir "brain") | Out-Null
 
-Write-Host "1/3 Verifying PSF-signed embeddable Python archive"
+Write-Host "1/4 Verifying PSF-signed embeddable Python archive"
 $IsEmbedZip = $PythonUrl.ToLowerInvariant().EndsWith(".zip")
 $Archive = Join-Path $CacheDir ($(if ($IsEmbedZip) { "python-embed.zip" } else { "python.tar.gz" }))
 $ExpectedSha = $PythonSha256.ToUpperInvariant()
@@ -108,7 +114,73 @@ foreach ($ReqPy in @($Python, $PythonW)) {
 & $Python -I -c "import sys; sys.exit(0 if sys.version_info[:2] >= (3, 11) else 1)"
 if ($LASTEXITCODE -ne 0) { throw "Simmy requires Python 3.11 or newer" }
 
-Write-Host "2/3 Installing pinned core wheels + pure-Python simmy ($Version)"
+Write-Host "2/4 Staging Microsoft-signed WebView2Loader.dll"
+$WebView2SpecPath = Join-Path $Here "webview2-loader.json"
+if (-not (Test-Path -LiteralPath $WebView2SpecPath -PathType Leaf)) {
+  throw "Missing WebView2 loader manifest: $WebView2SpecPath"
+}
+$WebView2Spec = Get-Content -LiteralPath $WebView2SpecPath -Raw | ConvertFrom-Json
+$WebView2Url = [string]$WebView2Spec.url
+$WebView2NupkgSha = ([string]$WebView2Spec.nupkg_sha256).ToUpperInvariant()
+$WebView2DllEntry = [string]$WebView2Spec.dll_entry
+$WebView2DllSha = ([string]$WebView2Spec.dll_sha256).ToUpperInvariant()
+
+if ([string]::IsNullOrWhiteSpace($WebView2Url) -or -not $WebView2Url.StartsWith("https://")) {
+  throw "Invalid WebView2 NuGet URL: $WebView2Url"
+}
+if ($WebView2NupkgSha -notmatch '^[0-9A-F]{64}$') {
+  throw "Invalid WebView2 nupkg_sha256: $WebView2NupkgSha"
+}
+if ([string]::IsNullOrWhiteSpace($WebView2DllEntry)) {
+  throw "Invalid WebView2 dll_entry in webview2-loader.json"
+}
+if ($WebView2DllSha -notmatch '^[0-9A-F]{64}$') {
+  throw "Invalid WebView2 dll_sha256: $WebView2DllSha"
+}
+
+$WebView2Nupkg = Join-Path $CacheDir "microsoft.web.webview2.nupkg"
+if (-not (Test-Path -LiteralPath $WebView2Nupkg -PathType Leaf) -or ((Get-FileHash -Algorithm SHA256 -LiteralPath $WebView2Nupkg).Hash -ne $WebView2NupkgSha)) {
+  $PrevProgress = $ProgressPreference
+  $ProgressPreference = "SilentlyContinue"
+  try {
+    Invoke-WebRequest -Uri $WebView2Url -OutFile $WebView2Nupkg -UseBasicParsing
+  } finally {
+    $ProgressPreference = $PrevProgress
+  }
+}
+$ActualNupkgSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $WebView2Nupkg).Hash
+if ($ActualNupkgSha -ne $WebView2NupkgSha) {
+  throw "WebView2 NuGet package SHA-256 mismatch: got $ActualNupkgSha, expected $WebView2NupkgSha"
+}
+
+$WebView2Dir = Join-Path $StageDir "brain\webview2"
+New-Item -ItemType Directory -Force -Path $WebView2Dir | Out-Null
+$WebView2Dll = Join-Path $WebView2Dir "WebView2Loader.dll"
+
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$WebView2Zip = [System.IO.Compression.ZipFile]::OpenRead($WebView2Nupkg)
+try {
+  $DllZipEntry = $WebView2Zip.GetEntry($WebView2DllEntry)
+  if ($null -eq $DllZipEntry) {
+    $DllZipEntry = $WebView2Zip.Entries | Where-Object { $_.FullName -ieq $WebView2DllEntry } | Select-Object -First 1
+  }
+  if ($null -eq $DllZipEntry) {
+    throw "WebView2 NuGet package missing required entry: $WebView2DllEntry"
+  }
+  [System.IO.Compression.ZipFileExtensions]::ExtractToFile($DllZipEntry, $WebView2Dll, $true)
+} finally {
+  $WebView2Zip.Dispose()
+}
+
+if (-not (Test-Path -LiteralPath $WebView2Dll -PathType Leaf)) {
+  throw "Failed to extract WebView2Loader.dll to $WebView2Dll"
+}
+$ActualDllSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $WebView2Dll).Hash
+if ($ActualDllSha -ne $WebView2DllSha) {
+  throw "WebView2Loader.dll SHA-256 mismatch: got $ActualDllSha, expected $WebView2DllSha"
+}
+
+Write-Host "3/4 Installing pinned core wheels + pure-Python simmy ($Version)"
 $ReqFile = Join-Path $CacheDir "core-requirements.txt"
 $ExtractDepsPy = "import pathlib, sys, tomllib; deps = tomllib.loads(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'))['project']['dependencies']; assert deps; pathlib.Path(sys.argv[2]).write_text('\n'.join(deps) + '\n', encoding='utf-8')"
 & $Python -I -B -c $ExtractDepsPy (Join-Path $Root "pyproject.toml") $ReqFile
@@ -151,7 +223,7 @@ if (Test-Path -LiteralPath $WebsocketsDir -PathType Container) {
   Get-ChildItem -LiteralPath $WebsocketsDir -Recurse -Filter "speedups*.pyd" -File | Remove-Item -Force
 }
 
-Write-Host "3/3 Compiling neutral bytecode, staging launchers, and verifying integrity"
+Write-Host "4/4 Compiling neutral bytecode, staging launchers, and verifying integrity"
 Get-ChildItem -LiteralPath $SitePackages -Recurse -Filter "direct_url.json" | Remove-Item -Force
 $ScriptsDir = Join-Path $PyDir "Scripts"
 if (Test-Path -LiteralPath $ScriptsDir) { Remove-Item -LiteralPath $ScriptsDir -Recurse -Force }
@@ -160,11 +232,11 @@ Get-ChildItem -LiteralPath $PyDir -Recurse -Directory -Filter "__pycache__" | Re
 & $Python -I -B -m compileall -q -f -j 0 --invalidation-mode unchecked-hash -s $PyDir -p "brain\python" (Join-Path $PyDir "Lib")
 if ($LASTEXITCODE -ne 0) { throw "compileall failed" }
 
-& $Python -I -B -c "import simmy, simmy.win_host, simmy.cli, websockets.frames, sys; print('staged', simmy.__name__, simmy.__version__, sys.version.split()[0])"
+& $Python -I -B -c "import simmy, simmy.win_host, simmy.cli, websockets.frames, simmy.win_webview2, simmy.win_dcomp, simmy.win_audio, simmy.win_uia, simmy.win_capture, sys; print('staged', simmy.__name__, simmy.__version__, sys.version.split()[0])"
 if ($LASTEXITCODE -ne 0) { throw "Staged simmy package failed import check" }
 
-& $Python -I -B -c "import importlib.util, sys; bad = [m for m in ('onnxruntime', 'onnx_asr', 'faster_whisper', 'ctranslate2', 'numpy', 'torch', 'PIL', 'pillow') if importlib.util.find_spec(m) is not None]; print('forbidden:', bad) if bad else None; sys.exit(1 if bad else 0)"
-if ($LASTEXITCODE -ne 0) { throw "Forbidden packages (local AI runtimes or Pillow) were staged" }
+& $Python -I -B -c "import importlib.util, sys; bad = [m for m in ('onnxruntime', 'onnx_asr', 'faster_whisper', 'ctranslate2', 'numpy', 'torch', 'PIL', 'pillow', 'starlette', 'uvicorn') if importlib.util.find_spec(m) is not None]; print('forbidden:', bad) if bad else None; sys.exit(1 if bad else 0)"
+if ($LASTEXITCODE -ne 0) { throw "Forbidden packages (local AI runtimes, Pillow, or server-only wheels) were staged" }
 
 $SrcIcon = Join-Path $Root "assets\simmy.ico"
 if (-not (Test-Path -LiteralPath $SrcIcon -PathType Leaf)) {
@@ -183,11 +255,17 @@ if ($UnexpectedExes.Count -gt 0) {
 }
 
 # Strict Smart App Control (SAC) Enforce Authenticode Gate:
-# 1. Verify ZERO .pyd or .dll files exist anywhere inside site-packages (pure-Python wheels only).
+# 1. Verify ZERO .pyd or .dll files exist anywhere inside site-packages (pure-Python wheels only) or bin\.
 $NativeInSite = @(Get-ChildItem -LiteralPath $SitePackages -Recurse -File | Where-Object { $_.Name -like "*.pyd" -or $_.Name -like "*.dll" })
 if ($NativeInSite.Count -gt 0) {
   $Names = ($NativeInSite | ForEach-Object { $_.FullName }) -join ", "
   throw "Unsigned native binaries (*.pyd, *.dll) are forbidden in site-packages: $Names"
+}
+$BinDir = Join-Path $StageDir "bin"
+$NativeInBin = @(Get-ChildItem -LiteralPath $BinDir -Recurse -File | Where-Object { $_.Name -like "*.pyd" -or $_.Name -like "*.dll" })
+if ($NativeInBin.Count -gt 0) {
+  $Names = ($NativeInBin | ForEach-Object { $_.FullName }) -join ", "
+  throw "Native binaries (*.pyd, *.dll) are forbidden in bin\: $Names"
 }
 
 # 2. Verify EVERY *.exe, *.dll, and *.pyd binary anywhere inside $StageDir has a valid

@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ws://127.0.0.1:* ws://localhost:* http://127.0.0.1:* http://localhost:*;">
 <title>Simmy</title>
 <style>
   /* ==========================================================================
@@ -1138,6 +1139,305 @@
     border: 1px solid var(--bubble-simmy-border);
     border-radius: 16px 16px 16px 5px;
     box-shadow: inset 0 1px 0 var(--card-inset-top);
+    white-space: normal;
+  }
+
+  .chat-msg-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    max-width: 82%;
+    min-width: 0;
+  }
+
+  .chat-msg-wrap .chat-bubble {
+    max-width: 100%;
+  }
+
+  .msg-actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-top: 4px;
+    padding-left: 2px;
+  }
+
+  .msg-action-btn {
+    height: 21px;
+    padding: 0 8px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--ghost-border);
+    background: var(--ghost-bg);
+    color: var(--text-secondary);
+    font-size: 11px;
+    font-weight: 550;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    transition: background-color 140ms ease, color 140ms ease, transform 120ms var(--spring);
+  }
+
+  .msg-action-btn:hover {
+    background: var(--ghost-bg-hover);
+    color: var(--text-primary);
+  }
+
+  .msg-action-btn:active {
+    transform: scale(0.95);
+  }
+
+  /* XSS-safe DOM Markdown Typography inside Assistant Bubbles */
+  .md-p {
+    margin: 0 0 6px;
+  }
+
+  .md-p:last-child,
+  .md-list:last-child,
+  .md-code-block:last-child {
+    margin-bottom: 0;
+  }
+
+  .md-h1, .md-h2, .md-h3 {
+    font-weight: 650;
+    color: var(--text-primary);
+    margin: 6px 0 4px;
+    line-height: 1.3;
+  }
+
+  .md-h1:first-child, .md-h2:first-child, .md-h3:first-child {
+    margin-top: 0;
+  }
+
+  .md-h1 { font-size: 14.5px; }
+  .md-h2 { font-size: 13.8px; }
+  .md-h3 { font-size: 13px; }
+
+  .md-list {
+    margin: 0 0 6px;
+    padding-left: 18px;
+  }
+
+  .md-list li {
+    margin: 2px 0;
+  }
+
+  .md-inline-code {
+    font-family: var(--font-mono);
+    font-size: 11.8px;
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: var(--kbd-bg);
+    border: 1px solid var(--kbd-border);
+    color: var(--text-primary);
+  }
+
+  .md-link {
+    color: var(--text-primary);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
+
+  .md-link:hover {
+    opacity: 0.8;
+  }
+
+  .md-code-block {
+    margin: 6px 0;
+    border-radius: 9px;
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+    overflow: hidden;
+  }
+
+  .md-code-header {
+    height: 26px;
+    padding: 0 8px 0 10px;
+    border-bottom: 1px solid var(--hairline);
+    background: var(--card-bg-elevated);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .md-code-lang {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--text-muted);
+    text-transform: lowercase;
+  }
+
+  .md-copy-code-btn {
+    height: 19px;
+    padding: 0 7px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--ghost-border);
+    background: var(--ghost-bg);
+    color: var(--text-secondary);
+    font-size: 10.5px;
+    font-weight: 550;
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease;
+  }
+
+  .md-copy-code-btn:hover {
+    background: var(--ghost-bg-hover);
+    color: var(--text-primary);
+  }
+
+  .md-pre {
+    margin: 0;
+    padding: 8px 10px;
+    overflow-x: auto;
+    font-family: var(--font-mono);
+    font-size: 11.8px;
+    line-height: 1.45;
+    white-space: pre;
+    color: var(--text-primary);
+  }
+
+  /* Region-Snip Attachment Preview Strip */
+  .snip-preview-strip {
+    height: 36px;
+    min-height: 36px;
+    padding: 0 12px;
+    border-top: 1px solid var(--hairline);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    background: var(--card-bg);
+    animation: fadeSlideDown 180ms var(--spring);
+  }
+
+  .snip-preview-strip.hidden {
+    display: none;
+  }
+
+  .snip-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .snip-thumb {
+    width: 36px;
+    height: 24px;
+    object-fit: cover;
+    border-radius: 5px;
+    border: 1px solid var(--card-border);
+    background: var(--shell-bg);
+    flex-shrink: 0;
+  }
+
+  .snip-label {
+    font-size: 11.5px;
+    font-weight: 550;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Monochrome Native Select & VFS/Skills Cards */
+  .glass-select {
+    height: 30px;
+    min-width: 170px;
+    max-width: 240px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px solid var(--input-border);
+    background: var(--card-bg-elevated);
+    color: var(--text-primary);
+    font-size: 12px;
+    font-family: inherit;
+    cursor: pointer;
+    transition: border-color 160ms ease;
+  }
+
+  .glass-select:focus {
+    border-color: var(--input-border-focus);
+  }
+
+  .skills-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 150px;
+    overflow-y: auto;
+  }
+
+  .skill-item {
+    padding: 8px 10px;
+    border-radius: 9px;
+    border: 1px solid var(--hairline);
+    background: var(--input-bg);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .skill-name {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .skill-meta {
+    font-size: 11px;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+  }
+
+  .skill-empty {
+    font-size: 12px;
+    color: var(--text-muted);
+    padding: 6px 2px;
+  }
+
+  .vfs-status {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+  }
+
+  .vfs-status.is-error {
+    color: var(--danger);
+  }
+
+  /* Transient Toast Banner */
+  .toast-banner {
+    position: absolute;
+    left: 50%;
+    bottom: 10px;
+    transform: translateX(-50%);
+    z-index: 70;
+    max-width: calc(100% - 28px);
+    padding: 6px 13px;
+    border-radius: var(--radius-pill);
+    background: var(--modal-bg);
+    border: 1px solid var(--modal-border);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    color: var(--text-primary);
+    font-size: 12px;
+    font-weight: 550;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+    animation: fadeSlideDown 160ms var(--spring);
+  }
+
+  .toast-banner.is-error {
+    border-color: var(--danger);
+  }
+
+  .toast-banner.hidden {
+    display: none;
   }
 
   .chat-bubble.streaming::after {
@@ -2097,6 +2397,14 @@
 
         <div class="bar-divider" aria-hidden="true"></div>
 
+        <button id="snipBtn" class="icon-btn" type="button" title="Region-Snip Ask" aria-label="Region-Snip Ask">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 2v4H2"></path>
+            <path d="M18 22v-4h4"></path>
+            <rect x="6" y="6" width="12" height="12" rx="1.5" stroke-dasharray="3 2"></rect>
+          </svg>
+        </button>
+
         <button id="chatBtn" class="icon-btn" type="button" title="Chat drawer" aria-label="Chat drawer">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path>
@@ -2147,6 +2455,15 @@
       </div>
     </header>
 
+    <!-- Region-Snip Attachment Preview Strip -->
+    <div id="snipPreviewStrip" class="snip-preview-strip hidden" aria-live="polite">
+      <div class="snip-pill">
+        <img id="snipPreviewImg" class="snip-thumb" alt="Region snip preview" />
+        <span id="snipPreviewLabel" class="snip-label">Snip attached</span>
+      </div>
+      <button id="clearSnipBtn" class="mini-pill-btn" type="button">Clear snip</button>
+    </div>
+
     <!-- Conditional 1-line Subtitle / Action / Cooldown / Overlay Strip (+32px -> 94px) -->
     <div id="subtitleStrip" class="subtitle-strip hidden">
       <div id="subtitleLeft" class="subtitle-left"></div>
@@ -2178,7 +2495,7 @@
         </div>
         <div style="display:flex; align-items:center; gap:6px;">
           <button id="chatClearOverlaysBtn" class="mini-pill-btn hidden" type="button">Clear overlay</button>
-          <button id="chatClearBtn" class="mini-pill-btn" type="button">Clear</button>
+          <button id="chatClearBtn" class="mini-pill-btn" type="button">Clear Chat</button>
         </div>
       </div>
       <div id="chatMessages" class="chat-messages"></div>
@@ -2242,6 +2559,16 @@
                 <button id="toggleOverlays" class="toggle-switch" type="button" role="switch" aria-label="Desktop Overlays"></button>
               </div>
             </div>
+
+            <div class="setting-row">
+              <div class="setting-meta">
+                <div class="setting-title">Autostart on Login</div>
+                <div class="setting-sub">Launch Simmy quietly in the tray when you sign in to Windows</div>
+              </div>
+              <div class="setting-control">
+                <button id="toggleAutostart" class="toggle-switch" type="button" role="switch" aria-label="Autostart on Login"></button>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -2260,11 +2587,45 @@
 
             <div class="setting-row">
               <div class="setting-meta">
+                <div class="setting-title">Mute Replies</div>
+                <div class="setting-sub">Silence spoken voice replies while keeping live transcripts</div>
+              </div>
+              <div class="setting-control">
+                <button id="toggleMuteReplies" class="toggle-switch" type="button" role="switch" aria-label="Mute Replies"></button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-meta">
                 <div class="setting-title">Adaptive Speaker Echo Guard</div>
                 <div class="setting-sub">Suppresses laptop speaker echo; loud speech still interrupts</div>
               </div>
               <div class="setting-control">
                 <button id="toggleEchoGuard" class="toggle-switch" type="button" role="switch" aria-label="Adaptive Speaker Echo Guard"></button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-meta">
+                <div class="setting-title">Microphone</div>
+                <div class="setting-sub">Input device for Live voice capture</div>
+              </div>
+              <div class="setting-control">
+                <select id="micDeviceSelect" class="glass-select" aria-label="Microphone device">
+                  <option value="">System Default</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-meta">
+                <div class="setting-title">Speaker</div>
+                <div class="setting-sub">Output device for voice replies</div>
+              </div>
+              <div class="setting-control">
+                <select id="speakerDeviceSelect" class="glass-select" aria-label="Speaker device">
+                  <option value="">System Default</option>
+                </select>
               </div>
             </div>
 
@@ -2278,6 +2639,7 @@
                   <span id="audioLiveDot" class="status-dot dim"></span>
                   <span id="audioLiveText">Standby</span>
                 </span>
+                <button id="refreshAudioDevicesBtn" class="pill-btn sm" type="button">Refresh</button>
                 <button id="voiceQuickToggleBtn" class="pill-btn sm" type="button">Toggle Mic</button>
               </div>
             </div>
@@ -2379,6 +2741,50 @@
                   <button id="clearMemoryBtn" class="pill-btn sm" type="button">Clear Memory</button>
                   <button id="saveInstructionsBtn" class="pill-btn primary sm" type="button">Save</button>
                 </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="inset-card">
+            <div class="setting-row stacked">
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+                <div class="setting-meta">
+                  <div class="setting-title">VFS Memory Editor</div>
+                  <div class="setting-sub">Edit local Markdown memory files safely jailed inside Simmy</div>
+                </div>
+                <select id="vfsFileSelect" class="glass-select" style="min-width:148px;" aria-label="Memory file">
+                  <option value="notes.md">notes.md</option>
+                  <option value="preferences.md">preferences.md</option>
+                  <option value="workflows.md">workflows.md</option>
+                </select>
+              </div>
+              <textarea
+                id="vfsEditorInput"
+                class="glass-textarea"
+                maxlength="16384"
+                placeholder="Write notes, preferences, or workflow steps in Markdown…"
+              ></textarea>
+              <div class="memory-footer">
+                <span id="vfsStatusLabel" class="vfs-status">Ready</span>
+                <div style="display:flex; gap:8px;">
+                  <button id="vfsLoadBtn" class="pill-btn sm" type="button">Load</button>
+                  <button id="vfsSaveBtn" class="pill-btn primary sm" type="button">Save File</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="inset-card">
+            <div class="setting-row stacked">
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+                <div class="setting-meta">
+                  <div class="setting-title">Compiled Skills</div>
+                  <div class="setting-sub">Reusable automation recipes saved in Simmy skills</div>
+                </div>
+                <button id="refreshSkillsBtn" class="pill-btn sm" type="button">Refresh</button>
+              </div>
+              <div id="skillsListContainer" class="skills-list">
+                <div class="skill-empty">No compiled skills yet.</div>
               </div>
             </div>
           </div>
@@ -2582,6 +2988,8 @@
         </div>
       </div>
     </div>
+
+    <div id="toastBanner" class="toast-banner hidden" role="status" aria-live="polite"></div>
   </div>
 
 <script>
@@ -2705,6 +3113,21 @@
     `;
   }
 
+  function parseStaticSVG(svgMarkup) {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(svgMarkup.trim(), 'image/svg+xml');
+    const root = doc && doc.documentElement;
+    if (root && root.nodeName.toLowerCase() === 'svg') {
+      return document.importNode(root, true);
+    }
+    return document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  }
+
+  function mountBotSVG(container) {
+    if (!container) return;
+    container.replaceChildren(parseStaticSVG(createSimmyBotSVG()));
+  }
+
   /* ========================================================================
      Quick-Action "/" Palette Definitions (8 crisp monochrome SVG commands)
      ======================================================================== */
@@ -2712,43 +3135,43 @@
     {
       cmd: '/tile',
       desc: 'Tile top two windows side by side',
-      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="12" y1="4" x2="12" y2="20"/></svg>'
+      icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><line x1="12" y1="4" x2="12" y2="20"/></svg>'
     },
     {
       cmd: '/screen',
       desc: 'Explain & summarize this screen',
-      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="13" rx="2.5"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>'
+      icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="13" rx="2.5"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>'
     },
     {
       cmd: '/clipboard',
       desc: 'Polish copied text & put it back',
-      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2.5" width="8" height="4" rx="1.2"/><path d="M16 4.5h2a2 2 0 0 1 2 2V19a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2h2"/><line x1="8.5" y1="12" x2="15.5" y2="12"/><line x1="8.5" y1="16" x2="13.5" y2="16"/></svg>'
+      icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2.5" width="8" height="4" rx="1.2"/><path d="M16 4.5h2a2 2 0 0 1 2 2V19a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2h2"/><line x1="8.5" y1="12" x2="15.5" y2="12"/><line x1="8.5" y1="16" x2="13.5" y2="16"/></svg>'
     },
     {
       cmd: '/focus',
       desc: 'List & switch between open windows',
-      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M7 20h12a2 2 0 0 0 2-2V8"/></svg>'
+      icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M7 20h12a2 2 0 0 0 2-2V8"/></svg>'
     },
     {
       cmd: '/find',
       desc: 'Search recent local files',
-      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="20.5" y1="20.5" x2="16.2" y2="16.2"/></svg>'
+      icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="20.5" y1="20.5" x2="16.2" y2="16.2"/></svg>'
     },
     {
       cmd: '/health',
       desc: 'Check battery, RAM & lagging apps',
-      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="2.5 12 6.5 12 9.5 4.5 14.5 19.5 17.5 12 21.5 12"/></svg>'
+      icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="2.5 12 6.5 12 9.5 4.5 14.5 19.5 17.5 12 21.5 12"/></svg>'
     },
     {
       cmd: '/media',
       desc: 'Play / Pause media',
-      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 5 13 12 5 19 5 5"/><line x1="16.5" y1="6" x2="16.5" y2="18"/><line x1="20" y1="6" x2="20" y2="18"/></svg>'
+      icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 5 13 12 5 19 5 5"/><line x1="16.5" y1="6" x2="16.5" y2="18"/><line x1="20" y1="6" x2="20" y2="18"/></svg>'
     },
     {
       cmd: '/clear',
       desc: 'Clear overlays & chat',
       local: true,
-      icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4.5A1.5 1.5 0 0 1 9.5 3h5A1.5 1.5 0 0 1 16 4.5V6"/><path d="M18.5 6l-.8 13a2 2 0 0 1-2 1.8H8.3a2 2 0 0 1-2-1.8L5.5 6"/></svg>'
+      icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4.5A1.5 1.5 0 0 1 9.5 3h5A1.5 1.5 0 0 1 16 4.5V6"/><path d="M18.5 6l-.8 13a2 2 0 0 1-2 1.8H8.3a2 2 0 0 1-2-1.8L5.5 6"/></svg>'
     }
   ];
 
@@ -2779,6 +3202,11 @@
     lastServerPanel: null,
     brain_ready: false,
     audio_info: 'Ready',
+    audioDevices: { inputs: [], outputs: [] },
+    skills: [],
+    vfsFilename: 'notes.md',
+    pendingSnip: null, // { data_url, width, height }
+    toastTimer: null,
     hotkey: 'Ctrl+Shift+Space',
     models: {
       live: [...DEFAULT_LIVE_MODELS],
@@ -2792,12 +3220,17 @@
       overlays_enabled: true,
       overlay_ttl_s: 6.0,
       voice_enabled: true,
+      mute_replies: false,
+      mic_device_id: '',
+      speaker_device_id: '',
       echo_guard: true,
       live_primary: true,
       live_model: 'gemini-3.8-live',
       planner_model: 'gemini-3.5-flash-lite',
       custom_instructions: '',
-      hotkey: 'Ctrl+Shift+Space'
+      autostart_on_login: false,
+      hotkey: 'Ctrl+Shift+Space',
+      window_pos: null
     },
     cooldown: {
       seconds: 0,
@@ -2813,6 +3246,7 @@
     confirm: null, // { confirm_id, summary, countdown_s, total_s, timer }
     lastEscAt: 0,
     lastResize: { width: 0, height: 0 },
+    lastScreenPos: { x: null, y: null },
     speedSlowToken: 'deliberate'
   };
 
@@ -2833,10 +3267,16 @@
     voiceBtn: $('voiceBtn'),
     voiceLabel: $('voiceLabel'),
     stopBtn: $('stopBtn'),
+    snipBtn: $('snipBtn'),
     chatBtn: $('chatBtn'),
     settingsBtn: $('settingsBtn'),
     hideBtn: $('hideBtn'),
     quitBtn: $('quitBtn'),
+
+    snipPreviewStrip: $('snipPreviewStrip'),
+    snipPreviewImg: $('snipPreviewImg'),
+    snipPreviewLabel: $('snipPreviewLabel'),
+    clearSnipBtn: $('clearSnipBtn'),
 
     subtitleStrip: $('subtitleStrip'),
     subtitleLeft: $('subtitleLeft'),
@@ -2858,8 +3298,13 @@
     segSpeed: $('segSpeed'),
     toggleOverlays: $('toggleOverlays'),
     testOverlayBtn: $('testOverlayBtn'),
+    toggleAutostart: $('toggleAutostart'),
     toggleVoiceEnabled: $('toggleVoiceEnabled'),
+    toggleMuteReplies: $('toggleMuteReplies'),
     toggleEchoGuard: $('toggleEchoGuard'),
+    micDeviceSelect: $('micDeviceSelect'),
+    speakerDeviceSelect: $('speakerDeviceSelect'),
+    refreshAudioDevicesBtn: $('refreshAudioDevicesBtn'),
     voiceAudioSub: $('voiceAudioSub'),
     audioStatusDetail: $('audioStatusDetail'),
     audioLiveDot: $('audioLiveDot'),
@@ -2882,6 +3327,13 @@
     instructionsCount: $('instructionsCount'),
     saveInstructionsBtn: $('saveInstructionsBtn'),
     clearMemoryBtn: $('clearMemoryBtn'),
+    vfsFileSelect: $('vfsFileSelect'),
+    vfsEditorInput: $('vfsEditorInput'),
+    vfsStatusLabel: $('vfsStatusLabel'),
+    vfsLoadBtn: $('vfsLoadBtn'),
+    vfsSaveBtn: $('vfsSaveBtn'),
+    skillsListContainer: $('skillsListContainer'),
+    refreshSkillsBtn: $('refreshSkillsBtn'),
     hotkeyInput: $('hotkeyInput'),
     applyHotkeyBtn: $('applyHotkeyBtn'),
     overlayFadeSlider: $('overlayFadeSlider'),
@@ -2912,19 +3364,33 @@
     confirmTimer: $('confirmTimer'),
     confirmProgressBar: $('confirmProgressBar'),
     confirmApproveBtn: $('confirmApproveBtn'),
-    confirmDenyBtn: $('confirmDenyBtn')
+    confirmDenyBtn: $('confirmDenyBtn'),
+
+    toastBanner: $('toastBanner')
   };
 
   /* ========================================================================
-     WebSocket Client (ws://${location.host}/ui/ws with clean auto-reconnect)
+     Dual-Bridge Transport Shim (WebView2 PostWebMessageAsJson + /ui/ws)
      ======================================================================== */
+  const isWebView2 = !!(
+    window.chrome &&
+    window.chrome.webview &&
+    typeof window.chrome.webview.postMessage === 'function'
+  );
+
   let ws = null;
   let wsEverOpened = false;
   let wsFailCount = 0;
   let reconnectDelay = 600;
   let reconnectTimer = null;
 
-  function sendWS(payload) {
+  function sendUI(payload) {
+    if (isWebView2) {
+      try {
+        window.chrome.webview.postMessage(payload);
+      } catch (_) {}
+      return;
+    }
     if (ws && ws.readyState === WebSocket.OPEN) {
       try {
         ws.send(JSON.stringify(payload));
@@ -2941,11 +3407,47 @@
       return;
     }
     app.lastResize = { width: w, height: h };
-    sendWS({ type: 'resize', width: w, height: h, chrome_h: chromeH, chrome_w: chromeW });
+    sendUI({ type: 'resize', width: w, height: h, chrome_h: chromeH, chrome_w: chromeW });
+  }
+
+  function emitWindowPosIfChanged(force = false) {
+    // Native WebView2 reports exact physical screen coordinates via Win32 WM_EXITSIZEMOVE;
+    // avoid sending CSS logical window.screenX/screenY which causes high-DPI teleporting.
+    if (isWebView2) return;
+    const x = Number(window.screenX);
+    const y = Number(window.screenY);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    const rx = Math.round(x);
+    const ry = Math.round(y);
+    if (!force && app.lastScreenPos.x === rx && app.lastScreenPos.y === ry) {
+      return;
+    }
+    app.lastScreenPos = { x: rx, y: ry };
+    sendUI({ type: 'save_window_pos', x: rx, y: ry });
+  }
+
+  function connectBridge() {
+    if (isWebView2) {
+      window.chrome.webview.addEventListener('message', (ev) => {
+        let msg = ev.data;
+        if (typeof msg === 'string') {
+          try {
+            msg = JSON.parse(msg);
+          } catch (_) {
+            return;
+          }
+        }
+        handleIncoming(msg);
+      });
+      sendUI({ type: 'ui_ready' });
+      syncWindowHeight(true);
+      return;
+    }
+    connectWS();
   }
 
   function connectWS() {
-    if (!location.host || location.protocol === 'file:') {
+    if (isWebView2 || !location.host || location.protocol === 'file:') {
       return;
     }
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -2978,6 +3480,7 @@
 
     ws.addEventListener('close', () => {
       ws = null;
+      if (isWebView2) return;
       wsFailCount += 1;
       // If backend exited permanently after we were connected, close this orphaned app window cleanly.
       if (wsEverOpened && wsFailCount >= 4) {
@@ -2993,7 +3496,7 @@
   }
 
   function scheduleReconnect() {
-    if (reconnectTimer) return;
+    if (isWebView2 || reconnectTimer) return;
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       reconnectDelay = Math.min(reconnectDelay * 1.6, 3000);
@@ -3043,9 +3546,27 @@
           }
         }
 
+        if (Array.isArray(msg.chat_history) && (!app.hasInit || app.messages.length === 0)) {
+          app.messages = msg.chat_history
+            .filter((item) => item && typeof item.text === 'string' && item.text.trim())
+            .slice(-100)
+            .map((item) => ({
+              role: item.role === 'user' ? 'user' : 'assistant',
+              text: item.text,
+              final: true
+            }));
+          const lastAssistant = [...app.messages].reverse().find((m) => m.role === 'assistant');
+          if (lastAssistant) {
+            app.snippet = lastAssistant.text.trim().replace(/\s+/g, ' ');
+          }
+        }
+
         applyTheme(app.settings.theme || 'dark');
         renderSettings();
         renderOnboarding();
+        if (app.view === 'chat') {
+          renderChat();
+        }
 
         let nextView = 'compact';
         if (msg.panel && ['compact', 'palette', 'chat', 'settings', 'onboarding'].includes(msg.panel)) {
@@ -3110,6 +3631,94 @@
         const isFinal = Boolean(msg.final);
         if (!text && !isFinal) return;
         ingestTranscript(role, text, isFinal);
+        break;
+      }
+
+      case 'chat_cleared': {
+        app.messages = [];
+        app.snippet = '';
+        app.unreadChat = false;
+        els.chatBtn.classList.remove('has-unread');
+        renderChat();
+        renderSubtitleStrip();
+        syncWindowHeight();
+        break;
+      }
+
+      case 'region_snip_result': {
+        const dataUrl = typeof msg.data_url === 'string' ? msg.data_url : '';
+        const validDataUrl = /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(dataUrl);
+        if (msg.ok !== false && validDataUrl) {
+          app.pendingSnip = {
+            data_url: dataUrl,
+            width: Math.max(1, Number(msg.width) || 0),
+            height: Math.max(1, Number(msg.height) || 0)
+          };
+          renderSnipPreview();
+          syncWindowHeight();
+          els.commandInput.focus();
+        } else {
+          app.pendingSnip = null;
+          renderSnipPreview();
+          syncWindowHeight();
+          showToast(msg.error || 'Could not capture region snip.', true);
+        }
+        break;
+      }
+
+      case 'audio_devices': {
+        app.audioDevices = {
+          inputs: Array.isArray(msg.inputs) ? msg.inputs : [],
+          outputs: Array.isArray(msg.outputs) ? msg.outputs : []
+        };
+        if (typeof msg.selected_in === 'string') {
+          app.settings.mic_device_id = msg.selected_in;
+        }
+        if (typeof msg.selected_out === 'string') {
+          app.settings.speaker_device_id = msg.selected_out;
+        }
+        renderAudioDevices();
+        break;
+      }
+
+      case 'vfs_data': {
+        if (msg.ok === false) {
+          setVfsStatus(msg.error || 'Could not read memory file.', true);
+        } else {
+          if (typeof msg.filename === 'string' && els.vfsFileSelect) {
+            app.vfsFilename = msg.filename;
+            els.vfsFileSelect.value = msg.filename;
+          }
+          if (els.vfsEditorInput) {
+            els.vfsEditorInput.value = typeof msg.content === 'string' ? msg.content : '';
+          }
+          setVfsStatus(`Loaded ${msg.filename || app.vfsFilename}`, false);
+        }
+        break;
+      }
+
+      case 'vfs_saved': {
+        if (msg.ok === false) {
+          const errMsg = msg.error || 'Could not save memory file.';
+          setVfsStatus(errMsg, true);
+          showToast(errMsg, true);
+        } else {
+          setVfsStatus(`Saved ${msg.filename || app.vfsFilename}`, false);
+          showToast(`Saved ${msg.filename || app.vfsFilename}`, false);
+        }
+        break;
+      }
+
+      case 'skills_list': {
+        app.skills = Array.isArray(msg.skills) ? msg.skills : [];
+        renderSkillsList();
+        break;
+      }
+
+      case 'toast': {
+        if (typeof msg.message === 'string' && msg.message.trim()) {
+          showToast(msg.message.trim(), msg.ok === false);
+        }
         break;
       }
 
@@ -3204,6 +3813,7 @@
   function computeTargetSize() {
     let w = 600;
     let h = 58;
+    const snipExtra = app.pendingSnip ? 36 : 0;
     if (app.view === 'onboarding') {
       w = 600;
       h = 500;
@@ -3212,12 +3822,12 @@
       h = 520;
     } else if (app.view === 'chat') {
       w = 640;
-      h = 400;
+      h = 400 + snipExtra;
     } else if (app.view === 'palette') {
       w = 600;
-      h = 346;
+      h = 346 + snipExtra;
     } else {
-      h = isSubtitleNeeded() ? 90 : 58;
+      h = (isSubtitleNeeded() ? 90 : 58) + snipExtra;
     }
     if (app.confirm) {
       h = Math.max(h, 260);
@@ -3233,6 +3843,14 @@
     if (windowExpanded) return;
     const { w, h } = computeTargetSize();
     sendResize(w, h, force);
+  }
+
+  function requestSettingsDynamicData() {
+    sendUI({ type: 'list_audio_devices' });
+    sendUI({ type: 'list_skills' });
+    if (els.vfsFileSelect) {
+      sendUI({ type: 'vfs_read', filename: els.vfsFileSelect.value || 'notes.md' });
+    }
   }
 
   function setView(nextView, forceResize = false) {
@@ -3264,6 +3882,7 @@
 
     if (nextView === 'settings') {
       renderSettings();
+      requestSettingsDynamicData();
       requestAnimationFrame(() => refreshAllSegThumbs());
     }
 
@@ -3271,6 +3890,7 @@
       renderOnboarding();
     }
 
+    renderSnipPreview();
     renderSubtitleStrip();
     syncWindowHeight(forceResize);
   }
@@ -3315,6 +3935,25 @@
     syncWindowHeight();
   }
 
+  function renderSnipPreview() {
+    if (!els.snipPreviewStrip) return;
+    const show = Boolean(app.pendingSnip && app.view !== 'onboarding');
+    els.snipPreviewStrip.classList.toggle('hidden', !show);
+    if (show && app.pendingSnip) {
+      if (els.snipPreviewImg) {
+        els.snipPreviewImg.src = app.pendingSnip.data_url;
+      }
+      if (els.snipPreviewLabel) {
+        const dims = app.pendingSnip.width && app.pendingSnip.height
+          ? ` (${app.pendingSnip.width}×${app.pendingSnip.height})`
+          : '';
+        els.snipPreviewLabel.textContent = `Region snip attached${dims}`;
+      }
+    } else if (els.snipPreviewImg) {
+      els.snipPreviewImg.removeAttribute('src');
+    }
+  }
+
   function renderSubtitleStrip() {
     if (!isSubtitleNeeded()) {
       els.subtitleStrip.classList.add('hidden');
@@ -3322,63 +3961,75 @@
     }
     els.subtitleStrip.classList.remove('hidden');
 
-    let leftHTML = '';
+    const leftFrag = document.createDocumentFragment();
     if (app.cooldown.seconds > 0) {
+      const pill = document.createElement('span');
+      pill.className = 'cooldown-pill';
+      const dot = document.createElement('span');
+      dot.className = 'pulse-dot';
+      pill.appendChild(dot);
       const label = app.cooldown.reason
-        ? `${escapeHTML(app.cooldown.reason)} · ${app.cooldown.seconds}s — retrying shortly`
+        ? `${app.cooldown.reason} · ${app.cooldown.seconds}s — retrying shortly`
         : `Free Tier cooldown · ${app.cooldown.seconds}s — retrying shortly`;
-      leftHTML = `<span class="cooldown-pill"><span class="pulse-dot"></span>${label}</span>`;
+      pill.appendChild(document.createTextNode(label));
+      leftFrag.appendChild(pill);
     } else if (app.state === 'paused') {
-      leftHTML = `
-        <span class="subtitle-text">Paused</span>
-        <button id="resumeInlineBtn" class="mini-pill-btn" type="button">Resume</button>
-      `;
+      const txt = document.createElement('span');
+      txt.className = 'subtitle-text';
+      txt.textContent = 'Paused';
+      const resumeBtn = document.createElement('button');
+      resumeBtn.id = 'resumeInlineBtn';
+      resumeBtn.className = 'mini-pill-btn';
+      resumeBtn.type = 'button';
+      resumeBtn.textContent = 'Resume';
+      resumeBtn.addEventListener('click', () => sendUI({ type: 'resume' }));
+      leftFrag.appendChild(txt);
+      leftFrag.appendChild(resumeBtn);
     } else if (app.action_status && app.action_status.trim()) {
-      leftHTML = `
-        <span class="pulse-dot"></span>
-        <span class="subtitle-text">${escapeHTML(app.action_status.trim())}</span>
-      `;
+      const dot = document.createElement('span');
+      dot.className = 'pulse-dot';
+      const txt = document.createElement('span');
+      txt.className = 'subtitle-text';
+      txt.textContent = app.action_status.trim();
+      leftFrag.appendChild(dot);
+      leftFrag.appendChild(txt);
     } else if (app.snippet && app.snippet.trim()) {
-      leftHTML = `
-        <span id="snippetOpenChat" class="subtitle-text clickable" title="Open conversation">${escapeHTML(app.snippet.trim())}</span>
-      `;
+      const txt = document.createElement('span');
+      txt.id = 'snippetOpenChat';
+      txt.className = 'subtitle-text clickable';
+      txt.title = 'Open conversation';
+      txt.textContent = app.snippet.trim();
+      txt.addEventListener('click', () => setView('chat'));
+      leftFrag.appendChild(txt);
     } else if (app.overlay_count > 0) {
-      leftHTML = `
-        <span class="subtitle-text">${app.overlay_count} active desktop ${app.overlay_count === 1 ? 'overlay' : 'overlays'}</span>
-      `;
+      const txt = document.createElement('span');
+      txt.className = 'subtitle-text';
+      txt.textContent = `${app.overlay_count} active desktop ${app.overlay_count === 1 ? 'overlay' : 'overlays'}`;
+      leftFrag.appendChild(txt);
     }
-
-    els.subtitleLeft.innerHTML = leftHTML;
+    els.subtitleLeft.replaceChildren(leftFrag);
 
     if (app.overlay_count > 0) {
-      const ovLabel = app.overlay_count > 1 ? `Clear overlays (${app.overlay_count})` : 'Clear overlay';
-      els.subtitleRight.innerHTML = `<button id="stripClearOverlaysBtn" class="mini-pill-btn" type="button">${ovLabel}</button>`;
-    } else {
-      els.subtitleRight.innerHTML = '';
-    }
-
-    const resumeBtn = $('resumeInlineBtn');
-    if (resumeBtn) {
-      resumeBtn.addEventListener('click', () => sendWS({ type: 'resume' }));
-    }
-    const snippetEl = $('snippetOpenChat');
-    if (snippetEl) {
-      snippetEl.addEventListener('click', () => setView('chat'));
-    }
-    const clearOvBtn = $('stripClearOverlaysBtn');
-    if (clearOvBtn) {
+      const clearOvBtn = document.createElement('button');
+      clearOvBtn.id = 'stripClearOverlaysBtn';
+      clearOvBtn.className = 'mini-pill-btn';
+      clearOvBtn.type = 'button';
+      clearOvBtn.textContent = app.overlay_count > 1 ? `Clear overlays (${app.overlay_count})` : 'Clear overlay';
       clearOvBtn.addEventListener('click', () => {
         app.overlay_count = 0;
-        sendWS({ type: 'clear_overlays' });
+        sendUI({ type: 'clear_overlays' });
         renderSubtitleStrip();
         renderChatHeaderControls();
         syncWindowHeight();
       });
+      els.subtitleRight.replaceChildren(clearOvBtn);
+    } else {
+      els.subtitleRight.replaceChildren();
     }
   }
 
   /* ========================================================================
-     Cooldown Countdown
+     Cooldown Countdown & Transient Toasts
      ======================================================================== */
   function startCooldown(seconds, reason) {
     if (app.cooldown.timer) {
@@ -3401,6 +4052,244 @@
     renderState();
   }
 
+  function showToast(message, isError = false) {
+    if (!els.toastBanner || !message) return;
+    els.toastBanner.textContent = String(message);
+    els.toastBanner.classList.toggle('is-error', Boolean(isError));
+    els.toastBanner.classList.remove('hidden');
+    clearTimeout(app.toastTimer);
+    app.toastTimer = setTimeout(() => {
+      els.toastBanner.classList.add('hidden');
+    }, 2600);
+  }
+
+  function setVfsStatus(message, isError = false) {
+    if (!els.vfsStatusLabel) return;
+    els.vfsStatusLabel.textContent = String(message || 'Ready');
+    els.vfsStatusLabel.classList.toggle('is-error', Boolean(isError));
+  }
+
+  function copyTextSafe(rawText, btnEl = null) {
+    const text = String(rawText || '');
+    if (!text) return;
+    const onDone = () => {
+      if (btnEl) flashButtonLabel(btnEl, 'Copied');
+      else showToast('Copied to clipboard.', false);
+    };
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(text).then(onDone).catch(() => {
+        sendUI({ type: 'copy_text', text });
+        onDone();
+      });
+    } else {
+      sendUI({ type: 'copy_text', text });
+      onDone();
+    }
+  }
+
+  /* ========================================================================
+     XSS-Safe DOM Markdown Renderer (Strictly createElement + textContent)
+     ======================================================================== */
+  function validateHttpsUrl(rawHref) {
+    try {
+      const parsed = new URL(String(rawHref || '').trim());
+      if (parsed.protocol === 'https:' && !parsed.username && !parsed.password) {
+        return parsed.href;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function renderInlineMarkdown(line) {
+    const frag = document.createDocumentFragment();
+    const src = String(line || '');
+    const tokenRe = /(`[^`\n]+`)|(\[([^\]\n]+)\]\(([^)\s]+)\))|(\*\*([^*\n]+)\*\*)|(\*([^*\n]+)\*)/g;
+    let lastIndex = 0;
+    let match;
+
+    while ((match = tokenRe.exec(src)) !== null) {
+      if (match.index > lastIndex) {
+        frag.appendChild(document.createTextNode(src.slice(lastIndex, match.index)));
+      }
+      if (match[1]) {
+        const codeEl = document.createElement('code');
+        codeEl.className = 'md-inline-code';
+        codeEl.textContent = match[1].slice(1, -1);
+        frag.appendChild(codeEl);
+      } else if (match[2]) {
+        const label = match[3];
+        const href = match[4];
+        const safeUrl = validateHttpsUrl(href);
+        if (safeUrl) {
+          const linkEl = document.createElement('a');
+          linkEl.className = 'md-link';
+          linkEl.href = '#';
+          linkEl.title = safeUrl;
+          linkEl.setAttribute('rel', 'noopener noreferrer');
+          linkEl.textContent = label;
+          linkEl.addEventListener('click', (e) => {
+            e.preventDefault();
+            sendUI({ type: 'open_external_url', url: safeUrl });
+          });
+          frag.appendChild(linkEl);
+        } else {
+          frag.appendChild(document.createTextNode(label));
+        }
+      } else if (match[5]) {
+        const strongEl = document.createElement('strong');
+        strongEl.textContent = match[6];
+        frag.appendChild(strongEl);
+      } else if (match[7]) {
+        const emEl = document.createElement('em');
+        emEl.textContent = match[8];
+        frag.appendChild(emEl);
+      }
+      lastIndex = tokenRe.lastIndex;
+    }
+
+    if (lastIndex < src.length) {
+      frag.appendChild(document.createTextNode(src.slice(lastIndex)));
+    }
+    return frag;
+  }
+
+  function renderMarkdown(text) {
+    const frag = document.createDocumentFragment();
+    const normalized = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    const lines = normalized.split('\n');
+    let i = 0;
+
+    while (i < lines.length) {
+      const prevI = i;
+      const line = lines[i];
+
+      // Fenced code blocks: ```lang ... ``` (supports c#, c++, python app.py, etc.)
+      const fenceMatch = line.match(/^```(.*)$/);
+      if (fenceMatch) {
+        const firstWord = fenceMatch[1].trim().split(/\s+/)[0] || '';
+        const lang = (firstWord || 'code').slice(0, 32);
+        const codeLines = [];
+        i += 1;
+        while (i < lines.length && !/^```\s*$/.test(lines[i])) {
+          codeLines.push(lines[i]);
+          i += 1;
+        }
+        if (i < lines.length && /^```\s*$/.test(lines[i])) {
+          i += 1;
+        }
+        const rawCode = codeLines.join('\n');
+
+        const block = document.createElement('div');
+        block.className = 'md-code-block';
+
+        const header = document.createElement('div');
+        header.className = 'md-code-header';
+
+        const langSpan = document.createElement('span');
+        langSpan.className = 'md-code-lang';
+        langSpan.textContent = lang;
+
+        const copyBtn = document.createElement('button');
+        copyBtn.className = 'md-copy-code-btn';
+        copyBtn.type = 'button';
+        copyBtn.textContent = 'Copy Code';
+        copyBtn.addEventListener('click', () => copyTextSafe(rawCode, copyBtn));
+
+        header.appendChild(langSpan);
+        header.appendChild(copyBtn);
+
+        const pre = document.createElement('pre');
+        pre.className = 'md-pre';
+        const code = document.createElement('code');
+        code.textContent = rawCode;
+        pre.appendChild(code);
+
+        block.appendChild(header);
+        block.appendChild(pre);
+        frag.appendChild(block);
+        continue;
+      }
+
+      if (!line.trim()) {
+        i += 1;
+        continue;
+      }
+
+      // Headings: #, ##, ### (consumes empty streaming headings like "## " safely)
+      const headingMatch = line.match(/^(#{1,3})\s+(.*)$/);
+      if (headingMatch) {
+        const headingText = headingMatch[2].trim();
+        if (headingText) {
+          const level = headingMatch[1].length;
+          const hEl = document.createElement('div');
+          hEl.className = `md-h${level}`;
+          hEl.appendChild(renderInlineMarkdown(headingText));
+          frag.appendChild(hEl);
+        }
+        i += 1;
+        continue;
+      }
+
+      // Unordered list: - item / * item / • item
+      if (/^\s*[-*•]\s+/.test(line)) {
+        const ul = document.createElement('ul');
+        ul.className = 'md-list';
+        while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
+          const li = document.createElement('li');
+          li.appendChild(renderInlineMarkdown(lines[i].replace(/^\s*[-*•]\s+/, '')));
+          ul.appendChild(li);
+          i += 1;
+        }
+        frag.appendChild(ul);
+        continue;
+      }
+
+      // Ordered list: 1. item
+      if (/^\s*\d+\.\s+/.test(line)) {
+        const ol = document.createElement('ol');
+        ol.className = 'md-list md-olist';
+        while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+          const li = document.createElement('li');
+          li.appendChild(renderInlineMarkdown(lines[i].replace(/^\s*\d+\.\s+/, '')));
+          ol.appendChild(li);
+          i += 1;
+        }
+        frag.appendChild(ol);
+        continue;
+      }
+
+      // Paragraph lines
+      const paraLines = [];
+      while (
+        i < lines.length &&
+        lines[i].trim() &&
+        !/^```/.test(lines[i]) &&
+        !/^#{1,3}\s+/.test(lines[i]) &&
+        !/^\s*[-*•]\s+/.test(lines[i]) &&
+        !/^\s*\d+\.\s+/.test(lines[i])
+      ) {
+        paraLines.push(lines[i]);
+        i += 1;
+      }
+      if (paraLines.length > 0) {
+        const p = document.createElement('p');
+        p.className = 'md-p';
+        paraLines.forEach((pLine, idx) => {
+          if (idx > 0) p.appendChild(document.createElement('br'));
+          p.appendChild(renderInlineMarkdown(pLine));
+        });
+        frag.appendChild(p);
+      }
+
+      // Unconditional progress guard: mathematically prevents infinite loops on any input.
+      if (i === prevI) {
+        i += 1;
+      }
+    }
+
+    return frag;
+  }
+
   /* ========================================================================
      "/" Quick-Action Command Palette
      ======================================================================== */
@@ -3419,20 +4308,45 @@
 
   function renderPalette() {
     if (!app.filteredActions.length) {
-      els.paletteList.innerHTML = '<div class="palette-empty">No matching quick action — press Enter to ask Simmy directly.</div>';
+      const empty = document.createElement('div');
+      empty.className = 'palette-empty';
+      empty.textContent = 'No matching quick action — press Enter to ask Simmy directly.';
+      els.paletteList.replaceChildren(empty);
       return;
     }
-    els.paletteList.innerHTML = app.filteredActions.map((item, idx) => {
-      const sel = idx === app.paletteIndex ? ' selected' : '';
-      return `
-        <div class="palette-row${sel}" data-idx="${idx}" role="option" aria-selected="${idx === app.paletteIndex}">
-          <span class="palette-icon">${item.icon}</span>
-          <span class="palette-cmd">${escapeHTML(item.cmd)}</span>
-          <span class="palette-desc">${escapeHTML(item.desc)}</span>
-          <span class="palette-enter">Enter ↵</span>
-        </div>
-      `;
-    }).join('');
+
+    const frag = document.createDocumentFragment();
+    app.filteredActions.forEach((item, idx) => {
+      const isSelected = idx === app.paletteIndex;
+      const row = document.createElement('div');
+      row.className = isSelected ? 'palette-row selected' : 'palette-row';
+      row.dataset.idx = String(idx);
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+
+      const iconWrap = document.createElement('span');
+      iconWrap.className = 'palette-icon';
+      iconWrap.appendChild(parseStaticSVG(item.icon));
+
+      const cmdEl = document.createElement('span');
+      cmdEl.className = 'palette-cmd';
+      cmdEl.textContent = item.cmd;
+
+      const descEl = document.createElement('span');
+      descEl.className = 'palette-desc';
+      descEl.textContent = item.desc;
+
+      const enterEl = document.createElement('span');
+      enterEl.className = 'palette-enter';
+      enterEl.textContent = 'Enter ↵';
+
+      row.appendChild(iconWrap);
+      row.appendChild(cmdEl);
+      row.appendChild(descEl);
+      row.appendChild(enterEl);
+      frag.appendChild(row);
+    });
+    els.paletteList.replaceChildren(frag);
   }
 
   function executePaletteAction(item) {
@@ -3445,7 +4359,8 @@
       els.chatBtn.classList.remove('has-unread');
       els.commandInput.value = '';
       updateSlashBadge();
-      sendWS({ type: 'clear_overlays' });
+      sendUI({ type: 'clear_overlays' });
+      sendUI({ type: 'clear_chat' });
       renderChat();
       renderChatHeaderControls();
       setView('compact');
@@ -3504,41 +4419,100 @@
     renderChatHeaderControls();
 
     if (!app.messages.length) {
-      els.chatMessages.innerHTML = `
-        <div class="chat-empty">
-          <div class="simmy-bot size-bar" data-bot-state="idle" style="cursor:default;">${createSimmyBotSVG()}</div>
-          <div class="chat-empty-title">Ready when you are</div>
-          <div class="chat-empty-sub">Type a request above or press / for instant quick actions</div>
-          <div class="chat-starters">
-            <button class="starter-chip" type="button" data-cmd="/screen">/screen</button>
-            <button class="starter-chip" type="button" data-cmd="/tile">/tile</button>
-            <button class="starter-chip" type="button" data-cmd="/health">/health</button>
-          </div>
-        </div>
-      `;
-      els.chatMessages.querySelectorAll('.starter-chip').forEach((btn) => {
-        btn.addEventListener('click', () => submitPrompt(btn.dataset.cmd));
+      const empty = document.createElement('div');
+      empty.className = 'chat-empty';
+
+      const bot = document.createElement('div');
+      bot.className = 'simmy-bot size-bar';
+      bot.setAttribute('data-bot-state', 'idle');
+      bot.style.cursor = 'default';
+      mountBotSVG(bot);
+
+      const title = document.createElement('div');
+      title.className = 'chat-empty-title';
+      title.textContent = 'Ready when you are';
+
+      const sub = document.createElement('div');
+      sub.className = 'chat-empty-sub';
+      sub.textContent = 'Type a request above or press / for instant quick actions';
+
+      const starters = document.createElement('div');
+      starters.className = 'chat-starters';
+      ['/screen', '/tile', '/health'].forEach((cmd) => {
+        const chip = document.createElement('button');
+        chip.className = 'starter-chip';
+        chip.type = 'button';
+        chip.dataset.cmd = cmd;
+        chip.textContent = cmd;
+        chip.addEventListener('click', () => submitPrompt(cmd));
+        starters.appendChild(chip);
       });
+
+      empty.appendChild(bot);
+      empty.appendChild(title);
+      empty.appendChild(sub);
+      empty.appendChild(starters);
+      els.chatMessages.replaceChildren(empty);
       return;
     }
 
-    els.chatMessages.innerHTML = app.messages.map((m) => {
-      const streamClass = m.final ? '' : ' streaming';
+    const frag = document.createDocumentFragment();
+    app.messages.forEach((m) => {
+      const row = document.createElement('div');
       if (m.role === 'user') {
-        return `
-          <div class="chat-row user">
-            <div class="chat-bubble selectable${streamClass}">${escapeHTML(m.text)}</div>
-          </div>
-        `;
+        row.className = 'chat-row user';
+        const bubble = document.createElement('div');
+        bubble.className = m.final ? 'chat-bubble selectable' : 'chat-bubble selectable streaming';
+        bubble.textContent = m.text;
+        row.appendChild(bubble);
+        frag.appendChild(row);
+        return;
       }
-      return `
-        <div class="chat-row assistant">
-          <div class="simmy-bot size-mini" data-bot-state="${m.final ? 'idle' : 'thinking'}">${createSimmyBotSVG()}</div>
-          <div class="chat-bubble selectable${streamClass}">${escapeHTML(m.text)}</div>
-        </div>
-      `;
-    }).join('');
 
+      row.className = 'chat-row assistant';
+      const bot = document.createElement('div');
+      bot.className = 'simmy-bot size-mini';
+      bot.setAttribute('data-bot-state', m.final ? 'idle' : 'thinking');
+      mountBotSVG(bot);
+
+      const wrap = document.createElement('div');
+      wrap.className = 'chat-msg-wrap';
+
+      const bubble = document.createElement('div');
+      bubble.className = m.final ? 'chat-bubble selectable' : 'chat-bubble selectable streaming';
+      bubble.appendChild(renderMarkdown(m.text));
+      wrap.appendChild(bubble);
+
+      const actions = document.createElement('div');
+      actions.className = 'msg-actions';
+
+      const copyBtn = document.createElement('button');
+      copyBtn.className = 'msg-action-btn';
+      copyBtn.type = 'button';
+      copyBtn.dataset.action = 'copy';
+      copyBtn.textContent = 'Copy';
+      copyBtn.addEventListener('click', () => copyTextSafe(m.text, copyBtn));
+
+      const insertBtn = document.createElement('button');
+      insertBtn.className = 'msg-action-btn';
+      insertBtn.type = 'button';
+      insertBtn.dataset.action = 'insert';
+      insertBtn.textContent = 'Insert at Cursor';
+      insertBtn.addEventListener('click', () => {
+        sendUI({ type: 'insert_at_cursor', text: m.text });
+        flashButtonLabel(insertBtn, 'Sent');
+      });
+
+      actions.appendChild(copyBtn);
+      actions.appendChild(insertBtn);
+      wrap.appendChild(actions);
+
+      row.appendChild(bot);
+      row.appendChild(wrap);
+      frag.appendChild(row);
+    });
+
+    els.chatMessages.replaceChildren(frag);
     els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
   }
 
@@ -3549,7 +4523,14 @@
       executePaletteAction(QUICK_ACTIONS.find((a) => a.cmd === '/clear'));
       return;
     }
-    sendWS({ type: 'submit_text', text: clean });
+    const payload = { type: 'submit_text', text: clean };
+    if (app.pendingSnip) {
+      payload.use_snip = true;
+      app.pendingSnip = null;
+      renderSnipPreview();
+      syncWindowHeight();
+    }
+    sendUI(payload);
   }
 
   /* ========================================================================
@@ -3558,7 +4539,7 @@
   function updateSegmented(segEl, activeVal, attr = 'data-val') {
     if (!segEl) return;
     const buttons = Array.from(segEl.querySelectorAll('.seg-btn'));
-    let activeBtn = buttons.find((b) => b.getAttribute(attr) === activeVal) || buttons[0];
+    const activeBtn = buttons.find((b) => b.getAttribute(attr) === activeVal) || buttons[0];
     buttons.forEach((b) => b.classList.toggle('active', b === activeBtn));
     positionSegThumb(segEl, activeBtn);
   }
@@ -3601,14 +4582,92 @@
 
   function renderModelPills() {
     const liveList = app.models.live.length ? app.models.live : DEFAULT_LIVE_MODELS;
-    els.liveModelPills.innerHTML = liveList.map((m) => `
-      <button class="model-pill${app.settings.live_model === m ? ' active' : ''}" type="button" data-live-model="${escapeHTML(m)}">${escapeHTML(m)}</button>
-    `).join('');
+    const liveFrag = document.createDocumentFragment();
+    liveList.forEach((m) => {
+      const btn = document.createElement('button');
+      btn.className = app.settings.live_model === m ? 'model-pill active' : 'model-pill';
+      btn.type = 'button';
+      btn.dataset.liveModel = m;
+      btn.textContent = m;
+      liveFrag.appendChild(btn);
+    });
+    els.liveModelPills.replaceChildren(liveFrag);
 
     const plannerList = app.models.planner.length ? app.models.planner : DEFAULT_PLANNER_MODELS;
-    els.plannerModelPills.innerHTML = plannerList.map((m) => `
-      <button class="model-pill${app.settings.planner_model === m ? ' active' : ''}" type="button" data-planner-model="${escapeHTML(m)}">${escapeHTML(m)}</button>
-    `).join('');
+    const plannerFrag = document.createDocumentFragment();
+    plannerList.forEach((m) => {
+      const btn = document.createElement('button');
+      btn.className = app.settings.planner_model === m ? 'model-pill active' : 'model-pill';
+      btn.type = 'button';
+      btn.dataset.plannerModel = m;
+      btn.textContent = m;
+      plannerFrag.appendChild(btn);
+    });
+    els.plannerModelPills.replaceChildren(plannerFrag);
+  }
+
+  function populateDeviceSelect(selectEl, devices, selectedId) {
+    if (!selectEl) return;
+    const frag = document.createDocumentFragment();
+    const defOpt = document.createElement('option');
+    defOpt.value = '';
+    defOpt.textContent = 'System Default';
+    frag.appendChild(defOpt);
+
+    const seen = new Set(['']);
+    (devices || []).forEach((dev) => {
+      if (!dev || typeof dev !== 'object') return;
+      const id = String(dev.id ?? dev.device_id ?? dev.name ?? '');
+      const name = String(dev.name || id || 'Audio Device');
+      if (!id || seen.has(id)) return;
+      seen.add(id);
+      const opt = document.createElement('option');
+      opt.value = id;
+      opt.textContent = name;
+      frag.appendChild(opt);
+    });
+    selectEl.replaceChildren(frag);
+    selectEl.value = seen.has(selectedId || '') ? (selectedId || '') : '';
+  }
+
+  function renderAudioDevices() {
+    populateDeviceSelect(els.micDeviceSelect, app.audioDevices.inputs, app.settings.mic_device_id);
+    populateDeviceSelect(els.speakerDeviceSelect, app.audioDevices.outputs, app.settings.speaker_device_id);
+  }
+
+  function renderSkillsList() {
+    if (!els.skillsListContainer) return;
+    if (!app.skills.length) {
+      const empty = document.createElement('div');
+      empty.className = 'skill-empty';
+      empty.textContent = 'No compiled skills yet.';
+      els.skillsListContainer.replaceChildren(empty);
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    app.skills.forEach((skill) => {
+      const item = document.createElement('div');
+      item.className = 'skill-item';
+
+      const nameEl = document.createElement('div');
+      nameEl.className = 'skill-name';
+      nameEl.textContent = String(skill.name || skill.id || skill.filename || 'Unnamed Skill');
+
+      const metaParts = [];
+      if (skill.description) metaParts.push(String(skill.description));
+      if (typeof skill.steps_count === 'number') metaParts.push(`${skill.steps_count} steps`);
+      else if (skill.filename) metaParts.push(String(skill.filename));
+
+      const metaEl = document.createElement('div');
+      metaEl.className = 'skill-meta';
+      metaEl.textContent = metaParts.join(' · ') || 'Compiled JSON skill';
+
+      item.appendChild(nameEl);
+      item.appendChild(metaEl);
+      frag.appendChild(item);
+    });
+    els.skillsListContainer.replaceChildren(frag);
   }
 
   function normalizeSpeedForUI(speed) {
@@ -3623,13 +4682,17 @@
     updateSegmented(els.segSpeed, normalizeSpeedForUI(app.settings.action_speed));
 
     setToggle(els.toggleOverlays, app.settings.overlays_enabled !== false);
+    setToggle(els.toggleAutostart, Boolean(app.settings.autostart_on_login));
     setToggle(els.toggleVoiceEnabled, app.settings.voice_enabled !== false);
+    setToggle(els.toggleMuteReplies, Boolean(app.settings.mute_replies));
     setToggle(els.toggleEchoGuard, app.settings.echo_guard !== false);
     setToggle(els.toggleLivePrimary, app.settings.live_primary !== false);
 
     els.voiceAudioSub.textContent = app.audio_info || 'Ready for real-time voice';
     els.audioStatusDetail.textContent = app.audio_info || 'Default Windows audio device';
 
+    renderAudioDevices();
+    renderSkillsList();
     renderModelPills();
     renderApiKeyUI();
 
@@ -3648,7 +4711,7 @@
 
   function patchSettings(patch) {
     Object.assign(app.settings, patch);
-    sendWS({ type: 'update_settings', patch });
+    sendUI({ type: 'update_settings', patch });
   }
 
   function appendLog(line) {
@@ -3659,7 +4722,14 @@
       app.logs.shift();
     }
     els.logCountBadge.textContent = `(${app.logs.length})`;
-    els.logList.innerHTML = app.logs.map((l) => `<div class="log-line">${escapeHTML(l)}</div>`).join('');
+    const frag = document.createDocumentFragment();
+    app.logs.forEach((entry) => {
+      const div = document.createElement('div');
+      div.className = 'log-line';
+      div.textContent = entry;
+      frag.appendChild(div);
+    });
+    els.logList.replaceChildren(frag);
     els.logList.scrollTop = els.logList.scrollHeight;
   }
 
@@ -3709,7 +4779,7 @@
       saved: false
     };
     renderApiKeyUI();
-    sendWS({ type: 'test_api_key', api_key: rawKey, save_anyway: Boolean(saveAnyway) });
+    sendUI({ type: 'test_api_key', api_key: rawKey, save_anyway: Boolean(saveAnyway) });
   }
 
   function renderApiKeyFeedbackEl(el) {
@@ -3734,9 +4804,20 @@
     );
 
     if (els.settingsKeyHintSub) {
-      els.settingsKeyHintSub.innerHTML = app.has_key
-        ? `Stored encrypted in Windows Credential Manager${hint ? ` · <span class="api-key-hint-code">${escapeHTML(hint)}</span>` : ''}`
-        : 'Not configured — stored encrypted in Windows Credential Manager';
+      const frag = document.createDocumentFragment();
+      if (app.has_key) {
+        frag.appendChild(document.createTextNode('Stored encrypted in Windows Credential Manager'));
+        if (hint) {
+          frag.appendChild(document.createTextNode(' · '));
+          const codeSpan = document.createElement('span');
+          codeSpan.className = 'api-key-hint-code';
+          codeSpan.textContent = hint;
+          frag.appendChild(codeSpan);
+        }
+      } else {
+        frag.appendChild(document.createTextNode('Not configured — stored encrypted in Windows Credential Manager'));
+      }
+      els.settingsKeyHintSub.replaceChildren(frag);
     }
     if (els.settingsKeyStatusDot) {
       els.settingsKeyStatusDot.classList.toggle('dim', !app.has_key);
@@ -3766,18 +4847,31 @@
   /* ========================================================================
      Onboarding Readiness View
      ======================================================================== */
+  function renderStatusBadge(container, isActive, label) {
+    if (!container) return;
+    const dot = document.createElement('span');
+    dot.className = isActive ? 'status-dot' : 'status-dot dim';
+    const textSpan = document.createElement('span');
+    textSpan.textContent = label;
+    container.replaceChildren(dot, textSpan);
+  }
+
   function renderOnboarding() {
     const keyLabel = app.has_key ? (app.key_hint ? `Configured · ${app.key_hint}` : 'Configured') : 'Not set';
-    els.readyKeyVal.innerHTML = app.has_key
-      ? `<span class="status-dot"></span><span>${escapeHTML(keyLabel)}</span>`
-      : '<span class="status-dot dim"></span><span>Not set</span>';
+    renderStatusBadge(els.readyKeyVal, app.has_key, keyLabel);
 
     const hk = app.hotkey || app.settings.hotkey || 'Ctrl+Shift+Space';
-    els.readyHotkeyVal.innerHTML = `<span class="slash-keycap" style="position:static; transform:none; pointer-events:none;">${escapeHTML(hk)}</span>`;
+    const hkCap = document.createElement('span');
+    hkCap.className = 'slash-keycap';
+    hkCap.style.position = 'static';
+    hkCap.style.transform = 'none';
+    hkCap.style.pointerEvents = 'none';
+    hkCap.textContent = hk;
+    els.readyHotkeyVal.replaceChildren(hkCap);
 
     const engineReady = app.brain_ready || app.has_key;
     const audioText = app.audio_info || (engineReady ? 'Gemini 3.8 Live Ready' : 'Standby');
-    els.readyAudioVal.innerHTML = `<span class="status-dot${engineReady ? '' : ' dim'}"></span><span>${escapeHTML(audioText)}</span>`;
+    renderStatusBadge(els.readyAudioVal, engineReady, audioText);
 
     if (els.onboardSkipBtn) {
       els.onboardSkipBtn.classList.toggle('hidden', app.has_key);
@@ -3834,22 +4928,13 @@
     clearConfirmTimer();
     app.confirm = null;
     els.confirmModal.classList.add('hidden');
-    sendWS({ type: 'confirm_reply', confirm_id: id, approved: Boolean(approved) });
+    sendUI({ type: 'confirm_reply', confirm_id: id, approved: Boolean(approved) });
     renderState();
   }
 
   /* ========================================================================
      Utilities
      ======================================================================== */
-  function escapeHTML(str) {
-    return String(str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
-  }
-
   function updateSlashBadge() {
     els.slashBadge.classList.toggle('hidden', els.commandInput.value.length > 0);
   }
@@ -3871,18 +4956,21 @@
     // True 120 FPS native Win32 GetCursorPos window dragging + double-click to maximize/restore!
     document.addEventListener('mousedown', (e) => {
       if (e.button !== 0) return;
-      if (e.target.closest('button, input, textarea, .segmented, .palette-row, .chat-messages, .settings-body, .modal-card')) {
+      if (e.target.closest('button, input, textarea, select, .segmented, .palette-row, .chat-messages, .settings-body, .modal-card')) {
         return;
       }
       const region = e.target.closest('[data-drag-region]');
       if (!region) return;
       if (windowExpanded) return;
       region.classList.add('dragging');
-      sendWS({ type: 'drag_start' });
+      sendUI({ type: 'drag_start' });
       const clearDragging = () => {
         region.classList.remove('dragging');
         window.removeEventListener('mouseup', clearDragging);
         window.removeEventListener('blur', clearDragging);
+        if (!isWebView2) {
+          setTimeout(() => emitWindowPosIfChanged(false), 60);
+        }
       };
       window.addEventListener('mouseup', clearDragging);
       window.addEventListener('blur', clearDragging);
@@ -3890,13 +4978,24 @@
     });
 
     document.addEventListener('dblclick', (e) => {
-      if (e.target.closest('button, input, textarea, .segmented, .palette-row, .chat-messages, .settings-body, .modal-card')) {
+      if (e.target.closest('button, input, textarea, select, .segmented, .palette-row, .chat-messages, .settings-body, .modal-card')) {
         return;
       }
       if (e.target.closest('[data-drag-region]') && app.view !== 'onboarding') {
-        sendWS({ type: 'toggle_maximize' });
+        sendUI({ type: 'toggle_maximize' });
       }
     });
+
+    // Window position persistence on blur / visibility change (Edge --app mode only;
+    // native WebView2 reports exact physical coordinates via Win32 WM_EXITSIZEMOVE).
+    if (!isWebView2) {
+      window.addEventListener('blur', () => emitWindowPosIfChanged(false));
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+          emitWindowPosIfChanged(false);
+        }
+      });
+    }
 
     // Command input typing & "/" palette trigger
     els.commandInput.addEventListener('input', () => {
@@ -3982,7 +5081,7 @@
       }
 
       if (isDoubleEsc && isBusyState()) {
-        sendWS({ type: 'stop' });
+        sendUI({ type: 'stop' });
         return;
       }
 
@@ -3993,6 +5092,7 @@
       } else if (
         (app.view === 'chat' || app.view === 'settings') &&
         document.activeElement !== els.customInstructionsInput &&
+        document.activeElement !== els.vfsEditorInput &&
         document.activeElement !== els.hotkeyInput &&
         document.activeElement !== els.settingsApiKeyInput
       ) {
@@ -4034,8 +5134,20 @@
     });
 
     // Top bar actions
-    els.voiceBtn.addEventListener('click', () => sendWS({ type: 'toggle_mic' }));
-    els.stopBtn.addEventListener('click', () => sendWS({ type: 'stop' }));
+    els.voiceBtn.addEventListener('click', () => sendUI({ type: 'toggle_mic' }));
+    els.stopBtn.addEventListener('click', () => sendUI({ type: 'stop' }));
+
+    if (els.snipBtn) {
+      els.snipBtn.addEventListener('click', () => sendUI({ type: 'region_snip' }));
+    }
+    if (els.clearSnipBtn) {
+      els.clearSnipBtn.addEventListener('click', () => {
+        app.pendingSnip = null;
+        renderSnipPreview();
+        sendUI({ type: 'clear_snip' });
+        syncWindowHeight();
+      });
+    }
 
     els.chatBtn.addEventListener('click', () => {
       setView(app.view === 'chat' ? 'compact' : 'chat');
@@ -4051,30 +5163,32 @@
         windowPinned = !windowPinned;
         pinBtn.classList.toggle('active', windowPinned);
         pinBtn.title = windowPinned ? 'Pinned on top (click to unpin)' : 'Unpinned (click to pin on top)';
-        sendWS({ type: 'set_pinned', pinned: windowPinned });
+        sendUI({ type: 'set_pinned', pinned: windowPinned });
       });
     }
 
     const expandBtn = $('expandBtn');
     if (expandBtn) {
       expandBtn.addEventListener('click', () => {
-        sendWS({ type: 'toggle_maximize' });
+        sendUI({ type: 'toggle_maximize' });
       });
     }
 
     const onboardMinBtn = $('onboardingMinBtn');
     if (onboardMinBtn) {
-      onboardMinBtn.addEventListener('click', () => sendWS({ type: 'minimize' }));
+      onboardMinBtn.addEventListener('click', () => sendUI({ type: 'minimize' }));
     }
 
-    els.hideBtn.addEventListener('click', () => sendWS({ type: 'minimize' }));
+    els.hideBtn.addEventListener('click', () => sendUI({ type: 'minimize' }));
     els.quitBtn.addEventListener('click', () => {
-      sendWS({ type: 'quit' });
-      // Guaranteed close fallback: never leave the user unable to close Simmy even if backend died!
-      if (!ws || ws.readyState !== WebSocket.OPEN) {
-        window.close();
-      } else {
-        setTimeout(() => { try { window.close(); } catch (_) {} }, 120);
+      sendUI({ type: 'quit' });
+      // Guaranteed close fallback for Edge --app mode; WebView2 closes natively via host.
+      if (!isWebView2) {
+        if (!ws || ws.readyState !== WebSocket.OPEN) {
+          window.close();
+        } else {
+          setTimeout(() => { try { window.close(); } catch (_) {} }, 120);
+        }
       }
     });
 
@@ -4082,12 +5196,13 @@
     els.chatClearBtn.addEventListener('click', () => {
       app.messages = [];
       app.snippet = '';
+      sendUI({ type: 'clear_chat' });
       renderChat();
     });
 
     els.chatClearOverlaysBtn.addEventListener('click', () => {
       app.overlay_count = 0;
-      sendWS({ type: 'clear_overlays' });
+      sendUI({ type: 'clear_overlays' });
       renderChatHeaderControls();
     });
 
@@ -4100,6 +5215,14 @@
       document.querySelectorAll('.tab-pane').forEach((pane) => {
         pane.classList.toggle('active', pane.id === `tab-${app.settingsTab}`);
       });
+      if (app.settingsTab === 'voice') {
+        sendUI({ type: 'list_audio_devices' });
+      } else if (app.settingsTab === 'memory') {
+        sendUI({ type: 'list_skills' });
+        if (els.vfsFileSelect) {
+          sendUI({ type: 'vfs_read', filename: els.vfsFileSelect.value || 'notes.md' });
+        }
+      }
       requestAnimationFrame(() => refreshAllSegThumbs());
     });
 
@@ -4122,7 +5245,7 @@
       patchSettings({ action_speed: wireVal });
     });
 
-    // General: Overlays toggle + Test
+    // General: Overlays toggle + Test + Autostart
     els.toggleOverlays.addEventListener('click', () => {
       const next = !(app.settings.overlays_enabled !== false);
       setToggle(els.toggleOverlays, next);
@@ -4130,9 +5253,17 @@
     });
 
     els.testOverlayBtn.addEventListener('click', () => {
-      sendWS({ type: 'test_overlay' });
+      sendUI({ type: 'test_overlay' });
       flashButtonLabel(els.testOverlayBtn, 'Sent');
     });
+
+    if (els.toggleAutostart) {
+      els.toggleAutostart.addEventListener('click', () => {
+        const next = !Boolean(app.settings.autostart_on_login);
+        setToggle(els.toggleAutostart, next);
+        patchSettings({ autostart_on_login: next });
+      });
+    }
 
     // Voice tab controls
     els.toggleVoiceEnabled.addEventListener('click', () => {
@@ -4141,13 +5272,40 @@
       patchSettings({ voice_enabled: next });
     });
 
+    if (els.toggleMuteReplies) {
+      els.toggleMuteReplies.addEventListener('click', () => {
+        const next = !Boolean(app.settings.mute_replies);
+        setToggle(els.toggleMuteReplies, next);
+        patchSettings({ mute_replies: next });
+      });
+    }
+
     els.toggleEchoGuard.addEventListener('click', () => {
       const next = !(app.settings.echo_guard !== false);
       setToggle(els.toggleEchoGuard, next);
       patchSettings({ echo_guard: next });
     });
 
-    els.voiceQuickToggleBtn.addEventListener('click', () => sendWS({ type: 'toggle_mic' }));
+    if (els.micDeviceSelect) {
+      els.micDeviceSelect.addEventListener('change', () => {
+        patchSettings({ mic_device_id: els.micDeviceSelect.value || '' });
+      });
+    }
+
+    if (els.speakerDeviceSelect) {
+      els.speakerDeviceSelect.addEventListener('change', () => {
+        patchSettings({ speaker_device_id: els.speakerDeviceSelect.value || '' });
+      });
+    }
+
+    if (els.refreshAudioDevicesBtn) {
+      els.refreshAudioDevicesBtn.addEventListener('click', () => {
+        sendUI({ type: 'list_audio_devices' });
+        flashButtonLabel(els.refreshAudioDevicesBtn, 'Refreshed');
+      });
+    }
+
+    els.voiceQuickToggleBtn.addEventListener('click', () => sendUI({ type: 'toggle_mic' }));
 
     // Models tab controls
     els.toggleLivePrimary.addEventListener('click', () => {
@@ -4190,12 +5348,12 @@
     }
     if (els.settingsRemoveKeyBtn) {
       els.settingsRemoveKeyBtn.addEventListener('click', () => {
-        sendWS({ type: 'delete_api_key' });
+        sendUI({ type: 'delete_api_key' });
       });
     }
     if (els.settingsGetKeyBtn) {
       els.settingsGetKeyBtn.addEventListener('click', () => {
-        sendWS({ type: 'open_api_key_page' });
+        sendUI({ type: 'open_api_key_page' });
       });
     }
     if (els.settingsApiKeyInput) {
@@ -4221,9 +5379,42 @@
       app.settings.custom_instructions = '';
       els.customInstructionsInput.value = '';
       els.instructionsCount.textContent = '0 / 1500';
-      sendWS({ type: 'clear_memory' });
+      sendUI({ type: 'clear_memory' });
       flashButtonLabel(els.clearMemoryBtn, 'Cleared');
     });
+
+    if (els.vfsFileSelect) {
+      els.vfsFileSelect.addEventListener('change', () => {
+        const filename = els.vfsFileSelect.value || 'notes.md';
+        app.vfsFilename = filename;
+        setVfsStatus(`Loading ${filename}…`, false);
+        sendUI({ type: 'vfs_read', filename });
+      });
+    }
+
+    if (els.vfsLoadBtn) {
+      els.vfsLoadBtn.addEventListener('click', () => {
+        const filename = (els.vfsFileSelect && els.vfsFileSelect.value) || 'notes.md';
+        setVfsStatus(`Loading ${filename}…`, false);
+        sendUI({ type: 'vfs_read', filename });
+      });
+    }
+
+    if (els.vfsSaveBtn) {
+      els.vfsSaveBtn.addEventListener('click', () => {
+        const filename = (els.vfsFileSelect && els.vfsFileSelect.value) || 'notes.md';
+        const content = els.vfsEditorInput ? els.vfsEditorInput.value : '';
+        setVfsStatus(`Saving ${filename}…`, false);
+        sendUI({ type: 'vfs_write', filename, content });
+      });
+    }
+
+    if (els.refreshSkillsBtn) {
+      els.refreshSkillsBtn.addEventListener('click', () => {
+        sendUI({ type: 'list_skills' });
+        flashButtonLabel(els.refreshSkillsBtn, 'Refreshed');
+      });
+    }
 
     // System tab controls
     els.applyHotkeyBtn.addEventListener('click', () => {
@@ -4253,7 +5444,7 @@
     });
 
     els.openOnboardingBtn.addEventListener('click', () => setView('onboarding'));
-    els.systemQuitBtn.addEventListener('click', () => sendWS({ type: 'quit' }));
+    els.systemQuitBtn.addEventListener('click', () => sendUI({ type: 'quit' }));
 
     els.logToggleBtn.addEventListener('click', () => {
       els.logCard.classList.toggle('open');
@@ -4267,7 +5458,7 @@
     }
     if (els.onboardGetKeyBtn) {
       els.onboardGetKeyBtn.addEventListener('click', () => {
-        sendWS({ type: 'open_api_key_page' });
+        sendUI({ type: 'open_api_key_page' });
       });
     }
     if (els.onboardSaveKeyBtn) {
@@ -4298,7 +5489,7 @@
       app.settings.onboarding_complete = true;
       app.settings.default_mode = 'drive';
       clearApiKeyInputs();
-      sendWS(payload);
+      sendUI(payload);
       renderChatHeaderControls();
       setView('compact');
       els.commandInput.focus();
@@ -4312,8 +5503,10 @@
       if (app.settings.onboarding_complete) {
         setView('compact');
       } else {
-        sendWS({ type: 'quit' });
-        setTimeout(() => { try { window.close(); } catch (_) {} }, 120);
+        sendUI({ type: 'quit' });
+        if (!isWebView2) {
+          setTimeout(() => { try { window.close(); } catch (_) {} }, 120);
+        }
       }
     });
 
@@ -4330,9 +5523,9 @@
      Bootstrap
      ======================================================================== */
   function init() {
-    els.barBotMount.innerHTML = createSimmyBotSVG();
-    els.heroBotMount.innerHTML = createSimmyBotSVG();
-    els.modalBotMount.innerHTML = createSimmyBotSVG();
+    mountBotSVG(els.barBotMount);
+    mountBotSVG(els.heroBotMount);
+    mountBotSVG(els.modalBotMount);
 
     applyTheme(app.settings.theme);
     bindEvents();
@@ -4340,7 +5533,7 @@
     renderOnboarding();
     renderState();
     setView('compact', true);
-    connectWS();
+    connectBridge();
   }
 
   init();

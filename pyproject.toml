@@ -34,11 +34,6 @@ dependencies = [
   "typing-extensions==4.16.0",
   "websockets==17.4",
   "mss==10.2.0",
-  # Pure-Python local HTTP/WS server deps (kept in core for Wave 0 win_host.py;
-  # will move exclusively to [server] in Wave 1).
-  "starlette==1.10.0",
-  "uvicorn==0.57.0",
-  "click==8.5.1",
 ]
 
 [project.urls]
