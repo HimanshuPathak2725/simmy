@@ -1250,3 +1250,38 @@ def test_ast_forbids_emit_request_and_legacy_getversionex():
 
     assert "GetVersionExW" not in source
     assert "GetVersionExA" not in source
+
+
+def test_dcomp_wndproc_swap_does_not_post_quit_and_shutdown_does():
+    """Destroying a temporary DComp HWND during GDI fallback must not post WM_QUIT."""
+    from simmy.win_dcomp import WM_DESTROY, _DCOMP_HWND_MAP, _WM_NCDESTROY
+
+    posted_quit: list[int] = []
+    def_calls: list[int] = []
+
+    class _FakeU32:
+        def PostQuitMessage(self, code: int) -> None:
+            posted_quit.append(code)
+
+        def DefWindowProcW(self, _hwnd: int, msg: int, _wp: int, _lp: int) -> int:
+            def_calls.append(msg)
+            return 0
+
+    ov = DirectCompositionOverlay(force_headless=True)
+    _DCOMP_HWND_MAP[4242] = ov
+    try:
+        # During fallback HWND swap (_stop_evt not set), WM_DESTROY must NOT quit the message loop
+        assert ov._handle_win32_wndproc(_FakeU32(), 4242, WM_DESTROY, 0, 0) == 0
+        assert posted_quit == []
+
+        # During shutdown (_stop_evt set), WM_DESTROY MUST post WM_QUIT
+        ov._stop_evt.set()
+        assert ov._handle_win32_wndproc(_FakeU32(), 4242, WM_DESTROY, 0, 0) == 0
+        assert posted_quit == [0]
+
+        # WM_NCDESTROY removes the HWND entry cleanly
+        ov._handle_win32_wndproc(_FakeU32(), 4242, _WM_NCDESTROY, 0, 0)
+        assert 4242 not in _DCOMP_HWND_MAP
+        assert _WM_NCDESTROY in def_calls
+    finally:
+        _DCOMP_HWND_MAP.pop(4242, None)

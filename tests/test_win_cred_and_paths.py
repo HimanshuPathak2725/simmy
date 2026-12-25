@@ -746,6 +746,8 @@ def test_win_native_capture_and_overlay_use_win_wic_contract(monkeypatch: pytest
 
     monkeypatch.setattr("simmy.win_native.IS_WIN", False)
     monkeypatch.setattr("simmy.win_capture.IS_WIN", False)
+    monkeypatch.setattr("simmy.win_capture.enum_monitors", lambda: [])
+    monkeypatch.setattr("simmy.win_capture.get_cursor_tip_position", lambda: None)
     cap = WinScreenCapture()
     cap._tls.sct = FakeSct()
     jpeg, out_w, out_h, rect = cap.grab(max_width=1280, quality=80)

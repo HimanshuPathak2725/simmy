@@ -1858,6 +1858,16 @@ def attach_root_visual_and_commit(
 
 _LIVE_WIN32_HOSTS_LOCK = threading.Lock()
 _LIVE_WIN32_HOSTS: set[Any] = set()
+_ORPHAN_WNDPROC_PINS: list[Any] = []
+_WIN_CLASS_COUNTER: int = 0
+
+
+def _next_win_class_name(prefix: str) -> str:
+    global _WIN_CLASS_COUNTER
+    with _LIVE_WIN32_HOSTS_LOCK:
+        _WIN_CLASS_COUNTER += 1
+        seq = _WIN_CLASS_COUNTER
+    return f"{prefix}_{seq}"
 
 
 class Win32PillFallback:
@@ -2075,6 +2085,8 @@ class Win32PillFallback:
             user32.DefWindowProcW.restype = LRESULT
             user32.RegisterClassExW.argtypes = [ctypes.POINTER(WNDCLASSEXW)]
             user32.RegisterClassExW.restype = WORD
+            user32.UnregisterClassW.argtypes = [ctypes.c_wchar_p, HINSTANCE]
+            user32.UnregisterClassW.restype = BOOL
             user32.CreateWindowExW.argtypes = [
                 DWORD,
                 ctypes.c_wchar_p,
@@ -2179,7 +2191,7 @@ class Win32PillFallback:
 
             self._wndproc_ref = _WNDPROC_TYPE(_wndproc)
             hinst = kernel32.GetModuleHandleW(None)
-            cls_name = f"SimmyWin32PillFallback_{id(self)}"
+            cls_name = _next_win_class_name("SimmyWin32PillFallback")
             wc = WNDCLASSEXW()
             wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
             wc.lpfnWndProc = self._wndproc_ref
@@ -2187,6 +2199,8 @@ class Win32PillFallback:
             wc.hCursor = user32.LoadCursorW(None, ctypes.c_void_p(IDC_ARROW))
             wc.lpszClassName = cls_name
             user32.RegisterClassExW(ctypes.byref(wc))
+            self._registered_cls_name = cls_name
+            self._registered_hinst = hinst
 
             px, py = self.position
             hwnd = user32.CreateWindowExW(
@@ -2246,6 +2260,16 @@ class Win32PillFallback:
         finally:
             with self._lock:
                 self.hwnd = 0
+            cls_reg = getattr(self, "_registered_cls_name", None)
+            hinst_reg = getattr(self, "_registered_hinst", None)
+            if cls_reg:
+                unreg_ok = False
+                with contextlib.suppress(Exception):
+                    unreg_ok = bool(user32.UnregisterClassW(cls_reg, hinst_reg))
+                if not unreg_ok and getattr(self, "_wndproc_ref", None) is not None:
+                    with _LIVE_WIN32_HOSTS_LOCK:
+                        _ORPHAN_WNDPROC_PINS.append(self._wndproc_ref)
+                self._registered_cls_name = None
             self._ready.set()
             with _LIVE_WIN32_HOSTS_LOCK:
                 _LIVE_WIN32_HOSTS.discard(self)
@@ -2850,6 +2874,8 @@ class WebView2GlassHost:
         user32.DefWindowProcW.restype = LRESULT
         user32.RegisterClassExW.argtypes = [ctypes.POINTER(WNDCLASSEXW)]
         user32.RegisterClassExW.restype = WORD
+        user32.UnregisterClassW.argtypes = [ctypes.c_wchar_p, HINSTANCE]
+        user32.UnregisterClassW.restype = BOOL
         user32.CreateWindowExW.argtypes = [
             DWORD,
             ctypes.c_wchar_p,
@@ -3035,7 +3061,7 @@ class WebView2GlassHost:
 
             self._wndproc_ref = _WNDPROC_TYPE(_wndproc)
             hinst = kernel32.GetModuleHandleW(None)
-            cls_name = f"SimmyWebView2Glass_{id(self)}"
+            cls_name = _next_win_class_name("SimmyWebView2Glass")
             wc = WNDCLASSEXW()
             wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
             wc.lpfnWndProc = self._wndproc_ref
@@ -3043,6 +3069,8 @@ class WebView2GlassHost:
             wc.hCursor = user32.LoadCursorW(None, ctypes.c_void_p(IDC_ARROW))
             wc.lpszClassName = cls_name
             user32.RegisterClassExW(ctypes.byref(wc))
+            self._registered_cls_name = cls_name
+            self._registered_hinst = hinst
 
             px, py = self.position
             hwnd = user32.CreateWindowExW(
@@ -3352,6 +3380,16 @@ class WebView2GlassHost:
             if rem_hwnd:
                 with contextlib.suppress(Exception):
                     user32.DestroyWindow(rem_hwnd)
+            cls_reg = getattr(self, "_registered_cls_name", None)
+            hinst_reg = getattr(self, "_registered_hinst", None)
+            if cls_reg:
+                unreg_ok = False
+                with contextlib.suppress(Exception):
+                    unreg_ok = bool(user32.UnregisterClassW(cls_reg, hinst_reg))
+                if not unreg_ok and getattr(self, "_wndproc_ref", None) is not None:
+                    with _LIVE_WIN32_HOSTS_LOCK:
+                        _ORPHAN_WNDPROC_PINS.append(self._wndproc_ref)
+                self._registered_cls_name = None
             self._pins.clear()
             if ole_inited:
                 with contextlib.suppress(Exception):

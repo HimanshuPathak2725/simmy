@@ -2213,6 +2213,69 @@ def _get_virtual_screen_rect(user32: Any = None) -> tuple[int, int, int, int]:
         return (0, 0, 1920, 1080)
 
 
+_WM_NCDESTROY = 0x0082
+_DCOMP_WNDPROC_LOCK = threading.Lock()
+_DCOMP_HWND_MAP: dict[int, DirectCompositionOverlay] = {}
+_DCOMP_REGISTERED_CLASSES: set[str] = set()
+_DCOMP_IMMORTAL_WNDPROC: Any = None
+
+
+def _ensure_dcomp_window_class(u: Any, hinst: Any, cls_name: str) -> Any:
+    """Register ``cls_name`` once with a process-immortal WNDPROC dispatcher.
+
+    A single module-level ctypes ``WINFUNCTYPE`` trampoline routes messages by
+    ``hwnd`` through ``_DCOMP_HWND_MAP`` so repeated overlay lifetimes (or
+    DComp->GDI fallback recreations) can never hit ``ERROR_CLASS_ALREADY_EXISTS``
+    pointing at a garbage-collected per-instance callback.
+    """
+    global _DCOMP_IMMORTAL_WNDPROC
+    from ctypes import wintypes
+
+    wndproc_t = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+
+    class _WNDCLASSW(ctypes.Structure):
+        _fields_ = [
+            ("style", wintypes.UINT),
+            ("lpfnWndProc", wndproc_t),
+            ("cbClsExtra", ctypes.c_int),
+            ("cbWndExtra", ctypes.c_int),
+            ("hInstance", wintypes.HINSTANCE),
+            ("hIcon", wintypes.HICON),
+            ("hCursor", wintypes.HANDLE),
+            ("hbrBackground", wintypes.HBRUSH),
+            ("lpszMenuName", wintypes.LPCWSTR),
+            ("lpszClassName", wintypes.LPCWSTR),
+        ]
+
+    with _DCOMP_WNDPROC_LOCK:
+        if _DCOMP_IMMORTAL_WNDPROC is None:
+
+            def _dispatch(hwnd_v: int, msg: int, wparam: int, lparam: int) -> int:
+                hwnd_int = int(hwnd_v or 0)
+                with _DCOMP_WNDPROC_LOCK:
+                    inst = _DCOMP_HWND_MAP.get(hwnd_int)
+                if inst is not None:
+                    try:
+                        return inst._handle_win32_wndproc(u, hwnd_int, msg, wparam, lparam)
+                    except Exception:
+                        pass
+                if msg == _WM_NCDESTROY:
+                    with _DCOMP_WNDPROC_LOCK:
+                        _DCOMP_HWND_MAP.pop(hwnd_int, None)
+                return int(u.DefWindowProcW(hwnd_v, msg, wparam, lparam))
+
+            _DCOMP_IMMORTAL_WNDPROC = wndproc_t(_dispatch)
+
+        if cls_name not in _DCOMP_REGISTERED_CLASSES:
+            wc = _WNDCLASSW()
+            wc.lpfnWndProc = _DCOMP_IMMORTAL_WNDPROC
+            wc.hInstance = hinst
+            wc.lpszClassName = cls_name
+            u.RegisterClassW(ctypes.byref(wc))
+            _DCOMP_REGISTERED_CLASSES.add(cls_name)
+        return _DCOMP_IMMORTAL_WNDPROC
+
+
 class DirectCompositionOverlay:
     """144 FPS DirectComposition Ghost Cursor & Sparse Virtual Surface overlay host.
 
@@ -2230,6 +2293,7 @@ class DirectCompositionOverlay:
         self,
         *,
         auto_start: bool = False,
+        force_headless: bool = False,
         exclude_capture: bool = True,
         max_device_lost_recoveries: int = 2,
         target_fps: int = 144,
@@ -2243,6 +2307,7 @@ class DirectCompositionOverlay:
         virtual_rect: tuple[int, int, int, int] = (0, 0, 1920, 1080),
     ) -> None:
         self._lock = threading.RLock()
+        self._force_headless = bool(force_headless)
         self._exclude_capture = bool(exclude_capture)
         self._max_device_lost_recoveries = max(0, int(max_device_lost_recoveries))
         self._target_fps = max(30, min(240, int(target_fps)))
@@ -2333,8 +2398,8 @@ class DirectCompositionOverlay:
                 self._running = True
                 return self._backend_name
 
-            # Non-Windows default: clean headless mode with zero DLL loads
-            if sys.platform != "win32":
+            # Non-Windows or explicit dry-check headless mode: zero DLL loads
+            if self._force_headless or sys.platform != "win32":
                 self._backend_name = "headless"
                 self._running = True
                 return self._backend_name
@@ -2583,6 +2648,8 @@ class DirectCompositionOverlay:
             if u is not None:
                 with contextlib.suppress(Exception):
                     u.DestroyWindow(ctypes.c_void_p(hwnd))
+        with _DCOMP_WNDPROC_LOCK:
+            _DCOMP_HWND_MAP.pop(int(hwnd), None)
 
     def _create_dcomp_tree_locked(self, hwnd: int, width: int, height: int) -> DirectCompositionTree | None:
         if self._tree_factory is not None:
@@ -2873,10 +2940,31 @@ class DirectCompositionOverlay:
                 with contextlib.suppress(Exception):
                     u.PostMessageW(ctypes.c_void_p(self._hwnd), self._WM_WAKE, 0, 0)
 
+    def _handle_win32_wndproc(self, u: Any, hwnd_v: int, msg: int, wparam: int, lparam: int) -> int:
+        if msg == WM_DISPLAYCHANGE:
+            with self._lock:
+                self._vrect = _get_virtual_screen_rect(u)
+                vx, vy, vw, vh = self._vrect
+                u.SetWindowPos(ctypes.c_void_p(hwnd_v), ctypes.c_void_p(-1), vx, vy, vw, vh, SWP_NOACTIVATE)
+                if self._tree is not None:
+                    self._tree.resize_virtual_surface(vw, vh)
+            return 0
+        if msg == WM_CLOSE:
+            u.DestroyWindow(ctypes.c_void_p(hwnd_v))
+            return 0
+        if msg == WM_DESTROY:
+            # Only post WM_QUIT when shutting down; never during DComp->GDI HWND swap!
+            if self._stop_evt.is_set():
+                u.PostQuitMessage(0)
+            return 0
+        if msg == _WM_NCDESTROY:
+            with _DCOMP_WNDPROC_LOCK:
+                _DCOMP_HWND_MAP.pop(hwnd_v, None)
+        return int(u.DefWindowProcW(hwnd_v, msg, wparam, lparam))
+
     def _create_native_win32_hwnd_locked(self, ex_style: int) -> int:
         if sys.platform != "win32":
             return 0
-        from ctypes import wintypes
 
         u = _load_win_dll("user32", _configure_user32)
         k = _load_win_dll("kernel32", _configure_kernel32)
@@ -2884,46 +2972,8 @@ class DirectCompositionOverlay:
             return 0
 
         cls_name = DCOMP_OVERLAY_CLASS_NAME if (ex_style & WS_EX_NOREDIRECTIONBITMAP) else GDI_OVERLAY_CLASS_NAME
-        wndproc_t = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
-
-        class _WNDCLASSW(ctypes.Structure):
-            _fields_ = [
-                ("style", wintypes.UINT),
-                ("lpfnWndProc", wndproc_t),
-                ("cbClsExtra", ctypes.c_int),
-                ("cbWndExtra", ctypes.c_int),
-                ("hInstance", wintypes.HINSTANCE),
-                ("hIcon", wintypes.HICON),
-                ("hCursor", wintypes.HANDLE),
-                ("hbrBackground", wintypes.HBRUSH),
-                ("lpszMenuName", wintypes.LPCWSTR),
-                ("lpszClassName", wintypes.LPCWSTR),
-            ]
-
-        def _proc(hwnd_v: int, msg: int, wparam: int, lparam: int) -> int:
-            if msg == WM_DISPLAYCHANGE:
-                with self._lock:
-                    self._vrect = _get_virtual_screen_rect(u)
-                    vx, vy, vw, vh = self._vrect
-                    u.SetWindowPos(ctypes.c_void_p(hwnd_v), ctypes.c_void_p(-1), vx, vy, vw, vh, SWP_NOACTIVATE)
-                    if self._tree is not None:
-                        self._tree.resize_virtual_surface(vw, vh)
-                return 0
-            if msg == WM_CLOSE:
-                u.DestroyWindow(ctypes.c_void_p(hwnd_v))
-                return 0
-            if msg == WM_DESTROY:
-                u.PostQuitMessage(0)
-                return 0
-            return int(u.DefWindowProcW(hwnd_v, msg, wparam, lparam))
-
         hinst = k.GetModuleHandleW(None)
-        self._wndproc_ref = wndproc_t(_proc)
-        wc = _WNDCLASSW()
-        wc.lpfnWndProc = self._wndproc_ref
-        wc.hInstance = hinst
-        wc.lpszClassName = cls_name
-        u.RegisterClassW(ctypes.byref(wc))
+        self._wndproc_ref = _ensure_dcomp_window_class(u, hinst, cls_name)
 
         self._vrect = _get_virtual_screen_rect(u)
         vx, vy, vw, vh = self._vrect
@@ -2947,6 +2997,8 @@ class DirectCompositionOverlay:
         self._hwnd = hwnd_val
         self._hwnd_ex_style = ex_style if hwnd_val else 0
         if hwnd_val:
+            with _DCOMP_WNDPROC_LOCK:
+                _DCOMP_HWND_MAP[hwnd_val] = self
             u.ShowWindow(ctypes.c_void_p(hwnd_val), SW_SHOWNOACTIVATE)
         return hwnd_val
 

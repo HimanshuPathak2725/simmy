@@ -3645,6 +3645,49 @@ def _create_fallback_simmy_hicon() -> int:
         return 0
 
 
+_NATIVE_WM_NCDESTROY = 0x0082
+_NATIVE_WNDPROC_LOCK = threading.Lock()
+_NATIVE_HWND_HANDLERS: dict[int, Callable[[int, int, int, int], int]] = {}
+_NATIVE_REGISTERED_CLASSES: set[str] = set()
+_NATIVE_IMMORTAL_WNDPROC: Any = None
+
+
+def _ensure_native_window_class(u: Any, hinst: Any, cls_name: str) -> Any:
+    """Register ``cls_name`` once with a process-immortal WNDPROC dispatcher."""
+    global _NATIVE_IMMORTAL_WNDPROC
+    with _NATIVE_WNDPROC_LOCK:
+        if _NATIVE_IMMORTAL_WNDPROC is None:
+
+            def _dispatch(hwnd: int, msg: int, wparam: int, lparam: int) -> int:
+                hwnd_int = int(hwnd or 0)
+                with _NATIVE_WNDPROC_LOCK:
+                    fn = _NATIVE_HWND_HANDLERS.get(hwnd_int)
+                if fn is not None:
+                    try:
+                        res = int(fn(hwnd_int, msg, wparam, lparam))
+                        if msg == _NATIVE_WM_NCDESTROY:
+                            with _NATIVE_WNDPROC_LOCK:
+                                _NATIVE_HWND_HANDLERS.pop(hwnd_int, None)
+                        return res
+                    except Exception:
+                        pass
+                if msg == _NATIVE_WM_NCDESTROY:
+                    with _NATIVE_WNDPROC_LOCK:
+                        _NATIVE_HWND_HANDLERS.pop(hwnd_int, None)
+                return int(u.DefWindowProcW(hwnd, msg, wparam, lparam))
+
+            _NATIVE_IMMORTAL_WNDPROC = WNDPROC(_dispatch)
+
+        if cls_name not in _NATIVE_REGISTERED_CLASSES:
+            wc = WNDCLASSW()
+            wc.lpfnWndProc = _NATIVE_IMMORTAL_WNDPROC
+            wc.hInstance = hinst
+            wc.lpszClassName = cls_name
+            u.RegisterClassW(ctypes.byref(wc))
+            _NATIVE_REGISTERED_CLASSES.add(cls_name)
+        return _NATIVE_IMMORTAL_WNDPROC
+
+
 class WinTrayHost:
     """Native Windows system-tray icon, context menu, global hotkey & single-instance wake host."""
 
@@ -3919,12 +3962,7 @@ class WinTrayHost:
                 pass
             return int(u.DefWindowProcW(hwnd, msg, wparam, lparam))
 
-        self._wndproc_ref = WNDPROC(_wndproc)
-        wc = WNDCLASSW()
-        wc.lpfnWndProc = self._wndproc_ref
-        wc.hInstance = hinst
-        wc.lpszClassName = TRAY_CLASS_NAME
-        u.RegisterClassW(ctypes.byref(wc))
+        self._wndproc_ref = _ensure_native_window_class(u, hinst, TRAY_CLASS_NAME)
 
         hwnd = int(
             u.CreateWindowExW(
@@ -3946,6 +3984,8 @@ class WinTrayHost:
         if not hwnd:
             ready.put((0, f"Failed to create tray host window (Win32 error {ctypes.get_last_error()})"))
             return
+        with _NATIVE_WNDPROC_LOCK:
+            _NATIVE_HWND_HANDLERS[hwnd] = _wndproc
 
         hicon = self._load_icon()
         nid = NOTIFYICONDATAW()
@@ -3975,6 +4015,8 @@ class WinTrayHost:
             sh.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(nid))
             if hicon:
                 u.DestroyIcon(hicon)
+            with _NATIVE_WNDPROC_LOCK:
+                _NATIVE_HWND_HANDLERS.pop(hwnd, None)
 
 
 class EscapeKillHook:
@@ -4876,12 +4918,7 @@ class WinOverlayHost:
                 pass
             return int(u.DefWindowProcW(hwnd, msg, wparam, lparam))
 
-        self._wndproc_ref = WNDPROC(_wndproc)
-        wc = WNDCLASSW()
-        wc.lpfnWndProc = self._wndproc_ref
-        wc.hInstance = hinst
-        wc.lpszClassName = OVERLAY_CLASS_NAME
-        u.RegisterClassW(ctypes.byref(wc))
+        self._wndproc_ref = _ensure_native_window_class(u, hinst, OVERLAY_CLASS_NAME)
 
         self._vrect = get_virtual_screen()
         vx, vy, vw, vh = self._vrect
@@ -4906,6 +4943,8 @@ class WinOverlayHost:
         if not hwnd:
             ready.put((0, f"Failed to create overlay window (Win32 error {ctypes.get_last_error()})"))
             return
+        with _NATIVE_WNDPROC_LOCK:
+            _NATIVE_HWND_HANDLERS[hwnd] = _wndproc
 
         u.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)
         u.SetTimer(hwnd, self._TIMER_EXPIRE, 250, None)
@@ -4922,6 +4961,8 @@ class WinOverlayHost:
         finally:
             u.KillTimer(hwnd, self._TIMER_EXPIRE)
             self._visible = False
+            with _NATIVE_WNDPROC_LOCK:
+                _NATIVE_HWND_HANDLERS.pop(hwnd, None)
 
 
 __all__ = [

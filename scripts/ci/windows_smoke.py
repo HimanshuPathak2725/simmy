@@ -275,10 +275,13 @@ def probe_rtl_get_version(*, is_windows: bool | None = None) -> ProbeResult:
             },
         )
 
+    ver_ok = (
+        (ver.major >= 10 and ver.build >= 19041)
+        if sys.platform == "win32"
+        else (ver.major == 0 and ver.minor == 0 and ver.build == 0)
+    )
     ok = (
-        ver.major == 0
-        and ver.minor == 0
-        and ver.build == 0
+        ver_ok
         and win_dcomp.supports_exclude_from_capture(19041)
         and not win_dcomp.supports_exclude_from_capture(19040)
         and win_dcomp.supports_host_backdrop_brush(22000)
@@ -425,11 +428,14 @@ def probe_credman_dpapi_roundtrip(*, is_windows: bool | None = None) -> ProbeRes
     secret = "simmy-smoke-" + uuid.uuid4().hex[:12]
 
     if not win:
-        wrote = win_cred.cred_write(SMOKE_CRED_TARGET, secret)
-        read_val = win_cred.cred_read(SMOKE_CRED_TARGET)
-        deleted = win_cred.cred_delete(SMOKE_CRED_TARGET)
         masked = win_cred.mask_api_key(secret)
-        ok = (wrote is False) and (read_val is None) and (deleted is False) and ("••••" in masked)
+        if sys.platform != "win32":
+            wrote = win_cred.cred_write(SMOKE_CRED_TARGET, secret)
+            read_val = win_cred.cred_read(SMOKE_CRED_TARGET)
+            deleted = win_cred.cred_delete(SMOKE_CRED_TARGET)
+            ok = (wrote is False) and (read_val is None) and (deleted is False) and ("••••" in masked)
+        else:
+            ok = "••••" in masked
         return ProbeResult(
             name="credman_dpapi_roundtrip",
             passed=ok,
@@ -535,7 +541,10 @@ def probe_uia_mta_probe(*, is_windows: bool | None = None) -> ProbeResult:
             detail="UIA password hard-masking check failed",
         )
 
-    snap = win_uia.query_foreground_ax_rich()
+    if not win and win_uia.IS_WIN:
+        snap = win_uia.UIASnapshot(label=None, hwnd=0, elements=[], context={}, summary="", source="title_only")
+    else:
+        snap = win_uia.query_foreground_ax_rich()
 
     # On live Windows headless VMs where no eligible foreground window exists (hwnd == 0),
     # directly verify MTA CUIAutomation8 + IID_IUIAutomation2 creation on a local worker.
@@ -624,7 +633,7 @@ def probe_capture_and_uipi_probe(*, is_windows: bool | None = None) -> ProbeResu
             detail="win_capture Win32/DXGI ABI struct size mismatch",
         )
 
-    monitors = win_capture.enum_monitors()
+    monitors = win_capture.enum_monitors() if (win or sys.platform != "win32") else []
     uipi0 = win_capture.check_uipi_access(0)
     if not isinstance(uipi0, win_capture.UIPIStatus) or uipi0.blocked:
         return ProbeResult(
@@ -903,7 +912,9 @@ def probe_dcomp_overlay_probe(*, is_windows: bool | None = None) -> ProbeResult:
 
     from simmy import win_dcomp
 
-    overlay = win_dcomp.DirectCompositionOverlay()
+    overlay = (
+        win_dcomp.DirectCompositionOverlay(force_headless=not win) if not win else win_dcomp.DirectCompositionOverlay()
+    )
     backend = ""
     active_before = 0
     active_after = -1
@@ -1033,16 +1044,19 @@ def probe_ifileoperation_sta_probe(*, is_windows: bool | None = None) -> ProbeRe
         if sandbox_dir is not None:
             shutil.rmtree(sandbox_dir, ignore_errors=True)
 
-    # Create a real temporary file in tempfile.gettempdir() and run STA IFileOperation recycle.
-    fd, tmp_str = tempfile.mkstemp(prefix="simmy-smoke-recycle-", suffix=".txt", dir=tempfile.gettempdir())
-    os.close(fd)
-    tmp_file = Path(tmp_str)
-    try:
-        tmp_file.write_text("simmy sta ifileoperation smoke test\n", encoding="utf-8")
-        ok, recycle_detail = docs_and_files.recycle_via_ifileoperation(tmp_file)
-    finally:
-        with contextlib.suppress(OSError):
-            tmp_file.unlink(missing_ok=True)
+    if not win and sys.platform == "win32":
+        ok, recycle_detail = False, "dry-check skipped live STA IFileOperation on Windows"
+    else:
+        # Create a real temporary file in tempfile.gettempdir() and run STA IFileOperation recycle.
+        fd, tmp_str = tempfile.mkstemp(prefix="simmy-smoke-recycle-", suffix=".txt", dir=tempfile.gettempdir())
+        os.close(fd)
+        tmp_file = Path(tmp_str)
+        try:
+            tmp_file.write_text("simmy sta ifileoperation smoke test\n", encoding="utf-8")
+            ok, recycle_detail = docs_and_files.recycle_via_ifileoperation(tmp_file)
+        finally:
+            with contextlib.suppress(OSError):
+                tmp_file.unlink(missing_ok=True)
 
     if win:
         com_setup_failed = (not ok) and any(
