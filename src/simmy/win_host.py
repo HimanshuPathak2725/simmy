@@ -4473,8 +4473,17 @@ class SimmyHost:
         w = max(44, min(1920, int(width)))
         h = max(44, min(1080, int(height)))
         if self.ui_host is not None and hasattr(self.ui_host, "resize"):
+            scale = 1.0
+            if sys.platform == "win32":
+                if self.ui_hwnd and self.native is not None and hasattr(self.native, "_window_dpi_scale"):
+                    with contextlib.suppress(Exception):
+                        scale = max(1.0, float(self.native._window_dpi_scale(self.ui_hwnd)))
+                elif len(self._display) >= 5:
+                    scale = max(1.0, float(self._display[4]))
+            phys_w = max(44, min(3840, round(w * scale)))
+            phys_h = max(44, min(2160, round(h * scale)))
             with contextlib.suppress(Exception):
-                self.ui_host.resize(w, h)
+                self.ui_host.resize(phys_w, phys_h)
             return
         if not self.ui_hwnd or self.native is None or not hasattr(self.native, "resize_window"):
             return
@@ -4785,8 +4794,11 @@ class SimmyHost:
 
     def _start_native_ui_host(self) -> Any:
         """Start zero-port native WebView2GlassHost, degrading automatically to Win32PillFallback."""
-        init_w = 600 if self.panel in ("", "compact") else 640
-        init_h = {"onboarding": 500, "palette": 346, "settings": 520, "chat": 400}.get(self.panel, 58)
+        init_w_logical = 600 if self.panel in ("", "compact") else 640
+        init_h_logical = {"onboarding": 500, "palette": 346, "settings": 520, "chat": 400}.get(self.panel, 58)
+        dpi_scale = max(1.0, float(self._display[4])) if (sys.platform == "win32" and len(self._display) >= 5) else 1.0
+        init_w = round(init_w_logical * dpi_scale)
+        init_h = round(init_h_logical * dpi_scale)
         saved_pos = self._saved_window_pos_clamped(init_w, init_h)
         if is_webview2_runtime_installed() and find_webview2_loader() is not None:
             try:

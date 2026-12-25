@@ -1892,7 +1892,7 @@ class Win32PillFallback:
         on_window_moved: Callable[[int, int], None] | None = None,
         on_close: Callable[[], None] | None = None,
     ) -> None:
-        self.width = max(120, int(width))
+        self.width = max(44, int(width))
         self.height = max(36, int(height))
         self.position: tuple[int, int] = (48 if x is None else int(x), 48 if y is None else int(y))
         self.exclude_capture: bool = bool(exclude_capture)
@@ -2048,7 +2048,7 @@ class Win32PillFallback:
                 user32.ShowWindow(hwnd, SW_HIDE)
 
     def resize(self, width: int, height: int) -> None:
-        w = max(120, int(width))
+        w = max(44, int(width))
         h = max(36, int(height))
         with self._lock:
             self.width = w
@@ -2314,7 +2314,7 @@ class WebView2GlassHost:
         self.on_fallback = on_fallback
         self.on_close = on_close
 
-        self.width = max(120, int(width))
+        self.width = max(44, int(width))
         self.height = max(36, int(height))
         self.corner_radius = max(0.0, float(corner_radius))
         self.position: tuple[int, int] = (48 if x is None else int(x), 48 if y is None else int(y))
@@ -2509,7 +2509,7 @@ class WebView2GlassHost:
         self._post_to_sta(self._sta_hide)
 
     def resize(self, width: int, height: int) -> None:
-        w = max(120, int(width))
+        w = max(44, int(width))
         h = max(36, int(height))
         with self._lock:
             self.width = w

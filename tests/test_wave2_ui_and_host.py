@@ -1422,3 +1422,41 @@ def test_vfs_read_redacts_secrets_write_fsyncs_junction_rejected_and_server_star
         assert srv_host._app is None
 
     asyncio.run(run())
+
+
+def test_webview2_allows_56px_living_dot_and_scales_for_high_dpi_windows(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Layman/Tester regression: 56x56 Living Dot is never stretched to 120px and 150% DPI laptops don't clip."""
+    from simmy.win_webview2 import WebView2GlassHost
+
+    # 1. WebView2GlassHost permits 56x56 Floating Luminous Dot without clamping width to 120px
+    wv = WebView2GlassHost(tmp_path / "glass.html", width=56, height=56, runtime_checker=lambda: False)
+    assert (wv.width, wv.height) == (56, 56)
+    wv.resize(56, 56)
+    assert (wv.width, wv.height) == (56, 56)
+
+    # 2. On a 150% DPI Windows 11 laptop, logical CSS sizes from simmy_glass.html scale cleanly to physical px
+    seen_sizes: list[tuple[int, int]] = []
+
+    class FakeUIHost:
+        def resize(self, w: int, h: int) -> None:
+            seen_sizes.append((w, h))
+
+    class FakeNative150:
+        def _window_dpi_scale(self, _hwnd: int) -> float:
+            return 1.5
+
+    host = SimmyHost(
+        settings=dict(DEFAULT_SETTINGS),
+        settings_file=tmp_path / "settings.json",
+        native_mod=FakeNative150(),
+    )
+    host.ui_host = FakeUIHost()
+    host.ui_hwnd = 12345
+    monkeypatch.setattr("simmy.win_host.sys.platform", "win32")
+
+    host._resize_ui_window(56, 56)
+    host._resize_ui_window(600, 500)
+    assert seen_sizes == [(84, 84), (900, 750)]
