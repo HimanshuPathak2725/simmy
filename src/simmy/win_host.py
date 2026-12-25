@@ -1,22 +1,23 @@
-"""Simmy 100% Smart-App-Control-proof signed Windows launcher & UI bridge.
+"""Simmy 100% Smart-App-Control-proof signed Windows launcher & zero-port UI host.
 
 Runs strictly under PSF-signed ``pythonw.exe -I -B -m simmy.win_host`` and
-renders Simmy's Liquid-Glass floating UI inside Microsoft-signed Edge (or
-Google-signed Chrome) in ``--app`` mode, connected over loopback
-``http://127.0.0.1:<port>/ui`` and ``ws://127.0.0.1:<port>/ui/ws``.
+renders Simmy's Liquid-Glass floating Living Dot/Pill UI via Microsoft-signed
+``WebView2Loader.dll`` (``ICoreWebView2CompositionController`` + Win11
+``HostBackdropBrush``) with automatic ``Win32PillFallback`` — opening zero
+TCP ports in default desktop mode.
 
-Architecture (zero unsigned executables, zero extra child brain processes):
+Architecture (zero unsigned executables, zero loopback brain port):
   1. Single-instance mutex (``SingleInstanceGuard``) wakes an existing Simmy.
-  2. In-process Gemini-only Starlette brain on ``127.0.0.1:<port>`` (uvicorn).
-  3. Zero-copy in-process Protocol v1 transport (`InProcessTransport`) to
-     `Hub.websocket` (no self-loopback TCP socket), wiring ``WinScreenCapture``,
-     ``WinInputDriver``, ``query_foreground_ax``, ``MicRecorder`` +
-     ``SpeakerPlayer`` (adaptive Echo Guard + barge-in), ``WinOverlayHost``
-     (with floating Simmy Bot cursor companion), ``WinTrayHost`` + global
-     ``Ctrl+Shift+Space``, and ``EscapeKillHook``.
-  4. Loopback WebSocket bridge ``/ui/ws`` streaming compact state, transcripts,
-     action status, confirmation prompts, rate-limit cooldowns, and logs to
-     ``src/simmy/ui/simmy_glass.html``.
+  2. Zero-copy ``InProcessTransport`` (``asyncio.Queue``) pairing directly with
+     ``Hub.websocket`` (Protocol v1) + Dual-Track Gemini Brain (silent typed
+     Track A vs voice Track B).
+  3. Native Windows engines: ``win_uia`` (MTA batched ``CUIAutomation8``),
+     ``win_capture`` (multi-monitor dual-GPU failover + UIPI), ``win_dcomp``
+     (144 FPS DirectComposition mood-morph Ghost Cursor), ``win_audio``
+     (``CLSID_CWMAudioAEC`` + active-only ``PhysicalTakeoverHook``), and
+     ``win_cua`` (4-rung background-first execution).
+  4. Optional ``--server`` / ``--edge-fallback`` ASGI mode (``simmy[server]``)
+     for headless HTTP/WebSocket control and browser tests.
 """
 
 from __future__ import annotations
@@ -2213,7 +2214,9 @@ class SimmyHost:
             await self.broadcast_ui({"type": "toast", "ok": False, "message": "Refused: no external target window."})
             return False
 
-        if sys.platform == "win32":
+        if sys.platform == "win32" and (
+            self.native is None or str(getattr(self.native, "__name__", "")).endswith("win_native")
+        ):
             user32 = _get_win_user32()
             if user32 is not None and not bool(user32.IsWindow(target_hwnd)):
                 await self.broadcast_ui(
@@ -4983,9 +4986,6 @@ class SimmyHost:
             install_faulthandler()
         load_gemini_api_key()
 
-        if not self._init_native_subsystems():
-            return 0
-
         server: Any = None
         server_task: asyncio.Task[Any] | None = None
         use_http = bool(self.server_mode or self.edge_fallback)
@@ -5007,6 +5007,12 @@ class SimmyHost:
                 use_http = False
                 uvicorn_mod = None
                 asgi_app = None
+
+        if self.stop_event.is_set():
+            return 0
+
+        if not self._init_native_subsystems():
+            return 0
 
         if use_http and uvicorn_mod is not None and asgi_app is not None:
             chosen_port = _pick_available_port(self.port)

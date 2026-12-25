@@ -1347,7 +1347,8 @@ class LiveAgent:
             find_fn = getattr(win_uia, "find_elements", None)
             if callable(find_fn):
                 hwnd = int(getattr(self.s, "target_hwnd", 0) or getattr(self.s, "foreground_hwnd", 0) or 0)
-                if hwnd == 0 and sys.platform == "win32":
+                has_custom_ax = "ax_query" in getattr(self.s, "__dict__", {})
+                if hwnd == 0 and sys.platform == "win32" and not has_custom_ax:
                     resolve_hwnd = getattr(win_uia, "resolve_foreground_hwnd", None)
                     if callable(resolve_hwnd):
                         hwnd = int(await asyncio.to_thread(resolve_hwnd) or 0)

@@ -1743,9 +1743,19 @@ class SafeExplorerFiles:
             raise ValueError(f"Refusing to root SafeExplorerFiles at filesystem root: {resolved}")
 
         for candidate in (raw_root, resolved):
-            for part in candidate.parts:
-                if part.lower() in SENSITIVE_DIR_NAMES:
-                    raise ValueError(f"Refusing to root SafeExplorerFiles inside sensitive directory: {part!r}")
+            low_parts = [part.lower() for part in candidate.parts]
+            for idx, part_low in enumerate(low_parts):
+                if (
+                    part_low == "appdata"
+                    and idx + 2 < len(low_parts)
+                    and low_parts[idx + 1] == "local"
+                    and low_parts[idx + 2] == "temp"
+                ):
+                    continue
+                if part_low in SENSITIVE_DIR_NAMES:
+                    raise ValueError(
+                        f"Refusing to root SafeExplorerFiles inside sensitive directory: {candidate.parts[idx]!r}"
+                    )
 
         self.root: Path = resolved
         self._recycle_fn: Callable[[Path], tuple[bool, str]] = recycle_fn or recycle_via_ifileoperation

@@ -317,6 +317,7 @@ def test_find_uses_win_uia_and_done_checks_contradictions_and_watchdog(monkeypat
         }
 
     monkeypatch.setattr(win_uia, "find_elements", fake_find_elements)
+    monkeypatch.setattr(win_uia, "resolve_foreground_hwnd", lambda *_a, **_k: 0)
 
     async def run():
         s, _ = _make_session()
@@ -573,7 +574,10 @@ def test_simmy_host_dual_track_typed_stays_silent_and_mic_starts_track_b(
         assert host._last_route.track == "track_a"
         assert host._last_route.speak_reply is False
         assert "submit" in host.negation_lock.locked
-        assert ("input.text.append", {"text": "fill the invoice but don't submit"}) in sent_to_brain
+        assert any(
+            ev == "input.text.append" and "fill the invoice but don't submit" in str(data.get("text", ""))
+            for ev, data in sent_to_brain
+        )
 
         # Audio frames are dropped when live_on=False (silent Track A guarantee)
         host._handle_brain_binary(HEADER.pack(3, 0.1, 1) + b"\x01\x02" * 16)

@@ -1415,6 +1415,7 @@ def test_vfs_read_redacts_secrets_write_fsyncs_junction_rejected_and_server_star
             settings_file=tmp_path / "srv_settings.json",
             server_mode=True,
         )
+        srv_host._init_native_subsystems = lambda: True  # type: ignore[method-assign]
         srv_host.stop_event.set()
         rc = await srv_host.run()
         assert rc == 0

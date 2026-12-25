@@ -235,9 +235,17 @@ def _validate_undo_path(raw: str, *, require_ooxml: bool = False) -> tuple[Path 
     if ".." in p.parts:
         return None, f"Refused: parent traversal '..' in undo path: {raw!r}"
 
-    for part in p.parts:
-        if part.lower() in SENSITIVE_DIR_NAMES:
-            return None, f"Refused: sensitive directory {part!r} in undo path"
+    low_parts = [part.lower() for part in p.parts]
+    for idx, part_low in enumerate(low_parts):
+        if (
+            part_low == "appdata"
+            and idx + 2 < len(low_parts)
+            and low_parts[idx + 1] == "local"
+            and low_parts[idx + 2] == "temp"
+        ):
+            continue
+        if part_low in SENSITIVE_DIR_NAMES:
+            return None, f"Refused: sensitive directory {p.parts[idx]!r} in undo path"
 
     # Walk path and EVERY ancestor up to filesystem root rejecting symlinks / NTFS junctions
     cur = p

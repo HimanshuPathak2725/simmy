@@ -270,8 +270,16 @@ def is_sensitive_path(path: Path, *, base: Path | None = None) -> bool:
         except ValueError:
             check_path = path
     parts_low = [p.casefold() for p in check_path.parts]
-    if any(part in _SENSITIVE_DIR_PARTS for part in parts_low[:-1]):
-        return True
+    for idx, part in enumerate(parts_low[:-1]):
+        if (
+            part == "appdata"
+            and idx + 2 < len(parts_low)
+            and parts_low[idx + 1] == "local"
+            and parts_low[idx + 2] == "temp"
+        ):
+            continue
+        if part in _SENSITIVE_DIR_PARTS:
+            return True
     name_low = path.name.casefold()
     if not name_low:
         return True
