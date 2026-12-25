@@ -1,15 +1,10 @@
 """Decider registry.
 
 Specs:
-  local                          offline heuristics (default, no network)
-  openai:gpt-6-luna              OpenAI Decisions API
-  gemini-decision[:<model>]      Google Gemini Decisions API
-  structured:<provider spec>     JSON answers from any provider, e.g.
-                                 structured:openrouter:google/gemini-2.5-flash
-  jev[:<model>]                  TypeSafe Jev (optional)
-  jev:openrouter:<model>         Jev through OpenRouter's Decisions API,
-                                 e.g. jev:openrouter:typesafe/jev-1.14
-  nemotron[:<model>]             Text-only Nemotron Decisions on a local server
+  local       offline deterministic heuristics (default, no network)
+  heuristic   alias for local
+  none        alias for local
+  fake        scripted decider for tests
 """
 
 from __future__ import annotations
@@ -20,26 +15,16 @@ from ..config import Config, split_spec
 from ..providers import instantiate
 from .base import Answer, Decider, Question
 
-__all__ = ["get_decider", "Answer", "Decider", "Question", "DECIDERS"]
+__all__ = ["get_decider", "Answer", "Decider", "Question", "DECIDERS", "LOCAL_ONLY_DECIDERS"]
 
 DECIDERS: dict[str, str] = {
     "local": "local",
     "heuristic": "local",
     "none": "local",
     "fake": "fake",
-    "openai": "openai_decisions",
-    "openai-decisions": "openai_decisions",
-    "decisions": "openai_decisions",
-    "gemini-decision": "gemini_decisions",
-    "gemini": "gemini_decisions",
-    "structured": "structured",
-    "jev": "jev",
-    "typesafe": "jev",
-    "nemotron": "nemotron",
 }
 
-
-LOCAL_ONLY_DECIDERS: frozenset[str] = frozenset({"local", "heuristic", "none", "fake"})
+LOCAL_ONLY_DECIDERS: frozenset[str] = frozenset(DECIDERS)
 
 
 def get_decider(spec: str, config: Config | None = None) -> Decider:
@@ -47,10 +32,9 @@ def get_decider(spec: str, config: Config | None = None) -> Decider:
     kind, rest = split_spec(spec)
     mod_name = DECIDERS.get(kind)
     if mod_name is None:
-        raise ValueError(f"unknown decider {kind!r}; known: {', '.join(sorted(DECIDERS))}")
-    if getattr(config, "gemini_only", False) and kind not in LOCAL_ONLY_DECIDERS:
         raise ValueError(
-            f"Simmy uses deterministic local safety checks (decider=local) only; decider {kind!r} is disabled."
+            f"Simmy uses deterministic local safety checks (decider=local) only; "
+            f"decider {kind!r} is disabled (known: {', '.join(sorted(DECIDERS))})."
         )
     try:
         module = importlib.import_module(f"{__name__}.{mod_name}")

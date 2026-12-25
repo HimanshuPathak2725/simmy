@@ -1,7 +1,7 @@
 """100% PSF-signed pure-Python native Windows engine for Simmy.
 
 Runs with ZERO unsigned `.exe` binaries (100% Windows 11 Smart App Control
-Enforce-mode compatible) using only Python stdlib `ctypes` + `mss` + `Pillow`.
+Enforce-mode compatible) using only Python stdlib `ctypes` + `mss` + `win_wic`.
 
 Imports cleanly on non-Windows platforms so cross-platform unit tests never fail.
 
@@ -27,7 +27,6 @@ import array
 import collections
 import ctypes
 import inspect
-import io
 import math
 import os
 import queue
@@ -831,66 +830,111 @@ def get_primary_display() -> dict[str, Any]:
 
 
 # ===========================================================================
-# 2. WinScreenCapture (Zero-yellow-border fast capture via mss + Pillow)
+# 2. WinScreenCapture (Multi-monitor dual-GPU capture + DisplayFrameFence)
 # ===========================================================================
 
 
 class WinScreenCapture:
-    """Fast primary-display capture via `mss` + `Pillow` with zero yellow WGC border.
+    """Multi-monitor dual-GPU screen capture with failover, optional cursor baking,
+    and ``DisplayFrameFence`` freshness tracking (zero yellow WGC border).
 
-    Uses a thread-local `mss` instance so cross-thread calls never corrupt Win32 GDI DCs.
+    Preserves the backwards-compatible ``grab(max_width=1280, quality=82)``
+    return tuple ``(jpeg_bytes, width, height, (left, top, phys_w, phys_h))``.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, monitor_index: int = 0, bake_cursor: bool = False) -> None:
+        from .win_capture import DisplayFrameFence, MultiMonitorCapturer
+
         self._tls = threading.local()
+        self.monitor_index = int(monitor_index)
+        self.bake_cursor = bool(bake_cursor)
+        self.capturer = MultiMonitorCapturer(tls=self._tls)
+        self.fence = DisplayFrameFence()
+        self.last_backend: str = ""
 
     def _get_sct(self) -> Any:
-        sct = getattr(self._tls, "sct", None)
-        if sct is None:
-            import mss  # type: ignore[import-untyped]
+        return self.capturer._get_sct()
 
-            sct = mss.mss()
-            self._tls.sct = sct
-        return sct
+    def grab(
+        self,
+        max_width: int = 1280,
+        quality: int = 82,
+        *,
+        monitor_index: int | None = None,
+        bake_cursor: bool | None = None,
+    ) -> tuple[bytes, int, int, tuple[int, int, int, int]]:
+        """Capture monitor display, optionally bake cursor, scale to ``max_width``, encode JPEG.
 
-    def grab(self, max_width: int = 1280, quality: int = 82) -> tuple[bytes, int, int, tuple[int, int, int, int]]:
-        """Capture primary display, scale to `max_width`, encode JPEG.
-
-        Returns `(jpeg_bytes, width, height, (left, top, phys_w, phys_h))`.
+        Returns ``(jpeg_bytes, width, height, (left, top, phys_w, phys_h))``.
         """
-        from PIL import Image
+        from .win_capture import composite_cursor, get_cursor_tip_position
 
         init_dpi()
-        sct = self._get_sct()
-        mon = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
-        left = int(mon["left"])
-        top = int(mon["top"])
-        phys_w = max(1, int(mon["width"]))
-        phys_h = max(1, int(mon["height"]))
+        mon_idx = self.monitor_index if monitor_index is None else int(monitor_index)
+        do_cursor = self.bake_cursor if bake_cursor is None else bool(bake_cursor)
 
-        shot = sct.grab(mon)
-        img = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
+        res = self.capturer.capture_monitor(mon_idx)
+        img = res.image
+        left, top, phys_w, phys_h = res.rect
+        out_w, out_h = int(img.width), int(img.height)
 
-        if max_width > 0 and img.width > max_width:
-            scale = max_width / float(img.width)
-            new_w = int(max_width)
-            new_h = max(1, round(img.height * scale))
-            resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS", 1)
-            img = img.resize((new_w, new_h), resample)
+        if max_width > 0 and out_w > max_width:
+            scale = max_width / float(out_w)
+            out_w = int(max_width)
+            out_h = max(1, round(out_h * scale))
+            img = img.resize((out_w, out_h))
 
-        buf = io.BytesIO()
+        if do_cursor:
+            cur = get_cursor_tip_position()
+            if cur is not None and cur[2]:
+                img = composite_cursor(
+                    img,
+                    cur[0],
+                    cur[1],
+                    origin_x=left,
+                    origin_y=top,
+                    scale_x=out_w / float(max(1, phys_w)),
+                    scale_y=out_h / float(max(1, phys_h)),
+                )
+
         q = max(1, min(95, int(quality)))
-        img.save(buf, format="JPEG", quality=q)
-        return buf.getvalue(), img.width, img.height, (left, top, phys_w, phys_h)
+        jpeg = img.to_jpeg(quality=q)
+        self.last_backend = res.backend
+
+        fg = 0
+        if IS_WIN:
+            try:
+                fg = foreground_hwnd()
+            except Exception:
+                fg = 0
+        self.fence.record((left, top, phys_w, phys_h), hwnd=fg, title="", jpeg_bytes=jpeg, backend=res.backend)
+        return jpeg, out_w, out_h, (left, top, phys_w, phys_h)
+
+    def is_frame_stale(
+        self,
+        *,
+        max_age_s: float = 2.0,
+        current_hwnd: int | None = None,
+        current_rect: tuple[int, int, int, int] | None = None,
+        now: float | None = None,
+    ) -> tuple[bool, str]:
+        """Return ``(True, reason)`` if the last captured frame is missing, expired, or shifted."""
+        return self.fence.is_stale(
+            max_age_s=max_age_s,
+            current_hwnd=current_hwnd,
+            current_rect=current_rect,
+            now=now,
+        )
 
     def close(self) -> None:
-        sct = getattr(self._tls, "sct", None)
-        if sct is not None:
-            try:
-                sct.close()
-            except Exception:
-                pass
-            self._tls.sct = None
+        self.capturer.close()
+
+
+def check_target_uipi(hwnd: int) -> Any:
+    """Pre-check Windows UIPI integrity/uiAccess access for target ``hwnd``."""
+    from .win_capture import check_uipi_access
+
+    return check_uipi_access(hwnd)
 
 
 # ===========================================================================
@@ -1018,6 +1062,9 @@ MODIFIER_CANONICAL: frozenset[str] = frozenset(
 
 MEDIA_VKS: dict[str, int] = {
     "play_pause": 0xB3,
+    "toggle": 0xB3,
+    "play": 0xB3,
+    "pause": 0xB3,
     "next": 0xB0,
     "prev": 0xB1,
     "vol_up": 0xAF,
@@ -1853,9 +1900,9 @@ class WinInputDriver:
         if pid > 0:
             self._exclude_pids.add(int(pid))
 
-    @property
     def held_items(self) -> list[str]:
-        return list(self._held_keys) + [f"mouse:{b}" for b in self._held_buttons]
+        with self._lock:
+            return list(self._held_keys) + [f"mouse:{b}" for b in self._held_buttons]
 
     # --- Low-level SendInput helpers ---
 
@@ -1907,6 +1954,8 @@ class WinInputDriver:
             return 0.72
         if s == "careful":
             return 1.35
+        if s in ("slow", "deliberate"):
+            return 1.50
         return 1.0
 
     # --- Held-key management ---
@@ -2472,17 +2521,10 @@ class WinInputDriver:
 # ===========================================================================
 
 
-def query_foreground_ax(
-    frame_w: int = 1280,
-    frame_h: int = 720,
-    display_rect: tuple[int, int, int, int] | None = None,
+def _fallback_query_foreground_window(
     exclude_pids: set[int] | None = None,
 ) -> tuple[str | None, list[dict[str, Any]]]:
-    """Identify the active user window (skipping Simmy's own windows) quickly (< 250 ms).
-
-    Returns `("proc — Window Title", elements)`.
-    """
-    _ = (frame_w, frame_h, display_rect)
+    """Fallback active-window title scan used only if ``win_uia`` raises unexpectedly."""
     if not IS_WIN:
         return None, []
     try:
@@ -2520,6 +2562,30 @@ def query_foreground_ax(
         return None, []
     except Exception:
         return None, []
+
+
+def query_foreground_ax(
+    frame_w: int = 1280,
+    frame_h: int = 720,
+    display_rect: tuple[int, int, int, int] | None = None,
+    exclude_pids: set[int] | None = None,
+) -> tuple[str | None, list[dict[str, Any]]]:
+    """Identify the active user window and UIA elements via ``simmy.win_uia``.
+
+    Returns ``("proc — Window Title", elements)``. Falls back cleanly to a
+    lightweight foreground window-title scan only if ``win_uia`` raises.
+    """
+    try:
+        from .win_uia import query_foreground_ax as _uia_query_foreground_ax
+
+        return _uia_query_foreground_ax(
+            frame_w=frame_w,
+            frame_h=frame_h,
+            display_rect=display_rect,
+            exclude_pids=exclude_pids,
+        )
+    except Exception:
+        return _fallback_query_foreground_window(exclude_pids=exclude_pids)
 
 
 # ===========================================================================
@@ -3533,23 +3599,22 @@ def parse_hotkey(spec: str) -> tuple[int, int, str]:
 
 
 def _create_fallback_simmy_hicon() -> int:
-    """Synthesize a crisp 32x32 monochrome obsidian Simmy HICON via Pillow + GDI."""
+    """Synthesize a crisp 32x32 monochrome obsidian Simmy HICON via win_wic + GDI."""
     if not IS_WIN:
         return 0
     try:
-        from PIL import Image, ImageDraw
+        from .win_wic import RawImage
 
         size = 32
-        img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(img)
-        draw.rounded_rectangle(
-            [1, 1, size - 2, size - 2], radius=9, fill=(16, 16, 18, 255), outline=(245, 245, 247, 235), width=2
-        )
+        img = RawImage.new("RGBA", (size, size), (0, 0, 0, 0))
+        img.fill_rect(2, 2, size - 3, size - 3, (16, 16, 18, 255))
+        img.draw_rect(1, 1, size - 2, size - 2, (245, 245, 247, 235), width=2, radius=9)
         # Eyes + smile
-        draw.rounded_rectangle([9, 10, 13, 18], radius=2, fill=(248, 248, 250, 255))
-        draw.rounded_rectangle([19, 10, 23, 18], radius=2, fill=(248, 248, 250, 255))
-        draw.line([(12, 22), (16, 24), (20, 22)], fill=(248, 248, 250, 240), width=2)
-        bgra = img.convert("RGBa").tobytes("raw", "BGRa")
+        img.fill_rect(9, 10, 13, 18, (248, 248, 250, 255))
+        img.fill_rect(19, 10, 23, 18, (248, 248, 250, 255))
+        img.draw_line(12, 22, 16, 24, (248, 248, 250, 240), width=2)
+        img.draw_line(16, 24, 20, 22, (248, 248, 250, 240), width=2)
+        bgra = img.to_premultiplied_bgra()
 
         api = _api()
         bi = BITMAPINFO()
@@ -3580,10 +3645,55 @@ def _create_fallback_simmy_hicon() -> int:
         return 0
 
 
+_NATIVE_WM_NCDESTROY = 0x0082
+_NATIVE_WNDPROC_LOCK = threading.Lock()
+_NATIVE_HWND_HANDLERS: dict[int, Callable[[int, int, int, int], int]] = {}
+_NATIVE_REGISTERED_CLASSES: set[str] = set()
+_NATIVE_IMMORTAL_WNDPROC: Any = None
+
+
+def _ensure_native_window_class(u: Any, hinst: Any, cls_name: str) -> Any:
+    """Register ``cls_name`` once with a process-immortal WNDPROC dispatcher."""
+    global _NATIVE_IMMORTAL_WNDPROC
+    with _NATIVE_WNDPROC_LOCK:
+        if _NATIVE_IMMORTAL_WNDPROC is None:
+
+            def _dispatch(hwnd: int, msg: int, wparam: int, lparam: int) -> int:
+                hwnd_int = int(hwnd or 0)
+                with _NATIVE_WNDPROC_LOCK:
+                    fn = _NATIVE_HWND_HANDLERS.get(hwnd_int)
+                if fn is not None:
+                    try:
+                        res = int(fn(hwnd_int, msg, wparam, lparam))
+                        if msg == _NATIVE_WM_NCDESTROY:
+                            with _NATIVE_WNDPROC_LOCK:
+                                _NATIVE_HWND_HANDLERS.pop(hwnd_int, None)
+                        return res
+                    except Exception:
+                        pass
+                if msg == _NATIVE_WM_NCDESTROY:
+                    with _NATIVE_WNDPROC_LOCK:
+                        _NATIVE_HWND_HANDLERS.pop(hwnd_int, None)
+                return int(u.DefWindowProcW(hwnd, msg, wparam, lparam))
+
+            _NATIVE_IMMORTAL_WNDPROC = WNDPROC(_dispatch)
+
+        if cls_name not in _NATIVE_REGISTERED_CLASSES:
+            wc = WNDCLASSW()
+            wc.lpfnWndProc = _NATIVE_IMMORTAL_WNDPROC
+            wc.hInstance = hinst
+            wc.lpszClassName = cls_name
+            u.RegisterClassW(ctypes.byref(wc))
+            _NATIVE_REGISTERED_CLASSES.add(cls_name)
+        return _NATIVE_IMMORTAL_WNDPROC
+
+
 class WinTrayHost:
     """Native Windows system-tray icon, context menu, global hotkey & single-instance wake host."""
 
     _HOTKEY_ID = 1
+    _HOTKEY_UNDO_ID = 2
+    _HOTKEY_SELECTION_ID = 3
     _WM_TRAY_ICON = WM_APP + 1
     _WM_REBIND_HOTKEY = WM_APP + 2
     _MENU_TOGGLE = 1001
@@ -3606,6 +3716,8 @@ class WinTrayHost:
         on_stop: Callable[[], None] | None = None,
         on_quit: Callable[[], None] | None = None,
         on_hotkey: Callable[[], None] | None = None,
+        on_undo: Callable[[], None] | None = None,
+        on_selection_action: Callable[[], None] | None = None,
         auto_start: bool = True,
     ) -> None:
         self._hotkey_spec = hotkey or hotkey_spec
@@ -3620,6 +3732,8 @@ class WinTrayHost:
             "clear_overlays": on_clear_overlays,
             "stop": on_stop,
             "quit": on_quit,
+            "undo_last": on_undo,
+            "selection_action": on_selection_action,
         }
         self._hwnd = 0
         self._wake_msg = 0
@@ -3718,6 +3832,47 @@ class WinTrayHost:
             err = ctypes.get_last_error()
             self._emit("hotkey_conflict", spec=norm, reason=f"Shortcut already in use (Win32 error {err})")
 
+    def _bind_optional_hotkeys(self, hwnd: int) -> dict[int, bool]:
+        """Register optional global hotkeys (Ctrl+Alt+Z undo, Ctrl+Alt+A selection).
+
+        Silently tolerates RegisterHotKey returning False when another app owns them.
+        """
+        u = _api().user32
+        mods = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT
+        results: dict[int, bool] = {}
+        for hk_id, vk in (
+            (self._HOTKEY_UNDO_ID, ord("Z")),
+            (self._HOTKEY_SELECTION_ID, ord("A")),
+        ):
+            try:
+                u.UnregisterHotKey(hwnd, hk_id)
+                results[hk_id] = bool(u.RegisterHotKey(hwnd, hk_id, mods, vk))
+            except Exception:
+                results[hk_id] = False
+        return results
+
+    def _unbind_all_hotkeys(self, hwnd: int) -> None:
+        """Unregister primary and optional global hotkeys cleanly during teardown."""
+        u = _api().user32
+        for hk_id in (self._HOTKEY_ID, self._HOTKEY_UNDO_ID, self._HOTKEY_SELECTION_ID):
+            try:
+                u.UnregisterHotKey(hwnd, hk_id)
+            except Exception:
+                pass
+
+    def _dispatch_hotkey(self, hk_id: int) -> bool:
+        """Dispatch a WM_HOTKEY identifier to its corresponding tray event."""
+        if hk_id == self._HOTKEY_ID:
+            self._emit("toggle", prev_foreground=foreground_hwnd())
+            return True
+        if hk_id == self._HOTKEY_UNDO_ID:
+            self._emit("undo_last", prev_foreground=foreground_hwnd())
+            return True
+        if hk_id == self._HOTKEY_SELECTION_ID:
+            self._emit("selection_action", prev_foreground=foreground_hwnd())
+            return True
+        return False
+
     def _load_icon(self) -> int:
         u = _api().user32
         if self._icon_path is not None and self._icon_path.is_file():
@@ -3769,8 +3924,7 @@ class WinTrayHost:
                 if self._wake_msg and msg == self._wake_msg:
                     self._emit("wake", prev_foreground=foreground_hwnd(), force_show=True)
                     return 0
-                if msg == WM_HOTKEY and (int(wparam) & 0xFFFF) == self._HOTKEY_ID:
-                    self._emit("toggle", prev_foreground=foreground_hwnd())
+                if msg == WM_HOTKEY and self._dispatch_hotkey(int(wparam) & 0xFFFF):
                     return 0
                 if msg == self._WM_TRAY_ICON:
                     mouse_msg = int(lparam) & 0xFFFF
@@ -3801,18 +3955,14 @@ class WinTrayHost:
                     u.DestroyWindow(hwnd)
                     return 0
                 if msg == WM_DESTROY:
+                    self._unbind_all_hotkeys(hwnd)
                     u.PostQuitMessage(0)
                     return 0
             except Exception:
                 pass
             return int(u.DefWindowProcW(hwnd, msg, wparam, lparam))
 
-        self._wndproc_ref = WNDPROC(_wndproc)
-        wc = WNDCLASSW()
-        wc.lpfnWndProc = self._wndproc_ref
-        wc.hInstance = hinst
-        wc.lpszClassName = TRAY_CLASS_NAME
-        u.RegisterClassW(ctypes.byref(wc))
+        self._wndproc_ref = _ensure_native_window_class(u, hinst, TRAY_CLASS_NAME)
 
         hwnd = int(
             u.CreateWindowExW(
@@ -3834,6 +3984,8 @@ class WinTrayHost:
         if not hwnd:
             ready.put((0, f"Failed to create tray host window (Win32 error {ctypes.get_last_error()})"))
             return
+        with _NATIVE_WNDPROC_LOCK:
+            _NATIVE_HWND_HANDLERS[hwnd] = _wndproc
 
         hicon = self._load_icon()
         nid = NOTIFYICONDATAW()
@@ -3847,6 +3999,7 @@ class WinTrayHost:
         sh.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid))
 
         self._bind_hotkey(hwnd, self._hotkey_spec)
+        self._bind_optional_hotkeys(hwnd)
         ready.put((hwnd, None))
 
         msg = wintypes.MSG()
@@ -3858,10 +4011,12 @@ class WinTrayHost:
                 u.TranslateMessage(ctypes.byref(msg))
                 u.DispatchMessageW(ctypes.byref(msg))
         finally:
-            u.UnregisterHotKey(hwnd, self._HOTKEY_ID)
+            self._unbind_all_hotkeys(hwnd)
             sh.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(nid))
             if hicon:
                 u.DestroyIcon(hicon)
+            with _NATIVE_WNDPROC_LOCK:
+                _NATIVE_HWND_HANDLERS.pop(hwnd, None)
 
 
 class EscapeKillHook:
@@ -4030,7 +4185,7 @@ class _OverlayItem:
 
 
 class WinOverlayHost:
-    """Transparent, click-through, capture-excluded Win32 desktop overlay rendered via Pillow."""
+    """Transparent, click-through, capture-excluded Win32 desktop overlay rendered via win_wic."""
 
     _WM_OVERLAY_UPDATE = WM_APP + 10
     _TIMER_EXPIRE = 1
@@ -4046,7 +4201,6 @@ class WinOverlayHost:
         self._vrect: tuple[int, int, int, int] = (0, 0, 1920, 1080)
         self._thread: threading.Thread | None = None
         self._wndproc_ref: Any = None
-        self._font_cache: dict[tuple[int, bool], Any] = {}
         if auto_start and IS_WIN:
             self.start()
 
@@ -4326,71 +4480,107 @@ class WinOverlayHost:
             ax, ay = float(d.get("x") or 0.0), float(d.get("y") or 0.0)
         return rx <= ax <= rx + rw and ry <= ay <= ry + rh
 
-    # --- Pillow rendering ---
+    # --- win_wic RawImage rendering ---
 
-    def _get_font(self, size: int, bold: bool = False) -> Any:
-        key = (size, bold)
-        cached = self._font_cache.get(key)
-        if cached is not None:
-            return cached
-        from PIL import ImageFont
+    def _measure_text(self, text: str, scale: int = 2) -> tuple[int, int]:
+        if not text:
+            return (0, 8 * scale)
+        from .win_wic import RawImage
 
-        font = None
-        if IS_WIN:
-            fonts_dir = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "Fonts"
-            candidates = (
-                ("segoeuib.ttf", "seguisb.ttf", "segoeui.ttf") if bold else ("seguisb.ttf", "segoeui.ttf", "arial.ttf")
-            )
-            for fname in candidates:
-                fp = fonts_dir / fname
-                if fp.is_file():
-                    try:
-                        font = ImageFont.truetype(str(fp), size)
-                        break
-                    except OSError:
-                        continue
-        if font is None:
-            try:
-                font = ImageFont.load_default(size=size)
-            except TypeError:
-                font = ImageFont.load_default()
-        self._font_cache[key] = font
-        return font
+        scratch = RawImage.new("RGBA", (1, 1), (0, 0, 0, 0))
+        w, h = scratch.draw_text(0, 0, text, (0, 0, 0, 0), scale=scale)
+        if w <= 1 and len(text) > 0:
+            w = len(text) * 6 * scale
+            h = max(int(h), 8 * scale)
+        return (int(w), int(h))
 
-    def _draw_simmy_bot_badge(self, draw: Any, cx: float, cy: float, size: float = 24.0, working: bool = True) -> None:
+    @staticmethod
+    def _draw_polyline(
+        img: Any,
+        pts: list[tuple[float, float]],
+        color: tuple[int, int, int, int],
+        width: int,
+    ) -> None:
+        for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+            img.draw_line(int(round(ax)), int(round(ay)), int(round(bx)), int(round(by)), color, width=width)
+
+    @staticmethod
+    def _draw_ellipse(
+        img: Any,
+        x0: float,
+        y0: float,
+        x1: float,
+        y1: float,
+        color: tuple[int, int, int, int],
+        width: int,
+    ) -> None:
+        cx = (x0 + x1) * 0.5
+        cy = (y0 + y1) * 0.5
+        rx = max(1.0, abs(x1 - x0) * 0.5)
+        ry = max(1.0, abs(y1 - y0) * 0.5)
+        steps = 36
+        pts = [
+            (cx + rx * math.cos(2.0 * math.pi * i / steps), cy + ry * math.sin(2.0 * math.pi * i / steps))
+            for i in range(steps + 1)
+        ]
+        WinOverlayHost._draw_polyline(img, pts, color, width)
+
+    @staticmethod
+    def _draw_filled_triangle(
+        img: Any,
+        p0: tuple[float, float],
+        p1: tuple[float, float],
+        p2: tuple[float, float],
+        fill: tuple[int, int, int, int],
+        outline: tuple[int, int, int, int],
+    ) -> None:
+        verts = sorted([p0, p1, p2], key=lambda p: p[1])
+        y_min = int(math.floor(verts[0][1]))
+        y_max = int(math.ceil(verts[2][1]))
+        edges = [(p0, p1), (p1, p2), (p2, p0)]
+        for y in range(y_min, y_max + 1):
+            xs: list[float] = []
+            for (ax, ay), (bx, by) in edges:
+                if (ay <= y < by) or (by <= y < ay):
+                    t = (y - ay) / (by - ay)
+                    xs.append(ax + t * (bx - ax))
+            if len(xs) >= 2:
+                xs.sort()
+                img.draw_line(int(round(xs[0])), y, int(round(xs[-1])), y, fill, width=1)
+        WinOverlayHost._draw_polyline(img, [p0, p1, p2, p0], outline, width=1)
+
+    def _draw_simmy_bot_badge(self, img: Any, cx: float, cy: float, size: float = 24.0, working: bool = True) -> None:
         """Render the crisp 24x24 matte obsidian monochrome Simmy Bot cursor companion badge."""
         ox, oy, vw, vh = self._vrect
         half = size * 0.5
         margin = half + 4.0
         lx = max(margin, min(vw - margin, cx - ox))
         ly = max(margin, min(vh - margin, cy - oy))
-        x0 = lx - half
-        y0 = ly - half
-        x1 = lx + half
-        y1 = ly + half
-        cr = max(4.0, min(10.0, size * 0.30))
+        x0 = int(round(lx - half))
+        y0 = int(round(ly - half))
+        x1 = int(round(lx + half))
+        y1 = int(round(ly + half))
+        cr = int(round(max(4.0, min(10.0, size * 0.30))))
 
         # Ambient drop shadow
-        draw.rounded_rectangle([x0 - 1.5, y0 - 1.0, x1 + 1.5, y1 + 2.0], radius=cr + 1.5, fill=(0, 0, 0, 82))
+        img.fill_rect(x0 - 2, y0 - 1, x1 + 2, y1 + 2, (0, 0, 0, 82))
         # Matte obsidian squircle + crisp 1px white rim
-        draw.rounded_rectangle(
-            [x0, y0, x1, y1],
-            radius=cr,
-            fill=(16, 16, 18, 242),
-            outline=(245, 245, 247, 205),
-            width=1,
-        )
+        img.fill_rect(x0 + 1, y0 + 1, x1 - 1, y1 - 1, (16, 16, 18, 242))
+        img.draw_rect(x0, y0, x1, y1, (245, 245, 247, 205), width=1, radius=cr)
         # Pure-white minimalist geometric eyes
         eye_col = (248, 248, 250, 255)
         eye_dx = size * 0.195
         eye_y = ly - size * 0.05
         ew = size * 0.145
         eh = size * (0.21 if working else 0.26)
-        er = max(1.0, ew * 0.5)
         for sign in (-1.0, 1.0):
             ex = lx + sign * eye_dx
-            draw.rounded_rectangle(
-                [ex - ew * 0.5, eye_y - eh * 0.5, ex + ew * 0.5, eye_y + eh * 0.5], radius=er, fill=eye_col
+            img.fill_rect(
+                int(round(ex - ew * 0.5)),
+                int(round(eye_y - eh * 0.5)),
+                int(round(ex + ew * 0.5)),
+                int(round(eye_y + eh * 0.5)),
+                eye_col,
             )
 
         if working:
@@ -4398,47 +4588,71 @@ class WinOverlayHost:
             bh = size * 0.095
             by_out = eye_y - size * 0.175
             by_in = eye_y - size * 0.135
-            draw.line([(lx - eye_dx - bh, by_out), (lx - eye_dx + bh, by_in)], fill=brow_col, width=1)
-            draw.line([(lx + eye_dx - bh, by_in), (lx + eye_dx + bh, by_out)], fill=brow_col, width=1)
+            img.draw_line(
+                int(round(lx - eye_dx - bh)),
+                int(round(by_out)),
+                int(round(lx - eye_dx + bh)),
+                int(round(by_in)),
+                brow_col,
+                width=1,
+            )
+            img.draw_line(
+                int(round(lx + eye_dx - bh)),
+                int(round(by_in)),
+                int(round(lx + eye_dx + bh)),
+                int(round(by_out)),
+                brow_col,
+                width=1,
+            )
 
         # Subtle monochrome smile
         my = ly + size * 0.21
         mw = size * (0.115 if working else 0.13)
         dip = 0.8 if working else 1.0
         smile_col = (248, 248, 250, 220 if working else 235)
-        draw.line([(lx - mw, my - 0.6), (lx, my + dip), (lx + mw, my - 0.6)], fill=smile_col, width=1)
+        img.draw_line(
+            int(round(lx - mw)),
+            int(round(my - 0.6)),
+            int(round(lx)),
+            int(round(my + dip)),
+            smile_col,
+            width=1,
+        )
+        img.draw_line(
+            int(round(lx)),
+            int(round(my + dip)),
+            int(round(lx + mw)),
+            int(round(my - 0.6)),
+            smile_col,
+            width=1,
+        )
 
-    def _draw_pill(self, draw: Any, gx: float, gy: float, accent: tuple[int, int, int, int], text: str) -> None:
+    def _draw_pill(self, img: Any, gx: float, gy: float, accent: tuple[int, int, int, int], text: str) -> None:
         label = (text or "").strip()
         if not label:
             return
         ox, oy, vw, vh = self._vrect
-        font = self._get_font(14, bold=False)
-        bbox = draw.textbbox((0, 0), label, font=font)
-        tw = max(12, bbox[2] - bbox[0])
-        pw = max(56.0, min(380.0, tw + 24.0))
-        ph = 28.0
-        px = max(6.0, min(vw - pw - 6.0, gx - ox))
-        py = max(6.0, min(vh - ph - 6.0, gy - oy))
-        draw.rounded_rectangle(
-            [px, py, px + pw, py + ph],
-            radius=7.0,
-            fill=_OBSIDIAN_FILL,
-            outline=(accent[0], accent[1], accent[2], 195),
-            width=1,
-        )
-        draw.rounded_rectangle([px + 1, py + 4, px + 4.5, py + ph - 4], radius=2.0, fill=accent)
-        draw.text((px + 10, py + 5), label, fill=_MONO_WHITE, font=font)
+        tw, th = self._measure_text(label, scale=2)
+        pw = max(56.0, min(380.0, float(tw) + 24.0))
+        ph = max(28.0, float(th) + 12.0)
+        px = int(round(max(6.0, min(vw - pw - 6.0, gx - ox))))
+        py = int(round(max(6.0, min(vh - ph - 6.0, gy - oy))))
+        pw_i = int(round(pw))
+        ph_i = int(round(ph))
+        img.fill_rect(px, py, px + pw_i, py + ph_i, _OBSIDIAN_FILL)
+        img.draw_rect(px, py, px + pw_i, py + ph_i, (accent[0], accent[1], accent[2], 195), width=1, radius=7)
+        img.fill_rect(px + 1, py + 4, px + 5, py + ph_i - 4, accent)
+        img.draw_text(px + 10, py + max(4, (ph_i - th) // 2), label, _MONO_WHITE, scale=2)
 
-    def _wrap_text(self, draw: Any, text: str, font: Any, max_w: float) -> list[str]:
+    def _wrap_text(self, text: str, max_w: float, scale: int = 2) -> list[str]:
         out: list[str] = []
         for para in text.splitlines() or [""]:
             words = para.split(" ")
             cur = ""
             for w in words:
                 cand = f"{cur} {w}".strip() if cur else w
-                bbox = draw.textbbox((0, 0), cand, font=font)
-                if bbox[2] - bbox[0] <= max_w or not cur:
+                cw, _ = self._measure_text(cand, scale=scale)
+                if cw <= max_w or not cur:
                     cur = cand
                 else:
                     out.append(cur)
@@ -4448,7 +4662,7 @@ class WinOverlayHost:
 
     def _draw_card(
         self,
-        draw: Any,
+        img: Any,
         gx: float,
         gy: float,
         accent: tuple[int, int, int, int],
@@ -4458,35 +4672,28 @@ class WinOverlayHost:
         max_h: float = 280.0,
     ) -> None:
         ox, oy, vw, vh = self._vrect
-        font = self._get_font(14, bold=False)
-        lines = self._wrap_text(draw, text.strip(), font, card_w - 30.0)
+        lines = self._wrap_text(text.strip(), card_w - 30.0, scale=2)
         line_h = 20.0
         ch = max(52.0, min(max_h, len(lines) * line_h + 24.0))
-        px = max(10.0, min(vw - card_w - 10.0, gx - ox))
-        py = max(10.0, min(vh - ch - 10.0, gy - oy))
-        draw.rounded_rectangle(
-            [px, py, px + card_w, py + ch],
-            radius=10.0,
-            fill=_OBSIDIAN_FILL,
-            outline=(accent[0], accent[1], accent[2], 200),
-            width=2,
-        )
-        draw.rounded_rectangle(
-            [px + 1, py + 9, px + 5, py + ch - 9], radius=2.0, fill=(accent[0], accent[1], accent[2], 240)
-        )
-        ty = py + 11.0
+        px = int(round(max(10.0, min(vw - card_w - 10.0, gx - ox))))
+        py = int(round(max(10.0, min(vh - ch - 10.0, gy - oy))))
+        cw_i = int(round(card_w))
+        ch_i = int(round(ch))
+        img.fill_rect(px, py, px + cw_i, py + ch_i, _OBSIDIAN_FILL)
+        img.draw_rect(px, py, px + cw_i, py + ch_i, (accent[0], accent[1], accent[2], 200), width=2, radius=10)
+        img.fill_rect(px + 1, py + 9, px + 5, py + ch_i - 9, (accent[0], accent[1], accent[2], 240))
+        ty = py + 11
         max_lines = max(1, int((ch - 20.0) // line_h))
         for ln in lines[:max_lines]:
-            draw.text((px + 14, ty), ln, fill=_MONO_WHITE, font=font)
-            ty += line_h
+            img.draw_text(px + 14, ty, ln, _MONO_WHITE, scale=2)
+            ty += int(line_h)
 
     def render_image(self, items: list[_OverlayItem], vrect: tuple[int, int, int, int]) -> Any:
-        """Render current overlay items to a Pillow RGBA image spanning `vrect`."""
-        from PIL import Image, ImageDraw
+        """Render current overlay items to a win_wic RawImage RGBA buffer spanning `vrect`."""
+        from .win_wic import RawImage
 
         ox, oy, vw, vh = vrect
-        img = Image.new("RGBA", (max(1, vw), max(1, vh)), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(img, "RGBA")
+        img = RawImage.new("RGBA", (max(1, vw), max(1, vh)), (0, 0, 0, 0))
 
         for it in items:
             col = it.color
@@ -4496,34 +4703,42 @@ class WinOverlayHost:
 
             if kind == "box":
                 rx, ry, rw, rh = d["rect"]
-                x0, y0, x1, y1 = rx - ox, ry - oy, rx + rw - ox, ry + rh - oy
+                x0 = int(round(rx - ox))
+                y0 = int(round(ry - oy))
+                x1 = int(round(rx + rw - ox))
+                y1 = int(round(ry + rh - oy))
                 fill = (16, 16, 18, 28) if _is_light_rgba(col) else (col[0], col[1], col[2], 32)
-                draw.rounded_rectangle([x0, y0, x1, y1], radius=8, fill=fill, outline=_OBSIDIAN_OUTLINE, width=w + 2)
-                draw.rounded_rectangle([x0, y0, x1, y1], radius=8, outline=col, width=w)
+                img.fill_rect(x0, y0, x1, y1, fill)
+                img.draw_rect(x0, y0, x1, y1, _OBSIDIAN_OUTLINE, width=w + 2, radius=8)
+                img.draw_rect(x0, y0, x1, y1, col, width=w, radius=8)
                 if it.label:
-                    self._draw_pill(draw, rx, ry - 32, col, it.label)
+                    self._draw_pill(img, rx, ry - 32, col, it.label)
 
             elif kind == "circle":
-                cx, cy, r = d["cx"] - ox, d["cy"] - oy, d["r"]
+                cx = int(round(d["cx"] - ox))
+                cy = int(round(d["cy"] - oy))
+                r = max(1, int(round(d["r"])))
                 fill = (16, 16, 18, 26) if _is_light_rgba(col) else (col[0], col[1], col[2], 30)
-                draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=fill, outline=_OBSIDIAN_OUTLINE, width=w + 2)
-                draw.ellipse([cx - r, cy - r, cx + r, cy + r], outline=col, width=w)
+                img.draw_circle(cx, cy, r, _OBSIDIAN_OUTLINE, fill=fill, width=w + 2)
+                img.draw_circle(cx, cy, r, col, fill=None, width=w)
                 if it.label:
-                    self._draw_pill(draw, d["cx"] - r, d["cy"] - r - 32, col, it.label)
+                    self._draw_pill(img, d["cx"] - d["r"], d["cy"] - d["r"] - 32, col, it.label)
 
             elif kind == "ellipse":
                 rx, ry, rw, rh = d["rect"]
                 x0, y0, x1, y1 = rx - ox, ry - oy, rx + rw - ox, ry + rh - oy
-                draw.ellipse([x0, y0, x1, y1], outline=_OBSIDIAN_OUTLINE, width=w + 2)
-                draw.ellipse([x0, y0, x1, y1], outline=col, width=w)
+                self._draw_ellipse(img, x0, y0, x1, y1, _OBSIDIAN_OUTLINE, width=w + 2)
+                self._draw_ellipse(img, x0, y0, x1, y1, col, width=w)
                 if it.label:
-                    self._draw_pill(draw, rx, ry - 32, col, it.label)
+                    self._draw_pill(img, rx, ry - 32, col, it.label)
 
             elif kind == "line":
-                p1 = (d["x1"] - ox, d["y1"] - oy)
-                p2 = (d["x2"] - ox, d["y2"] - oy)
-                draw.line([p1, p2], fill=_OBSIDIAN_OUTLINE, width=w + 2)
-                draw.line([p1, p2], fill=col, width=w)
+                x1 = int(round(d["x1"] - ox))
+                y1 = int(round(d["y1"] - oy))
+                x2 = int(round(d["x2"] - ox))
+                y2 = int(round(d["y2"] - oy))
+                img.draw_line(x1, y1, x2, y2, _OBSIDIAN_OUTLINE, width=w + 2)
+                img.draw_line(x1, y1, x2, y2, col, width=w)
 
             elif kind == "arrow":
                 x1, y1 = d["x1"] - ox, d["y1"] - oy
@@ -4543,61 +4758,62 @@ class WinOverlayHost:
                         u = 1.0 - t
                         pts.append((u * u * x1 + 2 * u * t * cx + t * t * x2, u * u * y1 + 2 * u * t * cy + t * t * y2))
                     tx, ty = x2 - cx, y2 - cy
-                draw.line(pts, fill=_OBSIDIAN_OUTLINE, width=w + 2, joint="curve")
-                draw.line(pts, fill=col, width=w, joint="curve")
+                self._draw_polyline(img, pts, _OBSIDIAN_OUTLINE, width=w + 2)
+                self._draw_polyline(img, pts, col, width=w)
                 tlen = max(1.0, math.hypot(tx, ty))
                 ux, uy = tx / tlen, ty / tlen
                 head = max(11.0, min(22.0, w * 4.2))
                 s, c_val = math.sin(0.52), math.cos(0.52)
                 lx, ly = x2 - head * (ux * c_val - uy * s), y2 - head * (ux * s + uy * c_val)
                 rx, ry = x2 - head * (ux * c_val + uy * s), y2 - head * (-ux * s + uy * c_val)
-                draw.polygon([(x2, y2), (lx, ly), (rx, ry)], fill=col, outline=_OBSIDIAN_OUTLINE)
+                self._draw_filled_triangle(img, (x2, y2), (lx, ly), (rx, ry), col, _OBSIDIAN_OUTLINE)
                 if it.label:
-                    self._draw_pill(draw, d["x1"], d["y1"] - 30, col, it.label)
+                    self._draw_pill(img, d["x1"], d["y1"] - 30, col, it.label)
 
             elif kind == "stroke":
                 pts = [(px - ox, py - oy) for px, py in d["points"]]
                 scol = (col[0], col[1], col[2], 110) if d.get("highlighter") else col
                 if len(pts) >= 2:
-                    draw.line(pts, fill=scol, width=w, joint="curve")
+                    self._draw_polyline(img, pts, scol, width=w)
 
             elif kind == "step":
-                cx, cy = d["x"] - ox, d["y"] - oy
+                cx = int(round(d["x"] - ox))
+                cy = int(round(d["y"] - oy))
                 light = _is_light_rgba(col)
                 ring = _OBSIDIAN_FILL if light else _MONO_WHITE
                 fg = _OBSIDIAN_TEXT if light else _MONO_WHITE
-                draw.ellipse([cx - 16, cy - 16, cx + 16, cy + 16], fill=col, outline=ring, width=2)
-                font = self._get_font(15, bold=True)
+                img.draw_circle(cx, cy, 16, ring, fill=col, width=2)
                 txt = str(d["n"])
-                bb = draw.textbbox((0, 0), txt, font=font)
-                draw.text((cx - (bb[2] - bb[0]) * 0.5, cy - (bb[3] - bb[1]) * 0.5 - 1), txt, fill=fg, font=font)
+                tw, th = self._measure_text(txt, scale=2)
+                img.draw_text(int(round(cx - tw * 0.5)), int(round(cy - th * 0.5)), txt, fg, scale=2)
                 if it.label:
-                    self._draw_pill(draw, d["x"] + 22, d["y"] - 14, col, it.label)
+                    self._draw_pill(img, d["x"] + 22, d["y"] - 14, col, it.label)
 
             elif kind in ("point", "action_bot"):
-                cx, cy = d["x"] - ox, d["y"] - oy
-                draw.ellipse([cx - 18, cy - 18, cx + 18, cy + 18], fill=(16, 16, 18, 56))
-                draw.ellipse([cx - 15, cy - 15, cx + 15, cy + 15], outline=_OBSIDIAN_OUTLINE, width=4)
-                draw.ellipse([cx - 15, cy - 15, cx + 15, cy + 15], outline=col, width=2)
-                draw.ellipse([cx - 4, cy - 4, cx + 4, cy + 4], fill=col, outline=_OBSIDIAN_OUTLINE)
+                cx = int(round(d["x"] - ox))
+                cy = int(round(d["y"] - oy))
+                img.draw_circle(cx, cy, 18, (16, 16, 18, 56), fill=(16, 16, 18, 56), width=1)
+                img.draw_circle(cx, cy, 15, _OBSIDIAN_OUTLINE, fill=None, width=4)
+                img.draw_circle(cx, cy, 15, col, fill=None, width=2)
+                img.draw_circle(cx, cy, 4, _OBSIDIAN_OUTLINE, fill=col, width=1)
                 if kind == "action_bot":
-                    self._draw_simmy_bot_badge(draw, d["x"] + 22.0, d["y"] - 22.0, size=24.0, working=True)
+                    self._draw_simmy_bot_badge(img, d["x"] + 22.0, d["y"] - 22.0, size=24.0, working=True)
                     if it.label:
-                        self._draw_pill(draw, d["x"] + 40.0, d["y"] - 14.0, col, it.label)
+                        self._draw_pill(img, d["x"] + 40.0, d["y"] - 14.0, col, it.label)
                 elif it.label:
-                    self._draw_pill(draw, d["x"] + 22.0, d["y"] - 14.0, col, it.label)
+                    self._draw_pill(img, d["x"] + 22.0, d["y"] - 14.0, col, it.label)
 
             elif kind == "label":
-                self._draw_pill(draw, d["x"], d["y"], col, d["text"])
+                self._draw_pill(img, d["x"], d["y"], col, d["text"])
 
             elif kind == "card":
-                self._draw_card(draw, d["x"], d["y"], col, d["text"], card_w=320.0, max_h=280.0)
+                self._draw_card(img, d["x"], d["y"], col, d["text"], card_w=320.0, max_h=280.0)
 
             elif kind == "answer":
                 prim_w = max(640, int(_api().user32.GetSystemMetrics(SM_CXSCREEN))) if IS_WIN else 1920
                 ax = d["x"] if d.get("x") is not None else max(20.0, prim_w - 444.0)
                 ay = d["y"] if d.get("y") is not None else 92.0
-                self._draw_card(draw, ax, ay, col, d["text"], card_w=420.0, max_h=420.0)
+                self._draw_card(img, ax, ay, col, d["text"], card_w=420.0, max_h=420.0)
 
         return img
 
@@ -4620,8 +4836,8 @@ class WinOverlayHost:
 
         vx, vy, vw, vh = self._vrect
         img = self.render_image(snapshot, self._vrect)
-        # Pillow native C-level premultiplication -> top-down BGRA bytes!
-        bgra = img.convert("RGBa").tobytes("raw", "BGRa")
+        # Premultiplied top-down BGRA bytes via win_wic (zero Pillow dependency).
+        bgra = img.to_premultiplied_bgra()
 
         screen_dc = u.GetDC(None)
         mem_dc = g.CreateCompatibleDC(screen_dc)
@@ -4702,12 +4918,7 @@ class WinOverlayHost:
                 pass
             return int(u.DefWindowProcW(hwnd, msg, wparam, lparam))
 
-        self._wndproc_ref = WNDPROC(_wndproc)
-        wc = WNDCLASSW()
-        wc.lpfnWndProc = self._wndproc_ref
-        wc.hInstance = hinst
-        wc.lpszClassName = OVERLAY_CLASS_NAME
-        u.RegisterClassW(ctypes.byref(wc))
+        self._wndproc_ref = _ensure_native_window_class(u, hinst, OVERLAY_CLASS_NAME)
 
         self._vrect = get_virtual_screen()
         vx, vy, vw, vh = self._vrect
@@ -4732,6 +4943,8 @@ class WinOverlayHost:
         if not hwnd:
             ready.put((0, f"Failed to create overlay window (Win32 error {ctypes.get_last_error()})"))
             return
+        with _NATIVE_WNDPROC_LOCK:
+            _NATIVE_HWND_HANDLERS[hwnd] = _wndproc
 
         u.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)
         u.SetTimer(hwnd, self._TIMER_EXPIRE, 250, None)
@@ -4748,6 +4961,8 @@ class WinOverlayHost:
         finally:
             u.KillTimer(hwnd, self._TIMER_EXPIRE)
             self._visible = False
+            with _NATIVE_WNDPROC_LOCK:
+                _NATIVE_HWND_HANDLERS.pop(hwnd, None)
 
 
 __all__ = [
@@ -4774,6 +4989,7 @@ __all__ = [
     "arrange_rect",
     "audio_device_counts",
     "begin_window_drag",
+    "check_target_uipi",
     "foreground_hwnd",
     "frame_to_screen",
     "get_primary_display",

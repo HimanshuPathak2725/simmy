@@ -4,7 +4,7 @@
 #   irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/uninstall.ps1 | iex
 #
 # Optional:
-#   $env:SIMMY_PURGE_DATA = "1"   # Also delete %APPDATA%\Simmy (settings & memory)
+#   $env:SIMMY_PURGE_DATA = "1"   # Also delete user data (%APPDATA%\Simmy, %LOCALAPPDATA%\Simmy, %USERPROFILE%\.simmy) and stored API key credential
 
 function Uninstall-Simmy {
   $ErrorActionPreference = "Stop"
@@ -62,13 +62,28 @@ function Uninstall-Simmy {
   }
 
   $DataDir = Join-Path $env:APPDATA "Simmy"
+  $LocalDataDir = Join-Path $env:LOCALAPPDATA "Simmy"
+  $LegacyDataDir = Join-Path $env:USERPROFILE ".simmy"
   if ($env:SIMMY_PURGE_DATA -eq "1") {
-    if (Test-Path -LiteralPath $DataDir) {
-      Write-Host "  Removing user settings & memory ($DataDir)..."
-      Remove-Item -LiteralPath $DataDir -Recurse -Force -ErrorAction SilentlyContinue
+    foreach ($Dir in @($DataDir, $LocalDataDir, $LegacyDataDir)) {
+      if (-not [string]::IsNullOrWhiteSpace($Dir) -and (Test-Path -LiteralPath $Dir)) {
+        Write-Host "  Removing Simmy data ($Dir)..."
+        Remove-Item -LiteralPath $Dir -Recurse -Force -ErrorAction SilentlyContinue
+      }
     }
-  } elseif (Test-Path -LiteralPath $DataDir) {
-    Write-Host "  Kept user settings & memory in $DataDir (set `$env:SIMMY_PURGE_DATA='1' to purge)." -ForegroundColor DarkGray
+    if (Get-Command "cmdkey.exe" -ErrorAction SilentlyContinue) {
+      Write-Host "  Removing stored Simmy:GEMINI_API_KEY credential..."
+      $PrevEap = $ErrorActionPreference
+      $ErrorActionPreference = "SilentlyContinue"
+      try {
+        & cmdkey.exe /delete:LegacyGeneric:target=Simmy:GEMINI_API_KEY 2>$null | Out-Null
+        & cmdkey.exe /delete:Simmy:GEMINI_API_KEY 2>$null | Out-Null
+      } finally {
+        $ErrorActionPreference = $PrevEap
+      }
+    }
+  } elseif ((Test-Path -LiteralPath $DataDir) -or (Test-Path -LiteralPath $LocalDataDir) -or (Test-Path -LiteralPath $LegacyDataDir)) {
+    Write-Host "  Kept user settings & local data in $DataDir (set `$env:SIMMY_PURGE_DATA='1' to purge)." -ForegroundColor DarkGray
   }
 
   Write-Host "  Simmy has been uninstalled." -ForegroundColor Green

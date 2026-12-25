@@ -408,3 +408,77 @@ def test_check_makes_no_request_without_being_called(monkeypatch):
     build_parser().parse_args(["doctor"])
     assert calls == []
     assert os.environ.get(update.TEST_FEED_ENV) is None
+
+
+# ------------------------------------------- pure-Python RFC 8032 Ed25519
+@pytest.mark.parametrize(
+    ("pub_hex", "msg_hex", "sig_hex"),
+    [
+        # RFC 8032 Section 7.1 TEST 1 (empty message)
+        (
+            "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+            "",
+            "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155"
+            "5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
+        ),
+        # RFC 8032 Section 7.1 TEST 2 (1-byte message)
+        (
+            "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+            "72",
+            "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da"
+            "085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00",
+        ),
+        # RFC 8032 Section 7.1 TEST 3 (2-byte message)
+        (
+            "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025",
+            "af82",
+            "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac"
+            "18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a",
+        ),
+    ],
+)
+def test_ed25519_rfc8032_vectors_verify_without_cryptography(monkeypatch, pub_hex, msg_hex, sig_hex):
+    import base64
+
+    monkeypatch.setitem(sys.modules, "cryptography", None)
+    pub = bytes.fromhex(pub_hex)
+    msg = bytes.fromhex(msg_hex)
+    sig = bytes.fromhex(sig_hex)
+    update.verify_signature(msg, base64.b64encode(sig), [pub])
+    # Flipping a bit in message, R, or S must fail.
+    with pytest.raises(UpdateError, match="not signed"):
+        update.verify_signature(msg + b"\x00", base64.b64encode(sig), [pub])
+    bad_sig = bytearray(sig)
+    bad_sig[0] ^= 0x01
+    with pytest.raises(UpdateError, match="not signed"):
+        update.verify_signature(msg, base64.b64encode(bytes(bad_sig)), [pub])
+    # Non-canonical S >= L must be rejected.
+    s_val = int.from_bytes(sig[32:], "little") + update._ED_L
+    if s_val < (1 << 256):
+        non_canon_s = sig[:32] + s_val.to_bytes(32, "little")
+        with pytest.raises(UpdateError, match="not signed"):
+            update.verify_signature(msg, base64.b64encode(non_canon_s), [pub])
+
+
+def test_ed25519_rejects_non_canonical_point_encodings():
+    # y = p (2^255 - 19) is non-canonical; must fail decode.
+    non_canon_y = update._ED_P.to_bytes(32, "little")
+    assert update._ed_decode(non_canon_y) is None
+    # x = 0 with sign bit = 1 (y = 1 | 2^255) is non-canonical per RFC 8032 5.1.3.
+    neg_zero = (1 | (1 << 255)).to_bytes(32, "little")
+    assert update._ed_decode(neg_zero) is None
+
+
+def test_ed25519_rejects_small_order_public_keys():
+    import base64
+
+    identity_pt = b"\x01" + b"\x00" * 31  # A = (0, 1), order 1
+    order2_pt = (update._ED_P - 1).to_bytes(32, "little")  # A = (0, -1), order 2
+    order4_pt = b"\x00" * 32  # A = (±I, 0), order 4
+    forged_sig = identity_pt + b"\x00" * 32  # R = (0, 1), s = 0
+
+    for small_pub in (identity_pt, order2_pt, order4_pt):
+        assert update._ed_decode(small_pub) is not None
+        assert update._ed25519_verify(small_pub, b"arbitrary message", forged_sig) is False
+        with pytest.raises(UpdateError, match="not signed"):
+            update.verify_signature(b"arbitrary message", base64.b64encode(forged_sig), [small_pub])

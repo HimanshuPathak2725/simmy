@@ -7,13 +7,12 @@ from __future__ import annotations
 
 import asyncio
 import json
-from io import BytesIO
 from unittest.mock import AsyncMock
 
 import pytest
-from PIL import Image
 
 from simmy.audio.stt import voice_stays_local
+from simmy.win_wic import RawImage
 from simmy.commands import Command, parse_line
 from simmy.config import (
     PERMITTED_GEMINI_LIVE_MODELS,
@@ -42,9 +41,7 @@ FAKE_GEMINI_KEY = "AIza" + "SyFakeLiveTestKey0123456789abcdefghijk"
 
 
 def _jpeg(w: int = 320, h: int = 200, color: str = "white") -> bytes:
-    buf = BytesIO()
-    Image.new("RGB", (w, h), color).save(buf, "JPEG")
-    return buf.getvalue()
+    return RawImage.new("RGB", (w, h), color).to_jpeg()
 
 
 class FakeWS:
@@ -102,21 +99,24 @@ def test_config_grounder_default_and_permitted_gemini_models():
 
 def test_live_prompt_identifies_as_simmy_and_keeps_all_tools():
     assert "Simmy" in LIVE_PROMPT
-    assert "Simmy" in LIVE_PROMPT
-    for typed_tool in (
-        "click_element(",
-        "type_text(",
-        "press_keys(",
-        "scroll_screen(",
-        "open_app(",
-        "close_app(",
-        "read_screen_elements(",
-        "wait_for_screen(",
-        "annotate_screen(",
-    ):
-        assert typed_tool in LIVE_PROMPT
-    for tool in ("act(lines)", "find(target)", "say(text)", "draw(lines)", "task(op, text)"):
-        assert tool in LIVE_PROMPT
+    expected_tools = (
+        "act",
+        "fill_field",
+        "find",
+        "open_or_focus_app",
+        "arrange_window",
+        "clipboard",
+        "files_and_docs",
+        "web_research",
+        "deep_reason",
+        "annotate_or_diagram",
+        "memory",
+        "done",
+    )
+    assert len(TOOLS) == 12
+    assert {t.name for t in TOOLS} == set(expected_tools)
+    for tool_name in expected_tools:
+        assert f"{tool_name}(" in LIVE_PROMPT
     assert "NEVER repeat" in LIVE_PROMPT
     assert "ok: true" in LIVE_PROMPT
 
@@ -2340,7 +2340,7 @@ def test_live_agent_draw_on_canvas_draws_house_and_blocks_guide_mode():
     from simmy.live.agent import MUTATING_LIVE_TOOLS
 
     assert "draw_on_canvas" in MUTATING_LIVE_TOOLS
-    assert "draw_on_canvas(" in LIVE_PROMPT
+    assert "annotate_or_diagram(" in LIVE_PROMPT and 'op="draw"' in LIVE_PROMPT
 
     async def run():
         s, _ = _make_ws_session()
@@ -2791,9 +2791,10 @@ def test_live_agent_deep_reason_web_research_and_memory_tools_and_guide_mode(mon
     from simmy.live import tools_win
     from simmy.live.agent import MUTATING_LIVE_TOOLS
 
-    for tool_name in ("deep_reason", "web_research", "remember_fact", "forget_fact"):
+    for tool_name in ("deep_reason", "web_research", "remember_fact", "forget_fact", "memory"):
         assert tool_name not in MUTATING_LIVE_TOOLS
-        assert f"{tool_name}(" in LIVE_PROMPT
+    for prompt_tool in ("deep_reason", "web_research", "memory"):
+        assert f"{prompt_tool}(" in LIVE_PROMPT
 
     mem_file = tmp_path / "agent_memory.json"
     monkeypatch.setenv("SIMMY_MEMORY_PATH", str(mem_file))

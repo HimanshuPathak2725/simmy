@@ -1,0 +1,9 @@
+{
+  "package": "Microsoft.Web.WebView2",
+  "version": "1.0.4443.33",
+  "url": "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4443.33/microsoft.web.webview2.1.0.4443.33.nupkg",
+  "nupkg_sha256": "a570cb0767db31c525040c4f889aa32cedbd71ff92d5fc2e0e98b85f9530d44b",
+  "dll_entry": "runtimes/win-x64/native/WebView2Loader.dll",
+  "dll_sha256": "dd047a017443d2464760e48a135908e95a87d4b2a08e12e2b60ce54d94596044",
+  "signer": "Microsoft Corporation"
+}

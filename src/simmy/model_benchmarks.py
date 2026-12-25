@@ -12,25 +12,18 @@ from typing import Any
 
 MIN_RUNS = 3
 MAX_RUNS = 5_000
-APP_VENDORS = {"openai", "anthropic", "gemini", "openrouter", "deepseek"}
+APP_VENDORS = {"gemini"}
 VENDOR_ALIASES = {
-    "claude": "anthropic",
     "google": "gemini",
     "gemini-live": "gemini",
     "gemini-computer-use": "gemini",
-    "openai-decisions": "openai",
-    "openai-realtime": "openai",
-    "realtime": "openai",
-    "decisions": "openai",
 }
 
 
 def _model(spec: str) -> tuple[str, str] | None:
-    """Return (app vendor, model id) for benchmarked cloud model specs."""
+    """Return (app vendor, model id) for benchmarked Gemini model specs."""
     vendor, separator, model = spec.partition(":")
     vendor, model = vendor.strip().lower(), model.strip()
-    if vendor == "structured":
-        return _model(model)
     vendor = VENDOR_ALIASES.get(vendor, vendor)
     if not separator or vendor not in APP_VENDORS or not model:
         return None

@@ -276,10 +276,94 @@ def load_keys(path: Path | None = None) -> list[bytes]:
     return keys
 
 
-def verify_signature(manifest: bytes, signature_b64: bytes, keys: list[bytes]) -> None:
-    from cryptography.exceptions import InvalidSignature
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+# ---------------------------------------------------- pure-Python Ed25519
+# RFC 8032 Section 5.1.7 verification using stdlib only (no cryptography/.pyd).
+_ED_P = (1 << 255) - 19
+_ED_L = (1 << 252) + 27742317777372353535851937790883648493
+_ED_D = (-121665 * pow(121666, -1, _ED_P)) % _ED_P
+_ED_2D = (2 * _ED_D) % _ED_P
+_ED_I = pow(2, (_ED_P - 1) // 4, _ED_P)
+_ED_BY = (4 * pow(5, -1, _ED_P)) % _ED_P
+_ED_BX = 15112221349535400772501151409588531511454012693041857206046113283949847762202
+_ED_B = (_ED_BX, _ED_BY, 1, (_ED_BX * _ED_BY) % _ED_P)
+_ED_ID = (0, 1, 1, 0)
 
+
+def _ed_decode(raw: bytes) -> tuple[int, int, int, int] | None:
+    if len(raw) != 32:
+        return None
+    y_int = int.from_bytes(raw, "little")
+    sign = y_int >> 255
+    y = y_int & ((1 << 255) - 1)
+    if y >= _ED_P:
+        return None
+    y2 = (y * y) % _ED_P
+    u = (y2 - 1) % _ED_P
+    v = (_ED_D * y2 + 1) % _ED_P
+    v3 = (v * v * v) % _ED_P
+    v7 = (v3 * v3 * v) % _ED_P
+    x = (u * v3 * pow((u * v7) % _ED_P, (_ED_P - 5) // 8, _ED_P)) % _ED_P
+    vx2 = (v * x * x) % _ED_P
+    if vx2 == u:
+        pass
+    elif vx2 == (-u) % _ED_P:
+        x = (x * _ED_I) % _ED_P
+    else:
+        return None
+    if x == 0 and sign:
+        return None
+    if (x & 1) != sign:
+        x = _ED_P - x
+    return (x, y, 1, (x * y) % _ED_P)
+
+
+def _ed_add(p1: tuple[int, int, int, int], p2: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+    x1, y1, z1, t1 = p1
+    x2, y2, z2, t2 = p2
+    a = ((y1 - x1) * (y2 - x2)) % _ED_P
+    b = ((y1 + x1) * (y2 + x2)) % _ED_P
+    c = (t1 * _ED_2D * t2) % _ED_P
+    d = (2 * z1 * z2) % _ED_P
+    e, f, g, h = b - a, d - c, d + c, b + a
+    return ((e * f) % _ED_P, (g * h) % _ED_P, (f * g) % _ED_P, (e * h) % _ED_P)
+
+
+def _ed_mul(pt: tuple[int, int, int, int], scalar: int) -> tuple[int, int, int, int]:
+    res = _ED_ID
+    addend = pt
+    while scalar > 0:
+        if scalar & 1:
+            res = _ed_add(res, addend)
+        addend = _ed_add(addend, addend)
+        scalar >>= 1
+    return res
+
+
+def _ed_is_identity(pt: tuple[int, int, int, int]) -> bool:
+    return pt[0] % _ED_P == 0 and (pt[1] - pt[2]) % _ED_P == 0
+
+
+def _ed25519_verify(public_key: bytes, message: bytes, signature: bytes) -> bool:
+    """RFC 8032 Section 5.1.7 Ed25519 signature verification (pure Python)."""
+    if len(public_key) != 32 or len(signature) != 64:
+        return False
+    a_pt = _ed_decode(public_key)
+    if a_pt is None or _ed_is_identity(_ed_mul(a_pt, 8)):
+        return False
+    r_bytes = signature[:32]
+    s = int.from_bytes(signature[32:], "little")
+    if s >= _ED_L:
+        return False
+    r_pt = _ed_decode(r_bytes)
+    if r_pt is None:
+        return False
+    k = int.from_bytes(hashlib.sha512(r_bytes + public_key + message).digest(), "little") % _ED_L
+    lhs = _ed_mul(_ED_B, s)
+    rhs = _ed_add(r_pt, _ed_mul(a_pt, k))
+    return (lhs[0] * rhs[2] - rhs[0] * lhs[2]) % _ED_P == 0 and (lhs[1] * rhs[2] - rhs[1] * lhs[2]) % _ED_P == 0
+
+
+def verify_signature(manifest: bytes, signature_b64: bytes, keys: list[bytes]) -> None:
     if not keys:
         raise UpdateError("This build has no update key, so no update can be verified.")
     try:
@@ -289,11 +373,8 @@ def verify_signature(manifest: bytes, signature_b64: bytes, keys: list[bytes]) -
     if len(sig) != 64:
         raise UpdateError("The update's signature is not readable, so the update was refused.")
     for key in keys:
-        try:
-            Ed25519PublicKey.from_public_bytes(key).verify(sig, manifest)
+        if _ed25519_verify(key, manifest, sig):
             return
-        except InvalidSignature:
-            continue
     raise UpdateError("The update is not signed by Simmy's update key, so it was refused.")
 
 

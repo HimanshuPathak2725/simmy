@@ -10,7 +10,6 @@ records them. Networking to anything but loopback is blocked throughout.
 """
 
 import asyncio
-import io
 import json
 from pathlib import Path
 
@@ -195,17 +194,16 @@ def paused(ev):
 
 def wire(cfg, body, monkeypatch):
     """Run `body(client, created, planner)` against a Hub on loopback."""
-    from PIL import Image
     from websockets.asyncio.client import connect
     from websockets.asyncio.server import serve
 
     from simmy.server import Hub
     from simmy.server.session import HEADER
+    from simmy.win_wic import RawImage
 
     planner = FakeProvider("scripted", SCRIPT)
     monkeypatch.setattr("simmy.server.session.get_provider", lambda *_a, **_k: planner)
-    buf = io.BytesIO()
-    Image.new("RGB", (320, 200), "white").save(buf, "JPEG")
+    frame_jpeg = RawImage.new("RGB", (320, 200), "white").to_jpeg()
 
     async def run():
         async with serve(Hub(cfg).websocket, "127.0.0.1", 0, origins=[None], max_size=8 << 20) as server:
@@ -220,7 +218,7 @@ def wire(cfg, body, monkeypatch):
                     capture="app",
                     platform="macos",
                 )
-                await ws.send(HEADER.pack(1, 0.5, 1) + buf.getvalue())
+                await ws.send(HEADER.pack(1, 0.5, 1) + frame_jpeg)
                 created = await c.wait(lambda e: e["type"] == "session.created")
                 try:
                     return await body(c, created["data"], planner)
@@ -234,25 +232,50 @@ def local(lang):
     return Config(
         provider="fake:scripted",
         decider="local",
-        stt="whisper-local",
+        stt="gemini:gemini-3.5-flash-lite",
         stt_language=lang,
         max_seconds=20,
-        gemini_only=False,
     )
 
 
-@pytest.mark.parametrize("lang", ["en", "fr", "ar"])
-def test_spoken_request_reaches_the_planner_and_the_fixture(lang, offline, whisper, monkeypatch):  # noqa: F811
+def _mock_gemini_stt(monkeypatch, holder):
+    """Route GeminiTranscription HTTP calls to an offline httpx.MockTransport."""
+    posts: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        parts = body["contents"][0]["parts"]
+        posts.append(
+            {
+                "url": str(request.url),
+                "key": request.headers.get("x-goog-api-key"),
+                "mime": parts[0]["inline_data"]["mime_type"],
+                "prompt": parts[1]["text"],
+            }
+        )
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": holder["text"]}]}}]})
+
+    monkeypatch.setenv("GEMINI_API_KEY", "AIzaFakeOfflineTestKey0123456789")
+    monkeypatch.setattr(
+        "simmy.audio.stt.client",
+        lambda base_url="": httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    return posts
+
+
+@pytest.mark.parametrize(("lang", "lang_name"), [("en", "English"), ("fr", "French"), ("ar", "Arabic")])
+def test_spoken_request_reaches_the_planner_and_the_fixture(lang, lang_name, offline, monkeypatch):  # noqa: F811
     """Check 1 and 3: the transcript becomes the task, the planner gets it,
     the fixture gets the planned actions, the reply comes back as `say`, and
-    nothing leaves the Mac."""
-    whisper.text = RECORDED[f"{lang}_open_type"]
+    nothing touches external networks."""
+    holder = {"text": RECORDED[f"{lang}_open_type"]}
+    posts = _mock_gemini_stt(monkeypatch, holder)
 
     async def body(c, created, planner):
         await c.speak(f"{lang}_open_type")
         await c.wait(finished, 10)
         await c.settle()
-        assert created["voice_local"] is True
+        assert created["voice_local"] is False
         assert c.of("task.updated")[0]["title"] == RECORDED[f"{lang}_open_type"]
         assert c.of("task.updated")[0]["origin"] == "user"
         assert planner.calls[0]["messages"][1].content.startswith(f"Task: {RECORDED[f'{lang}_open_type']}")
@@ -261,14 +284,15 @@ def test_spoken_request_reaches_the_planner_and_the_fixture(lang, offline, whisp
         assert c.of("error") == []
 
     wire(local(lang), body, monkeypatch)
-    (req,) = whisper.posts()
-    assert req["fields"]["language"] == lang and req["auth"] is None and req["audio"]["rate"] == 16000
+    (req,) = posts
+    assert lang_name in req["prompt"] and req["mime"] == "audio/wav"
     assert offline == []
 
 
 @pytest.mark.parametrize("lang", ["en", "fr", "ar"])
-def test_spoken_stop_when_idle_plans_nothing(lang, offline, whisper, monkeypatch):  # noqa: F811
-    whisper.text = RECORDED[f"{lang}_stop"]
+def test_spoken_stop_when_idle_plans_nothing(lang, offline, monkeypatch):  # noqa: F811
+    holder = {"text": RECORDED[f"{lang}_stop"]}
+    _mock_gemini_stt(monkeypatch, holder)
 
     async def body(c, created, planner):
         await c.speak(f"{lang}_stop")
@@ -281,11 +305,12 @@ def test_spoken_stop_when_idle_plans_nothing(lang, offline, whisper, monkeypatch
 
 
 @pytest.mark.parametrize("how", ["voice-en", "voice-fr", "voice-ar", "esc"])
-def test_stop_mid_task_stops_before_the_next_command(how, offline, whisper, monkeypatch):  # noqa: F811
+def test_stop_mid_task_stops_before_the_next_command(how, offline, monkeypatch):  # noqa: F811
     """Check 4: the first command waits for its ack; a spoken "stop" (or Esc
     twice) then ends the task and no later command comes down."""
     lang = how.removeprefix("voice-") if how != "esc" else "en"
-    whisper.text = RECORDED[f"{lang}_open_type"]
+    holder = {"text": RECORDED[f"{lang}_open_type"]}
+    _mock_gemini_stt(monkeypatch, holder)
 
     async def body(c, created, planner):
         c.hold.clear()
@@ -295,7 +320,7 @@ def test_stop_mid_task_stops_before_the_next_command(how, offline, whisper, monk
         if how == "esc":
             await c.send("computer.input.nack", scope="escape", cmd_ids=[], released=[])
         else:
-            whisper.text = RECORDED[f"{lang}_stop"]
+            holder["text"] = RECORDED[f"{lang}_stop"]
             await c.speak(f"{lang}_stop")
         await c.wait(paused, start=mark)
         c.hold.set()
@@ -309,10 +334,11 @@ def test_stop_mid_task_stops_before_the_next_command(how, offline, whisper, monk
 
 
 @pytest.mark.parametrize("name", ["silence", "cough"])
-def test_noise_starts_nothing_and_the_session_still_answers(name, offline, whisper, monkeypatch):  # noqa: F811
+def test_noise_starts_nothing_and_the_session_still_answers(name, offline, monkeypatch):  # noqa: F811
     """Check 5: silence is not even transcribed; a cough's "[gunshot]" plans
     nothing. Both say "No speech heard", and the next request still runs."""
-    whisper.text = RECORDED[name]
+    holder = {"text": RECORDED[name]}
+    posts = _mock_gemini_stt(monkeypatch, holder)
 
     async def body(c, created, planner):
         await c.speak(name)
@@ -321,19 +347,20 @@ def test_noise_starts_nothing_and_the_session_still_answers(name, offline, whisp
         assert c.of("error") == [{"code": "audio", "message": "No speech heard"}]
         assert planner.calls == [] and c.lines == [] and c.of("task.updated") == []
         mark = len(c.events)
-        whisper.text = RECORDED["en_open_type"]
+        holder["text"] = RECORDED["en_open_type"]
         await c.speak("en_open_type")
         assert (await c.wait(finished, 10, mark))["data"]["state"] == "done"
 
     wire(local("en"), body, monkeypatch)
-    assert len(whisper.posts()) == (1 if name == "silence" else 2)
+    assert len(posts) == (1 if name == "silence" else 2)
     assert offline == []
 
 
-def test_a_very_fast_speaker_does_not_crash_the_session(offline, whisper, monkeypatch):  # noqa: F811
-    """Check 5: whisper mishears a 480 wpm request; it is planned like any
+def test_a_very_fast_speaker_does_not_crash_the_session(offline, monkeypatch):  # noqa: F811
+    """Check 5: STT mishears a 480 wpm request; it is planned like any
     other request (push to talk is addressed to Simmy) and nothing breaks."""
-    whisper.text = RECORDED["en_fast"]
+    holder = {"text": RECORDED["en_fast"]}
+    _mock_gemini_stt(monkeypatch, holder)
 
     async def body(c, created, planner):
         await c.speak("en_fast")
@@ -345,31 +372,17 @@ def test_a_very_fast_speaker_does_not_crash_the_session(offline, whisper, monkey
     assert offline == []
 
 
-def test_cloud_speech_names_openai_and_sends_the_audio_once(offline, monkeypatch):  # noqa: F811
-    """Check 2 offline: with the default cloud speech-to-text the brain says
-    the audio goes to OpenAI (doctor, before anything is sent), reports
+def test_cloud_speech_names_gemini_and_sends_the_audio_once(offline, monkeypatch):  # noqa: F811
+    """Check 2 offline: with Gemini speech-to-text the brain names Google's
+    official Gemini endpoint (doctor, before anything is sent), reports
     voice_local false, and transcribes each request with one call."""
     from simmy.cli import voice_check
 
-    posts = []
-
-    def handler(request: httpx.Request):
-        posts.append(str(request.url))
-        return httpx.Response(200, json={"text": RECORDED["en_open_type"]})
-
-    monkeypatch.setattr(
-        "simmy.audio.stt.client", lambda base_url="": httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    )
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-0000000000000000")
-    cfg = Config(
-        provider="fake:scripted",
-        decider="local",
-        stt="openai:gpt-4o-mini-transcribe",
-        stt_language="en",
-        gemini_only=False,
-    )
+    holder = {"text": RECORDED["en_open_type"]}
+    posts = _mock_gemini_stt(monkeypatch, holder)
+    cfg = local("en")
     line, _ = voice_check(cfg)
-    assert "sent to https://api.openai.com/v1" in line and posts == []
+    assert "generativelanguage.googleapis.com" in line and posts == []
 
     async def body(c, created, planner):
         assert created["voice_local"] is False
@@ -381,5 +394,5 @@ def test_cloud_speech_names_openai_and_sends_the_audio_once(offline, monkeypatch
         assert c.of("task.updated")[0]["title"] == RECORDED["en_open_type"]
 
     wire(cfg, body, monkeypatch)
-    assert posts == ["https://api.openai.com/v1/audio/transcriptions"]
+    assert len(posts) == 1 and posts[0]["url"].endswith("/models/gemini-3.5-flash-lite:generateContent")
     assert offline == []

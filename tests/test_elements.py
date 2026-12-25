@@ -342,7 +342,7 @@ def test_stale_element_result_replans_on_a_newer_frame(monkeypatch):
 
 def test_local_executor_refuses_element_commands():
     from simmy.act.executor import Executor
-    from simmy.act.quartz import DryRunBackend
+    from simmy.act.backend import DryRunBackend
     from simmy.clock import SessionClock
 
     async def run():

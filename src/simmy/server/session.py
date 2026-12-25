@@ -9,9 +9,6 @@ import unicodedata
 import uuid
 from contextlib import AsyncExitStack
 from dataclasses import asdict
-from io import BytesIO
-
-from PIL import Image
 
 from .. import draw, instant
 from ..audio.stt import AudioTooLong, MissingSTTKey, make_stt, voice_stays_local
@@ -31,6 +28,7 @@ from ..redact import redact
 from ..tasks import TaskStore
 from ..elements import ElementStore
 from ..types import Frame
+from ..win_wic import probe_jpeg
 from .dispatch import DryRunOnly, SessionBrain, WireGate, WireSink, scripted
 
 HEADER = struct.Struct(">BdI")
@@ -155,10 +153,12 @@ MAX_TALK_S = 120
 
 
 class Session:
-    def __init__(self, cfg, ws=None):
+    def __init__(self, cfg, ws=None, undo_stack=None, vfs_store=None):
         self.ws = ws
         self.local = ws is None
         self.cfg = cfg
+        self.undo_stack = undo_stack
+        self.vfs_store = vfs_store
         self.id = "s_" + uuid.uuid4().hex
         self.clock = SessionClock()
         self.ring = FrameRing(cfg.ring_size)
@@ -367,15 +367,7 @@ class Session:
             return
         if kind != 1 or (self.ring.newest() and seq <= self.ring.seq):
             raise ValueError("invalid frame kind or sequence")
-        try:
-            image = Image.open(BytesIO(payload), formats=["JPEG"])
-        except Image.DecompressionBombError as exc:
-            raise ValueError("frame too large") from exc
-        with image as im:
-            if im.width * im.height > 16000000:
-                raise ValueError("frame too large")
-            im.load()
-            w, h = im.size
+        w, h = probe_jpeg(payload, max_pixels=16_000_000)
         if self.frame_guard is not None and not self.frame_guard(payload):
             # Dropped before the ring, so no model ever sees it. A tripped
             # guard ends Live and any task at once; a frame of a new size
@@ -665,14 +657,8 @@ class Session:
         return bool(self.target_app) and self.capture_mode == "app" and not self.local
 
     def pointer(self):
-        """The pointer lane, only for a remote client capturing one target app
-        (Private mode). Screen capture and local sessions never get one.
-        """
-        if not self.cfg.pointer or not self.private_capture:
-            return None
-        from ..point import get_pointer
-
-        return get_pointer(self.cfg.pointer, self.cfg)
+        """The pointer lane is disabled (external pointer backend removed)."""
+        return None
 
     def brain(self, provider=None, decider=None, planning=False, model=None, check_steps=False):
         """planning=True: the provider writes the lines (a task), not the owner (`act`).
@@ -978,7 +964,15 @@ class Session:
         elements = self.elements if self.target_app and not self.local else None
         chooser = None if getattr(decider, "name", "") == "local" else decider
         resolver = Resolver(ax, grounder, self.ring.newest, chooser=chooser, elements=elements)
-        agent = LiveAgent(self, backend, resolver, decider, custom_instructions=self.memory)
+        agent = LiveAgent(
+            self,
+            backend,
+            resolver,
+            decider,
+            custom_instructions=self.memory,
+            undo_stack=self.undo_stack,
+            vfs_store=self.vfs_store,
+        )
         try:
             await agent.start()
         except Exception as exc:

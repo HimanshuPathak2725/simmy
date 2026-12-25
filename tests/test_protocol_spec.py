@@ -10,17 +10,16 @@ the Python brain. No sockets, no models, no OS input.
 import ast
 import asyncio
 import json
-from io import BytesIO
 from pathlib import Path
 
 import pytest
 from jsonschema import Draft202012Validator
-from PIL import Image
 
 import simmy
 from simmy.config import Config
 from simmy.server import session as session_mod
 from simmy.server.session import HEADER, MODES, Session
+from simmy.win_wic import RawImage
 
 SPEC_NAME = "protocol/simmy-protocol.v1.json"
 C2B, B2C = "client-to-brain", "brain-to-client"
@@ -193,9 +192,7 @@ class FakeWS:
 
 
 def jpeg(w=128, h=96, color="white") -> bytes:
-    buf = BytesIO()
-    Image.new("RGB", (w, h), color).save(buf, "JPEG")
-    return buf.getvalue()
+    return RawImage.new("RGB", (w, h), color).to_jpeg()
 
 
 async def client_says(s: Session, kind: str, sent: list, **data):

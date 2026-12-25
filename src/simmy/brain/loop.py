@@ -665,13 +665,11 @@ class Brain:
 
     def _inspect(self, cmd: Command, frame: Frame) -> None:
         """Crop the region from the newest frame for the next turn, plus AX info."""
-        from io import BytesIO
-
-        from PIL import Image
+        from ..win_wic import decode_image
 
         a = cmd.args
         try:
-            img = Image.open(BytesIO(frame.jpeg))
+            img = decode_image(frame.jpeg)
             box = (
                 max(0, a["x"]),
                 max(0, a["y"]),
@@ -685,10 +683,9 @@ class Brain:
             scale = min(4.0, 640 / max(crop.width, crop.height, 1))
             if scale > 1:
                 crop = crop.resize((int(crop.width * scale), int(crop.height * scale)))
-            buf = BytesIO()
-            crop.convert("RGB").save(buf, "JPEG", quality=80)
+            jpeg_bytes = crop.convert("RGB").to_jpeg(quality=80)
             self.extra_images.append(
-                Frame(jpeg=buf.getvalue(), width=crop.width, height=crop.height, t=frame.t, label=f"inspect {box}")
+                Frame(jpeg=jpeg_bytes, width=crop.width, height=crop.height, t=frame.t, label=f"inspect {box}")
             )
             self.feedback.append(f"inspect {box}: zoomed image attached (second image)")
         except Exception as exc:

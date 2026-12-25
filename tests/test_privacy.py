@@ -1,26 +1,22 @@
-from io import BytesIO
-
 import pytest
-from PIL import Image, ImageDraw
 
 from simmy.privacy import FrameGuard, box_around, check, lit_outside
+from simmy.win_wic import RawImage
 
 
 def jpeg(draw):
-    im = Image.new("RGB", (400, 300), "black")
-    draw(ImageDraw.Draw(im))
-    b = BytesIO()
-    im.save(b, "JPEG", quality=90)
-    return b.getvalue()
+    im = RawImage.new("RGB", (400, 300), "black")
+    draw(im)
+    return im.to_jpeg(quality=90)
 
 
-def app_only(d):
-    d.rectangle((250, 150, 380, 280), fill="white")  # the target app's window
+def app_only(im):
+    im.fill_rect(250, 150, 380, 280, "white")  # the target app's window
 
 
-def whole_screen(d):
-    app_only(d)
-    d.rectangle((0, 0, 200, 120), fill="#3366cc")  # another app
+def whole_screen(im):
+    app_only(im)
+    im.fill_rect(0, 0, 200, 120, "#3366cc")  # another app
 
 
 def test_target_app_only_passes():
@@ -115,7 +111,6 @@ def test_other_apps_in_frame_fail():
 
 
 def test_lit_outside_share_uses_only_pixels_outside_the_box():
-    b = BytesIO()
-    Image.new("RGB", (2, 2), "white").save(b, "JPEG", quality=100)
+    data = RawImage.new("RGB", (2, 2), "white").to_jpeg(quality=100)
     # One pixel is inside the (inclusive) box; the other three are all lit.
-    assert lit_outside(b.getvalue(), (0, 0, 0, 0)) == pytest.approx(1.0, abs=0.05)
+    assert lit_outside(data, (0, 0, 0, 0)) == pytest.approx(1.0, abs=0.05)

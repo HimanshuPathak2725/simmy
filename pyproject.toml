@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "simmy"
-version = "0.2.0"
-description = "Simmy — open-source, strictly ₹0, real-time Windows 11 desktop AI assistant powered by Google Gemini Live"
+version = "0.3.0"
+description = "Simmy - open-source, strictly INR 0, real-time Windows 11 desktop AI assistant powered by Google Gemini Live"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
@@ -22,15 +22,40 @@ classifiers = [
   "License :: OSI Approved :: MIT License",
 ]
 # Exact pins on purpose: Simmy injects input on your desktop, so every runtime
-# dependency is pinned, audited, and zero local AI weights/runtimes are bundled.
+# dependency is pinned, audited, 100% pure Python for the Windows desktop bundle
+# (zero unsigned native binaries), and zero local AI weights/runtimes are bundled.
 dependencies = [
-  # MCP SDK and its runtime dependencies (1.30.0 fixes prior GHSA advisories).
+  "httpx==0.29.0",
+  "anyio==4.16.0",
+  "certifi==2026.11.20",
+  "h11==0.16.0",
+  "httpcore==1.0.9",
+  "idna==3.20",
+  "typing-extensions==4.16.0",
+  "websockets==17.4",
+  "mss==10.2.0",
+]
+
+[project.urls]
+Homepage = "https://himanshupathak2725.github.io/simmy/"
+Repository = "https://github.com/HimanshuPathak2725/simmy"
+Releases = "https://github.com/HimanshuPathak2725/simmy/releases"
+Issues = "https://github.com/HimanshuPathak2725/simmy/issues"
+
+[project.optional-dependencies]
+# Headless/loopback HTTP+WebSocket brain server.
+server = [
+  "starlette==1.10.0",
+  "uvicorn==0.57.0",
+  "click==8.5.1",
+]
+# MCP SDK and its pinned transitive dependencies (1.30.0 fixes prior GHSA advisories).
+mcp = [
   "mcp==1.30.0",
   "annotated-types==0.8.0",
   "attrs==26.1.0",
   "cffi==2.1.1",
   "pycparser==3.12",
-  "click==8.5.1",
   "cryptography==51.0.1",
   "httpx-sse==0.4.3",
   "jsonschema==4.26.0",
@@ -44,30 +69,11 @@ dependencies = [
   "referencing==0.37.0",
   "rpds-py==2026.9.1",
   "sse-starlette==3.8.0",
-  "starlette==1.10.0",
   "typing-inspection==0.4.5",
+  "starlette==1.10.0",
   "uvicorn==0.57.0",
-
-  "httpx==0.29.0",
-  "anyio==4.16.0",
-  "certifi==2026.11.20",
-  "h11==0.16.0",
-  "httpcore==1.0.9",
-  "idna==3.20",
-  "typing-extensions==4.16.0",
-  "websockets==17.4",
-  "msgpack==1.2.4",
-  "pillow==13.0.0",
-  "mss==10.2.0",
+  "click==8.5.1",
 ]
-
-[project.urls]
-Homepage = "https://himanshupathak2725.github.io/simmy/"
-Repository = "https://github.com/HimanshuPathak2725/simmy"
-Releases = "https://github.com/HimanshuPathak2725/simmy/releases"
-Issues = "https://github.com/HimanshuPathak2725/simmy/issues"
-
-[project.optional-dependencies]
 # Live CLI microphone capture (desktop win_host uses built-in Windows winmm.dll directly).
 voice = ["sounddevice==0.5.6"]
 dev = [
@@ -77,6 +83,11 @@ dev = [
   "pluggy==1.7.0",
   "pygments==2.21.0",
   "coverage==7.18.0",
+  "jsonschema==4.26.0",
+  "jsonschema-specifications==2025.9.1",
+  "referencing==0.37.0",
+  "attrs==26.1.0",
+  "rpds-py==2026.9.1",
 ]
 
 [project.scripts]

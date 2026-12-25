@@ -81,7 +81,7 @@ def test_voice_file_with_failed_transcription_reports_an_error(tmp_path, monkeyp
         monkeypatch.setattr(audio, "make_stt", lambda spec, cfg: BrokenSTT())
         brain = SimpleNamespace()
         args = SimpleNamespace(voice_file=str(path))
-        cfg = SimpleNamespace(stt="openai:whisper-1", partial_every_s=10.0)
+        cfg = SimpleNamespace(stt="gemini:gemini-3.5-flash-lite", partial_every_s=10.0)
         try:
             with pytest.raises(TranscriptionFailed, match=r"could not transcribe 1 utterance \(HTTP 503\)") as err:
                 await asyncio.wait_for(_voice_start(args, cfg, None, brain, lambda _: None), 10)
@@ -103,7 +103,7 @@ def test_a_failed_and_an_empty_transcript_is_a_failure_not_silence(tmp_path, mon
         monkeypatch.setattr(audio, "make_stt", lambda spec, cfg: BrokenSTT(""))
         brain = SimpleNamespace()
         args = SimpleNamespace(voice_file=str(path))
-        cfg = SimpleNamespace(stt="openai:whisper-1", partial_every_s=10.0)
+        cfg = SimpleNamespace(stt="gemini:gemini-3.5-flash-lite", partial_every_s=10.0)
         try:
             with pytest.raises(TranscriptionFailed, match="could not transcribe 1 utterance"):
                 await asyncio.wait_for(_voice_start(args, cfg, None, brain, lambda _: None), 10)

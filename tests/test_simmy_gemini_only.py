@@ -15,7 +15,6 @@ import pytest
 
 from simmy import cli
 from simmy import config as config_mod
-from simmy.audio import local_speech
 from simmy.audio import stt as stt_mod
 from simmy.audio.stt import FakeSTT, GeminiTranscription, make_stt
 from simmy.cli import GEMINI_PRIVACY_DISCLOSURE, serve_notes
@@ -308,10 +307,6 @@ def test_speech_model_install_refused_in_gemini_only_mode(
     monkeypatch.setattr(config_mod, "CONFIG_PATHS", [tmp_path / "no-user-config.toml", config_mod.CWD_CONFIG])
     monkeypatch.chdir(tmp_path)
 
-    def _forbid_install(*args, **kwargs):
-        raise AssertionError("local_speech.install must never be called in gemini_only mode")
-
-    monkeypatch.setattr(local_speech, "install", _forbid_install)
     rc = cli.main(["speech-model", "install", "parakeet:v3"])
     assert rc == 2
     out = capsys.readouterr().out

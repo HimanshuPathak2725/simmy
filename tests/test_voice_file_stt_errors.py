@@ -3,29 +3,25 @@ silence. A failed final transcription (503, no server) used to print "no
 utterance addressed to the agent", the same as a silent WAV. Now it says
 speech-to-text failed, with the status or the kind of failure (never the
 provider's response text), and exits 3; silence still exits 1.
-
-openai-compatible speech-to-text on loopback; the 503 and 200
-answers come from an httpx mock transport, "no server" from a closed port.
 """
 
 import array
 import json
 import math
-import socket
 from unittest.mock import patch
 
 import httpx
 import pytest
+from test_voice_local import _fake_capture
 
 from simmy.audio import stt as stt_mod
 from simmy.audio import write_wav
 from simmy.audio.voice import TranscriptionFailed, stt_failure_reason
 from simmy.cli import main
 
-from test_voice_local import _fake_capture
-
 RATE = 16000
-STT = "openai-compatible:whisper-1"
+STT = "gemini:gemini-3.5-flash-lite"
+FAKE_GEMINI_KEY = "AIza" + "SyFakeTestKey0123456789abcdefghijklm"
 
 
 def tone(seconds, amp=8000, freq=220):
@@ -37,18 +33,15 @@ def silence(seconds):
     return b"\x00\x00" * int(RATE * seconds)
 
 
-def run(tmp_path, monkeypatch, pcm, base_url="http://127.0.0.1:8000/v1"):
+def run(tmp_path, monkeypatch, pcm):
     wav = tmp_path / "request.wav"
     write_wav(wav, pcm, RATE)
     script = tmp_path / "script.txt"
     script.write_text('press cmd+t\ndone "opened a new tab"\n')
     monkeypatch.setenv("SIMMY_FAKE_SCRIPT_FILE", str(script))
-    monkeypatch.setenv("SIMMY_OPENAI_COMPATIBLE_BASE_URL", base_url)
-    monkeypatch.setenv("OPENAI_COMPATIBLE_API_KEY", "test-key")  # keyless works too once #101 lands
+    monkeypatch.setenv("GEMINI_API_KEY", FAKE_GEMINI_KEY)
     conf = tmp_path / "c.toml"
-    conf.write_text(
-        f"gemini_only = false\ndata_dir = {json.dumps(str(tmp_path))}\nruns_dir = {json.dumps(str(tmp_path / 'runs'))}\n"
-    )
+    conf.write_text(f"data_dir = {json.dumps(str(tmp_path))}\nruns_dir = {json.dumps(str(tmp_path / 'runs'))}\n")
     _fake_capture(monkeypatch)
     return main(
         [
@@ -79,16 +72,17 @@ def test_a_503_is_a_transcription_failure_not_silence(tmp_path, monkeypatch, cap
         code = run(tmp_path, monkeypatch, silence(0.3) + tone(1.0) + silence(0.8))
     out = capsys.readouterr().out
     assert code == 3, out
-    assert "speech-to-text failed: openai-compatible:whisper-1 could not transcribe 1 utterance (HTTP 503)" in out
+    assert f"speech-to-text failed: {STT} could not transcribe 1 utterance (HTTP 503)" in out
     assert "no utterance addressed" not in out and "task:" not in out
     assert "exploded" not in out and "sk-not" not in out, "never the provider's response text"
 
 
 def test_no_server_is_a_transcription_failure(tmp_path, monkeypatch, capsys):
-    with socket.socket() as s:  # a loopback port with nothing listening
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    code = run(tmp_path, monkeypatch, silence(0.3) + tone(1.0) + silence(0.8), f"http://127.0.0.1:{port}/v1")
+    def refused(req):
+        raise httpx.ConnectError("connection refused")
+
+    with mocked(refused):
+        code = run(tmp_path, monkeypatch, silence(0.3) + tone(1.0) + silence(0.8))
     out = capsys.readouterr().out
     assert code == 3, out
     assert "speech-to-text failed:" in out and "(no server answered)" in out
@@ -105,7 +99,8 @@ def test_a_silent_wav_is_still_no_utterance(tmp_path, monkeypatch, capsys):
 
 
 def test_a_200_transcript_runs_the_task(tmp_path, monkeypatch, capsys):
-    with mocked(lambda req: httpx.Response(200, json={"text": "Open a new tab."})):
+    body = {"candidates": [{"content": {"parts": [{"text": "Open a new tab."}]}}]}
+    with mocked(lambda req: httpx.Response(200, json=body)):
         code = run(tmp_path, monkeypatch, silence(0.3) + tone(1.0) + silence(0.8))
     out = capsys.readouterr().out
     assert code == 0, out
@@ -120,7 +115,7 @@ def test_a_200_transcript_runs_the_task(tmp_path, monkeypatch, capsys):
         (httpx.ConnectError("refused"), "no server answered"),
         (httpx.ReadTimeout("slow"), "timed out"),
         (httpx.RemoteProtocolError("bad"), "network error"),
-        (RuntimeError("no API key for STT openai:gpt-4o-mini-transcribe"), "no API key"),
+        (RuntimeError("no API key for STT gemini:gemini-3.5-flash-lite"), "no API key"),
         (ValueError("anything else, with details"), "ValueError"),
     ],
 )

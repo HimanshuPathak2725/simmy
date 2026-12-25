@@ -2,16 +2,15 @@
 
 import base64
 import uuid
-from io import BytesIO
 
-from PIL import Image
 from .. import draw
-from ..act.quartz import DryRunBackend
+from ..act.backend import DryRunBackend
 from ..act.executor import Executor, ExecResult
 from ..brain.loop import Brain
 from ..clock import ActionTiming
 from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, Command, describe_command, parse_line
 from ..safety.gate import SafetyGate
+from ..win_wic import decode_image
 
 
 def target(cmd, frame):
@@ -35,16 +34,15 @@ def crop_png(frame, a):
     """`copy X Y W H`: that region of `frame` as a base64 PNG with its size,
     clipped to the frame, or None when nothing of it is inside."""
     try:
-        img = Image.open(BytesIO(frame.jpeg))
+        img = decode_image(frame.jpeg)
         box = (max(0, a["x"]), max(0, a["y"]), min(img.width, a["x"] + a["w"]), min(img.height, a["y"] + a["h"]))
         if box[2] - box[0] < 2 or box[3] - box[1] < 2:
             return None
         crop = img.crop(box).convert("RGB")
-        buf = BytesIO()
-        crop.save(buf, "PNG")
+        png_bytes = crop.to_png()
     except Exception:
         return None
-    return dict(png=base64.b64encode(buf.getvalue()).decode("ascii"), width=crop.width, height=crop.height)
+    return dict(png=base64.b64encode(png_bytes).decode("ascii"), width=crop.width, height=crop.height)
 
 
 def stale(cmd, frame, latest, now):
@@ -66,7 +64,7 @@ def stale(cmd, frame, latest, now):
     box = (min(x, u) - 8, min(y, v) - 8, max(x, u) + 9, max(y, v) + 9)
 
     def pixels(f):
-        with Image.open(BytesIO(f.jpeg)) as im:
+        with decode_image(f.jpeg) as im:
             return im.crop(box).tobytes()
 
     return pixels(frame) != pixels(latest)

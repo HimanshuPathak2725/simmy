@@ -1,8 +1,11 @@
 {
-  "about": "Models that passed the Simmy benchmark (item 395). simmy models marks them 'tested with Simmy'. Add an id only after it passes the benchmark.",
-  "updated": "2026-12-15",
+  "about": "Google Gemini models tested with Simmy. simmy models marks them 'tested with Simmy'.",
+  "updated": "2026-12-25",
   "models": {
-    "openrouter": [],
-    "vercel": []
+    "gemini": [
+      "gemini-3.5-flash-lite",
+      "gemini-3.8-flash",
+      "gemini-3.8-live"
+    ]
   }
 }

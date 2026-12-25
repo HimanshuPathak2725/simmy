@@ -6,7 +6,6 @@ from unittest.mock import Mock
 import pytest
 
 from simmy.act import windows
-from simmy.providers import windows_trust as trust
 
 
 @pytest.fixture
@@ -87,47 +86,3 @@ def test_store_apps_require_unique_id(monkeypatch):
     monkeypatch.setattr(windows.subprocess, "CREATE_NO_WINDOW", 0, raising=False)
     assert windows.packaged_apps.__wrapped__() == {"demo": "pkg_1!App"}
     assert run.call_args.kwargs["check"]
-
-
-@pytest.mark.parametrize("mask, expected", [(1, True), (2, False), (0x40000000, False)])
-def test_codex_trust_checks_untrusted_write_access(desktop, tmp_path, mask, expected):
-    # A single access-allowed entry for a principal other than the owner.
-    entry = (ctypes.c_uint32 * 3)(0, mask, 0)
-    owner = ctypes.create_unicode_buffer("owner")
-    other = ctypes.create_unicode_buffer("other")
-
-    def token_info(token, kind, data, length, needed):
-        needed._obj.value = ctypes.sizeof(trust._TokenUser)
-        if data is not None:
-            ctypes.cast(data, ctypes.POINTER(trust._TokenUser)).contents.user.sid = 1
-        return True
-
-    def convert(sid, result):
-        sid = getattr(sid, "value", sid)
-        result._obj.value = ctypes.addressof(owner if sid == 1 else other)
-        return True
-
-    def descriptor(path, kind, flags, user, group, dacl, sacl, result):
-        user._obj.value = 1
-        dacl._obj.value = 2
-        result._obj.value = 3
-        return 0
-
-    def info(dacl, output, size, kind):
-        output._obj.ace_count = 1
-        return True
-
-    def ace(dacl, index, result):
-        result._obj.value = ctypes.addressof(entry)
-        return True
-
-    desktop.GetTokenInformation.side_effect = token_info
-    desktop.ConvertSidToStringSidW.side_effect = convert
-    desktop.GetNamedSecurityInfoW.side_effect = descriptor
-    desktop.GetAclInformation.side_effect = info
-    desktop.GetAce.side_effect = ace
-    assert trust.checks_available()
-    assert trust.safe_owner(tmp_path) is expected
-    assert desktop.CloseHandle.call_count == 2
-    desktop.GetNamedSecurityInfoW.side_effect = OSError("unavailable")
-    assert not trust.safe_owner(tmp_path)

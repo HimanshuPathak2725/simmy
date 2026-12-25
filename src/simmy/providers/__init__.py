@@ -9,34 +9,29 @@ from typing import Any
 from ..config import Config, split_spec
 from .base import Frame, Message, Provider, ProviderError, StreamTiming, ToolSpec
 
-__all__ = ["get_provider", "VENDORS", "Provider", "Message", "Frame", "ToolSpec", "StreamTiming", "ProviderError"]
+__all__ = [
+    "get_provider",
+    "VENDORS",
+    "GEMINI_ONLY_VENDORS",
+    "Provider",
+    "Message",
+    "Frame",
+    "ToolSpec",
+    "StreamTiming",
+    "ProviderError",
+]
 
 # vendor alias -> module name inside simmy.providers
 VENDORS: dict[str, str] = {
-    "openai": "openai_responses",
-    "openai-responses": "openai_responses",
-    "openai-realtime": "openai_realtime",
-    "realtime": "openai_realtime",
-    "anthropic": "anthropic",
-    "claude": "anthropic",
     "gemini": "gemini",
     "google": "gemini",
     "gemini-live": "gemini_live",
     "gemini-computer-use": "gemini_computer_use",
-    "openrouter": "openrouter",
-    "deepseek": "deepseek",
-    "vercel": "vercel",
-    "openai-compatible": "openai_compatible",
-    "ollama": "openai_compatible",
-    "lmstudio": "openai_compatible",
-    "vllm": "openai_compatible",
-    "chatgpt": "chatgpt",
-    "codex": "chatgpt",
-    "claudecode": "claude_code",
-    "claude-code": "claude_code",
-    "claude-plan": "claude_code",
     "fake": "fake",
 }
+
+# Vendors permitted in Simmy's strict Gemini-only mode (plus `fake` for offline dry-run/tests).
+GEMINI_ONLY_VENDORS: frozenset[str] = frozenset(VENDORS)
 
 
 def instantiate(module: Any, suffix: str, rest: str, config: Config, **extra: Any) -> Any:
@@ -57,33 +52,19 @@ def instantiate(module: Any, suffix: str, rest: str, config: Config, **extra: An
     raise ValueError(f"{module.__name__} has no create() or *{suffix} class")
 
 
-# Vendors permitted in Simmy's strict Gemini-only mode (plus `fake` for offline dry-run/tests).
-GEMINI_ONLY_VENDORS: frozenset[str] = frozenset({"gemini", "google", "gemini-live", "gemini-computer-use", "fake"})
-
-
 def get_provider(spec: str, config: Config | None = None) -> Provider:
     config = config or Config()
     vendor, model = split_spec(spec)
     mod_name = VENDORS.get(vendor)
     if mod_name is None:
-        raise ValueError(f"unknown provider vendor {vendor!r}; known: {', '.join(sorted(VENDORS))}")
-    if getattr(config, "gemini_only", False) and vendor not in GEMINI_ONLY_VENDORS:
         raise ValueError(
             f"Simmy is restricted to Google Gemini Free Tier (gemini:*); provider {vendor!r} is disabled "
-            "(no third-party, local LLM, or paid fallback providers are allowed)."
+            f"(no third-party, local LLM, or paid fallback providers are allowed; known: {', '.join(sorted(VENDORS))})."
         )
-    if not model and vendor not in (
-        "fake",
-        "chatgpt",
-        "codex",
-        "claudecode",
-        "claude-code",
-        "claude-plan",
-    ):  # chatgpt: = Codex's default model
+    if not model and vendor != "fake":
         raise ValueError(f"provider spec {spec!r} needs a model, e.g. {vendor}:<model>")
     try:
         module = importlib.import_module(f"{__name__}.{mod_name}")
     except ModuleNotFoundError as exc:
         raise ValueError(f"provider {vendor!r} is not available in this build ({exc.name})") from exc
-    extra = {"vendor": vendor} if mod_name == "openai_compatible" else {}
-    return instantiate(module, "Provider", model, config, **extra)
+    return instantiate(module, "Provider", model, config)

@@ -12,18 +12,107 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_pyproject_is_standalone_simmy_with_no_local_ai_or_macos_deps():
-    data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    raw = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    data = tomllib.loads(raw)
     proj = data["project"]
     assert proj["name"] == "simmy"
     assert "simmy" in proj["scripts"]
     assert "openskydive" not in proj["scripts"]
 
-    all_deps = list(proj.get("dependencies", []))
-    for extra in proj.get("optional-dependencies", {}).values():
+    raw_lower = raw.lower()
+    assert "pillow" not in raw_lower, "pillow must not appear anywhere in pyproject.toml"
+    assert "msgpack" not in raw_lower, "msgpack must not appear anywhere in pyproject.toml"
+
+    core_deps = list(proj.get("dependencies", []))
+    core_names = {re.split(r"[=<>!~;\[\s]", dep, maxsplit=1)[0].lower().replace("_", "-") for dep in core_deps}
+    expected_core = {
+        "httpx",
+        "anyio",
+        "certifi",
+        "h11",
+        "httpcore",
+        "idna",
+        "typing-extensions",
+        "websockets",
+        "mss",
+    }
+    assert core_names == expected_core, (
+        f"core dependencies must be strictly the 9 pure-Python wheels: {sorted(core_names)}"
+    )
+    assert len(core_deps) == 9
+    for forbidden_core in ("mcp", "cryptography", "cffi", "pydantic-core", "rpds-py", "starlette", "uvicorn", "click"):
+        assert forbidden_core not in core_names, (
+            f"optional/native/server dep must not be in core dependencies: {forbidden_core}"
+        )
+
+    extras = proj.get("optional-dependencies", {})
+    assert "server" in extras
+    assert "mcp" in extras
+    for extra_name in ("server", "mcp"):
+        extra_names = {
+            re.split(r"[=<>!~;\[\s]", dep, maxsplit=1)[0].lower().replace("_", "-") for dep in extras[extra_name]
+        }
+        assert {"starlette", "uvicorn", "click"} <= extra_names, (
+            f"{extra_name} extra must retain starlette, uvicorn, and click"
+        )
+
+    all_deps = list(core_deps)
+    for extra in extras.values():
         all_deps.extend(extra)
     joined = "\n".join(all_deps).lower()
-    for forbidden in ("pyobjc", "onnxruntime", "onnx-asr", "faster-whisper", "ctranslate2", "numpy", "torch"):
+    for forbidden in (
+        "pyobjc",
+        "onnxruntime",
+        "onnx-asr",
+        "faster-whisper",
+        "ctranslate2",
+        "numpy",
+        "torch",
+        "pillow",
+        "msgpack",
+    ):
         assert forbidden not in joined, f"forbidden dependency in pyproject.toml: {forbidden}"
+
+
+def test_stage_simmy_ps1_enforces_sac_authenticode_gate_and_blocks_native_bloat():
+    text = (ROOT / "packaging" / "windows" / "stage-simmy.ps1").read_text(encoding="utf-8")
+    assert text.isascii(), "stage-simmy.ps1 must stay pure ASCII for Windows PowerShell 5.1 compatibility"
+    # Strips optional websockets C accelerator so pure-Python fallback is used.
+    assert "websockets" in text and "speedups*.pyd" in text
+    # Normalizes CacheDir and StageDir via GetFullPath before ZipFile extraction.
+    cache_norm = "$CacheDir = [System.IO.Path]::GetFullPath($CacheDir)"
+    stage_norm = "$StageDir = [System.IO.Path]::GetFullPath($StageDir)"
+    assert cache_norm in text
+    assert stage_norm in text
+    assert text.index(cache_norm) < text.index("System.IO.Compression.ZipFile")
+    assert text.index(stage_norm) < text.index("System.IO.Compression.ZipFile")
+    # Blocks Pillow, server-only wheels (starlette, uvicorn), and local AI runtimes.
+    assert "'PIL'" in text and "'pillow'" in text
+    assert "'starlette'" in text and "'uvicorn'" in text
+    # Enforces zero .pyd/.dll in site-packages and Authenticode signatures on all *.exe, *.dll, *.pyd.
+    assert "*.exe" in text and "*.dll" in text and "*.pyd" in text
+    assert "Get-AuthenticodeSignature" in text
+    assert "Python Software Foundation" in text
+    assert "Microsoft Corporation" in text
+    assert "SignerCertificate.Subject" in text
+    assert r"'(?i)(?:^|,\s*)O=(?:Python Software Foundation|Microsoft Corporation)(?:,|$)'" in text
+    assert 'Status -ne "Valid"' in text or 'Status -eq "Valid"' in text
+    # Smoke-tests pure-Python websockets.frames + Wave 2 modules after stripping speedups*.pyd and uses -LiteralPath.
+    assert (
+        "import simmy, simmy.win_host, simmy.cli, websockets.frames, "
+        "simmy.win_webview2, simmy.win_dcomp, simmy.win_audio, simmy.win_uia, simmy.win_capture"
+    ) in text
+    assert "Get-ChildItem -Path " not in text
+    assert "Test-Path -Path " not in text
+    # Stages Microsoft-signed WebView2Loader.dll strictly into brain\webview2\ with dual SHA-256 checks.
+    assert "webview2-loader.json" in text
+    assert "microsoft.web.webview2.nupkg" in text
+    assert "nupkg_sha256" in text and "dll_sha256" in text
+    assert "System.IO.Compression.ZipFile" in text
+    assert r'Join-Path $StageDir "brain\webview2"' in text
+    assert 'Join-Path $WebView2Dir "WebView2Loader.dll"' in text
+    assert r"bin\WebView2Loader.dll" not in text
+    assert r"site-packages\WebView2Loader.dll" not in text
 
 
 def test_python_embed_pin_is_valid_psf_https_with_sha256():
@@ -32,6 +121,18 @@ def test_python_embed_pin_is_valid_psf_https_with_sha256():
     assert spec["url"].endswith("-embed-amd64.zip")
     assert re.fullmatch(r"[0-9a-f]{64}", spec["sha256"])
     assert "Python Software Foundation" in spec["signer"]
+
+
+def test_webview2_loader_pin_is_valid_microsoft_nuget_with_sha256():
+    spec = json.loads((ROOT / "packaging" / "windows" / "webview2-loader.json").read_text(encoding="utf-8"))
+    assert spec["package"] == "Microsoft.Web.WebView2"
+    assert re.fullmatch(r"\d+\.\d+\.\d+\.\d+", spec["version"])
+    assert spec["url"].startswith("https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/")
+    assert spec["url"].endswith(".nupkg")
+    assert re.fullmatch(r"[0-9a-f]{64}", spec["nupkg_sha256"])
+    assert spec["dll_entry"] == "runtimes/win-x64/native/WebView2Loader.dll"
+    assert re.fullmatch(r"[0-9a-f]{64}", spec["dll_sha256"])
+    assert spec["signer"] == "Microsoft Corporation"
 
 
 def test_wix_manifest_is_per_user_psf_signed_and_preserves_upgrade_code():
@@ -60,6 +161,8 @@ def test_uninstall_ps1_cleans_up_without_touching_data_by_default():
     code_lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
     assert code_lines[-1] == "Uninstall-Simmy"
     assert "SIMMY_PURGE_DATA" in text
+    assert "/delete:LegacyGeneric:target=Simmy:GEMINI_API_KEY" in text
+    assert "/delete:Simmy:GEMINI_API_KEY" in text
     assert "openskydive" not in text.lower()
 
 
