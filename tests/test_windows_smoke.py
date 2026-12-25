@@ -277,16 +277,16 @@ def test_probe_uia_mta_probe_success_and_errors(smoke, monkeypatch):
 
     # Error path: exceeds 3.0 s budget
     ticks = iter([100.0, 103.5])
-    monkeypatch.setattr(smoke.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(smoke.time, "monotonic", lambda: next(ticks, 103.5))
     res_slow = smoke.probe_uia_mta_probe(is_windows=True)
     assert res_slow.passed is False
     assert "3.0s" in res_slow.detail
 
     # Error path: invalid snapshot source
-    bad_snap = win_uia.UIASnapshot(label=None, hwnd=0, elements=[], context={}, summary="", source="invalid_source")
+    bad_snap = win_uia.UIASnapshot(label=None, hwnd=42, elements=[], context={}, summary="", source="invalid_source")
     monkeypatch.setattr(win_uia, "query_foreground_ax_rich", lambda: bad_snap)
     ticks2 = iter([200.0, 200.1])
-    monkeypatch.setattr(smoke.time, "monotonic", lambda: next(ticks2))
+    monkeypatch.setattr(smoke.time, "monotonic", lambda: next(ticks2, 200.1))
     res_bad = smoke.probe_uia_mta_probe(is_windows=True)
     assert res_bad.passed is False
 
