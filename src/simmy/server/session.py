@@ -153,10 +153,12 @@ MAX_TALK_S = 120
 
 
 class Session:
-    def __init__(self, cfg, ws=None):
+    def __init__(self, cfg, ws=None, undo_stack=None, vfs_store=None):
         self.ws = ws
         self.local = ws is None
         self.cfg = cfg
+        self.undo_stack = undo_stack
+        self.vfs_store = vfs_store
         self.id = "s_" + uuid.uuid4().hex
         self.clock = SessionClock()
         self.ring = FrameRing(cfg.ring_size)
@@ -962,7 +964,15 @@ class Session:
         elements = self.elements if self.target_app and not self.local else None
         chooser = None if getattr(decider, "name", "") == "local" else decider
         resolver = Resolver(ax, grounder, self.ring.newest, chooser=chooser, elements=elements)
-        agent = LiveAgent(self, backend, resolver, decider, custom_instructions=self.memory)
+        agent = LiveAgent(
+            self,
+            backend,
+            resolver,
+            decider,
+            custom_instructions=self.memory,
+            undo_stack=self.undo_stack,
+            vfs_store=self.vfs_store,
+        )
         try:
             await agent.start()
         except Exception as exc:

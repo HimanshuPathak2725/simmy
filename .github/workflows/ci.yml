@@ -90,6 +90,15 @@ jobs:
         run: |
           packaging/windows/build-msi.ps1
           packaging/windows/build-portable.ps1 -ReuseStageDir packaging/windows/out/stage
+          $msi = Get-ChildItem -Path packaging/windows/out -Filter "Simmy-*-x64.msi" | Select-Object -First 1
+          if (-not $msi) { throw "MSI installer missing" }
+          $zip = Get-ChildItem -Path packaging/windows/out -Filter "Simmy-*-x64-portable.zip" | Select-Object -First 1
+          if (-not $zip) { throw "Portable ZIP missing" }
+          $msiMb = [math]::Round($msi.Length / 1MB, 2)
+          $zipMb = [math]::Round($zip.Length / 1MB, 2)
+          Write-Host "MSI size:          $msiMb MB ($($msi.Name))"
+          Write-Host "Portable ZIP size: $zipMb MB ($($zip.Name))"
+          if ($msiMb -ge 18.0) { throw "MSI exceeded 18 MB budget: $msiMb MB" }
       - name: Smoke-test extracted portable runtime
         shell: pwsh
         run: |
@@ -97,8 +106,13 @@ jobs:
           if (-not $zip) { throw "Portable ZIP missing" }
           $smoke = Join-Path $env:RUNNER_TEMP "simmy-smoke"
           Expand-Archive -Path $zip.FullName -DestinationPath $smoke -Force
-          & (Join-Path $smoke "brain\python\python.exe") -I -B -m simmy.cli --version
+          $py = Join-Path $smoke "brain\python\python.exe"
+          & $py -I -B -m simmy.cli --version
           if ($LASTEXITCODE -ne 0) { throw "Portable CLI smoke test failed" }
+          & $py -I -B scripts\ci\windows_smoke.py --stage-dir $smoke --require-isolated
+          if ($LASTEXITCODE -ne 0) { throw "Windows OS/COM smoke test suite failed" }
+          & $py -I -B -c "import runpy, sys; sys.path.append('.'); sys.argv = ['bench.win_eval', '--mode', 'offline']; runpy.run_module('bench.win_eval', run_name='__main__', alter_sys=True)"
+          if ($LASTEXITCODE -ne 0) { throw "Offline Windows evaluation harness failed" }
 
   gitleaks:
     name: gitleaks

@@ -46,7 +46,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from . import redact as redact_mod
-from . import win_audio, win_capture
+from . import win_audio, win_capture, win_uia
 from .brain.dual_track import TrackAExecutor, TrackRouter
 from .brain.guards import (
     ApprovalStabilityGuard,
@@ -63,9 +63,26 @@ from .config import (
 from .draw import ALL_DRAW_VERBS
 from .live.tools_consolidated import CONSOLIDATED_TOOLS
 from .redact import redact
+from .safety.gate import SafetyGate
 from .server import Hub, UI_HTML_PATH, _start_windows_control, socket_path
 from .server.session import HEADER
 from .server.transport import InProcessTransport
+from .skills_and_undo import (
+    CompiledSkillEngine,
+    SkillStep,
+    SkillValidationError,
+    UndoEntry,
+    UndoStack,
+    undo_result_to_dict,
+)
+from .slash_commands import (
+    SMTCController,
+    SelectionActionRouter,
+    SlashCommandRouter,
+    SmartClipboardHistory,
+    TimerManager,
+)
+from .vfs_memory import VFSMemoryError, VFSMemoryStore, VFSSecretError
 from .win_audio import (
     BackchannelFilter,
     BargeInAction,
@@ -89,6 +106,7 @@ from .win_cred import (
     skills_dir,
     vfs_dir,
 )
+from .win_cua import CuaAction, CuaExecutor, CuaResult
 from .win_dcomp import DirectCompositionOverlay
 from .win_uia import (
     extract_window_context,
@@ -269,7 +287,7 @@ VALID_THEMES = frozenset({"dark", "light"})
 VALID_MODES = frozenset({"drive"})
 VALID_ACTION_SPEEDS = frozenset({"careful", "slow", "deliberate", "balanced", "fast"})
 VALID_FOCUS_POLICIES = frozenset({"automatic", "keep-in-simmy", "keep-in-target"})
-VALID_PANELS = frozenset({"compact", "onboarding", "settings", "palette", "chat"})
+VALID_PANELS = frozenset({"dot", "compact", "onboarding", "settings", "palette", "chat"})
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "onboarding_complete": False,
@@ -1048,7 +1066,21 @@ class SimmyHost:
             self.panel = "compact"
 
         self.cfg = _build_brain_config(self.settings)
-        self.hub = Hub(self.cfg)
+        # Wave 3 shared superpowers state wired into Hub -> Session -> LiveAgent
+        self.clipboard_history = SmartClipboardHistory()
+        self.undo_stack = UndoStack()
+        self.vfs_store = VFSMemoryStore()
+        self.skill_engine = CompiledSkillEngine()
+        self.timer_manager = TimerManager()
+        self.selection_router = SelectionActionRouter()
+        self.cua_executor = CuaExecutor()
+        self.slash_router = SlashCommandRouter(
+            clipboard_history=self.clipboard_history,
+            undo_stack=self.undo_stack,
+            skill_engine=self.skill_engine,
+            timers=self.timer_manager,
+        )
+        self.hub = Hub(self.cfg, undo_stack=self.undo_stack, vfs_store=self.vfs_store)
         self._window_nonce: str = secrets.token_hex(16)
         self._app: Any = None
 
@@ -1088,6 +1120,9 @@ class SimmyHost:
             else ((settings_file.parent / "chat_history.json") if settings_file is not None else None)
         )
         self.chat_history: list[dict[str, Any]] = load_chat_history(self._chat_history_file)
+        self._selection_track_a_fn: Any = None
+        self._skill_self_heal_fn: Any = None
+        self._skill_confirm_fn: Any = None
 
         # Media / capture / echo guard / backchannel state
         self._epoch = time.monotonic()
@@ -1227,6 +1262,9 @@ class SimmyHost:
     ) -> None:
         if state is not None:
             self.state = state
+            if self.overlay is not None and hasattr(self.overlay, "set_mood"):
+                with contextlib.suppress(Exception):
+                    self.overlay.set_mood(state)
         if action_status is not None:
             self.action_status = action_status
         if mic_level is not None:
@@ -1372,6 +1410,12 @@ class SimmyHost:
             await self._handle_copy_text(msg)
         elif kind == "open_external_url":
             await self._handle_open_external_url(msg)
+        elif kind == "undo_last":
+            await self._handle_undo_last()
+        elif kind == "run_skill":
+            await self._handle_run_skill(msg)
+        elif kind == "selection_action":
+            await self._handle_selection_action(msg)
 
     async def _wait_for_brain(self, timeout_s: float = 5.0) -> bool:
         deadline = time.monotonic() + timeout_s
@@ -1445,6 +1489,21 @@ class SimmyHost:
     # ------------------------------------------------------- UI action handlers
     async def _handle_submit_text(self, text: str, *, use_snip: bool = False) -> None:
         self._last_activity_at = time.monotonic()
+        instant_cmd = (
+            self.slash_router.resolve_instant_command(text)
+            if (self.slash_router is not None and not use_snip)
+            else None
+        )
+        if instant_cmd is not None and self.slash_router is not None:
+            self.append_chat_history("user", text)
+            await self.broadcast_ui({"type": "transcript", "role": "user", "text": text, "final": True})
+            res = await self.slash_router.dispatch(instant_cmd, host=self, undo_handlers=self._undo_handlers())
+            reply = str((res or {}).get("reply") or "").strip()
+            if reply:
+                self.append_chat_history("assistant", reply)
+                await self.broadcast_ui({"type": "transcript", "role": "agent", "text": reply, "final": True})
+            return
+
         self.paused = False
         self._flush_speaker()
         self.negation_lock.update_from_turn(text, from_user=True)
@@ -1623,6 +1682,24 @@ class SimmyHost:
                             if blk:
                                 await self.emit_log(f"Track A step blocked (NegationLock): {blk}")
                                 return False, blk, did_mutate
+                        if op == "click" and matched is not None and int(matched.get("elem_ptr") or 0) > 0:
+                            cua_res = await self.execute_cua_action(
+                                CuaAction(
+                                    op="click",
+                                    hwnd=int(matched.get("hwnd") or 0),
+                                    target=tgt,
+                                    elem_ptr=int(matched["elem_ptr"]),
+                                    target_element=dict(matched),
+                                    allow_foreground=False,
+                                )
+                            )
+                            if cua_res.ok:
+                                did_mutate = True
+                                continue
+                            if cua_res.blocked:
+                                reason = cua_res.detail or cua_res.block_reason or "Blocked by CUA gate"
+                                await self.emit_log(f"Track A step blocked (CUA): {reason}")
+                                return False, reason, did_mutate
                         if matched is not None and all(k in matched for k in ("x", "y", "w", "h")):
                             cx = int(round(float(matched["x"]) + float(matched["w"]) / 2.0))
                             cy = int(round(float(matched["y"]) + float(matched["h"]) / 2.0))
@@ -1717,6 +1794,17 @@ class SimmyHost:
                         self._last_frame_jpeg = jpeg_bytes
 
         uia_summary, uia_elements = await self._capture_uia_summary()
+        vfs_block = ""
+        if getattr(self, "vfs_store", None) is not None:
+            with contextlib.suppress(Exception):
+                vfs_block = str(self.vfs_store.render_fenced_prompt_block() or "")
+        sys_parts: list[str] = []
+        if vfs_block:
+            sys_parts.append(vfs_block)
+        custom_inst = str(self.settings.get("custom_instructions") or "").strip()
+        if custom_inst:
+            sys_parts.append(custom_inst)
+        system_instruction = "\n\n".join(sys_parts)
 
         exec_obj = executor or TrackAExecutor(
             model=self.settings["planner_model"],
@@ -1724,13 +1812,15 @@ class SimmyHost:
             negation_lock=self.negation_lock,
         )
         run_fn = getattr(exec_obj, "run", None) or getattr(exec_obj, "execute", None)
-        result = await run_fn(
-            text,
-            jpeg_bytes=jpeg_bytes,
-            uia_summary=uia_summary,
-            tools=CONSOLIDATED_TOOLS if tools is None else tools,
-            negation_lock=self.negation_lock,
-        )
+        run_kwargs: dict[str, Any] = {
+            "jpeg_bytes": jpeg_bytes,
+            "uia_summary": uia_summary,
+            "tools": CONSOLIDATED_TOOLS if tools is None else tools,
+            "negation_lock": self.negation_lock,
+        }
+        if system_instruction:
+            run_kwargs["system_instruction"] = system_instruction
+        result = await run_fn(text, **_filter_supported_kwargs(run_fn, run_kwargs))
         self._track_a_history.append({"user": text[:300], "ok": bool(getattr(result, "ok", False))})
         if len(self._track_a_history) > 12:
             del self._track_a_history[:-12]
@@ -2015,6 +2105,9 @@ class SimmyHost:
         await self.emit_log("Session memory cleared.")
 
     async def _handle_clear_chat(self) -> None:
+        if getattr(self, "vfs_store", None) is not None and self.chat_history:
+            with contextlib.suppress(Exception):
+                self.vfs_store.flush_before_compaction(list(self.chat_history))
         self.chat_history = []
         target = self._chat_history_file or chat_history_path()
         with contextlib.suppress(OSError):
@@ -2306,144 +2399,111 @@ class SimmyHost:
         )
 
     async def _handle_vfs_read(self, msg: dict[str, Any]) -> None:
-        filename = str(msg.get("filename") or "")
-        target, err = resolve_jailed_vfs_path(filename)
-        if target is None:
-            await self.broadcast_ui(
-                {"type": "vfs_data", "ok": False, "filename": filename, "content": "", "error": err or "Rejected."}
-            )
-            return
-        content = ""
+        filename = str(msg.get("filename") or "").strip()
         try:
-            if target.exists():
-                if _is_link_or_junction(target) or not target.is_file():
-                    await self.broadcast_ui(
-                        {
-                            "type": "vfs_data",
-                            "ok": False,
-                            "filename": filename,
-                            "content": "",
-                            "error": "Refused: invalid VFS file.",
-                        }
-                    )
-                    return
-                raw_bytes = target.read_bytes()[:VFS_MAX_BYTES]
-                content = redact(raw_bytes.decode("utf-8", errors="replace"))
-        except OSError as exc:
+            content = self.vfs_store.read_file(filename)
+        except (VFSMemoryError, OSError) as exc:
             await self.broadcast_ui(
                 {"type": "vfs_data", "ok": False, "filename": filename, "content": "", "error": str(exc)}
             )
             return
-        await self.broadcast_ui({"type": "vfs_data", "ok": True, "filename": target.name, "content": content})
+        content = re.sub(r"\[redacted\s+[^\]]+\]", "[redacted]", content)
+        await self.broadcast_ui({"type": "vfs_data", "ok": True, "filename": filename, "content": content})
 
     async def _handle_vfs_write(self, msg: dict[str, Any]) -> None:
-        filename = str(msg.get("filename") or "")
+        filename = str(msg.get("filename") or "").strip()
         content = msg.get("content")
-        target, err = resolve_jailed_vfs_path(filename)
-        if target is None:
-            await self.broadcast_ui(
-                {"type": "vfs_saved", "ok": False, "filename": filename, "error": err or "Rejected."}
-            )
-            return
         if not isinstance(content, str):
             await self.broadcast_ui(
-                {"type": "vfs_saved", "ok": False, "filename": target.name, "error": "Content must be text."}
+                {"type": "vfs_saved", "ok": False, "filename": filename, "error": "Content must be text."}
             )
             return
-
-        raw_bytes = content.encode("utf-8")
-        if len(raw_bytes) > VFS_MAX_BYTES:
-            await self.broadcast_ui(
-                {
-                    "type": "vfs_saved",
-                    "ok": False,
-                    "filename": target.name,
-                    "error": f"File exceeds {VFS_MAX_BYTES // 1024} KB limit.",
-                }
-            )
-            return
-
-        from .live.tools_win import looks_like_secret
-
-        secret_reason = looks_like_secret(content)
-        if secret_reason is not None or redact(content) != content:
-            await self.broadcast_ui(
-                {
-                    "type": "vfs_saved",
-                    "ok": False,
-                    "filename": target.name,
-                    "blocked": True,
-                    "error": f"Refused: content appears to contain a sensitive {secret_reason or 'secret'}.",
-                }
-            )
-            return
-
-        root = target.parent
         try:
-            root.mkdir(parents=True, exist_ok=True)
-            if _is_link_or_junction(root) or _is_link_or_junction(target):
-                await self.broadcast_ui(
-                    {
-                        "type": "vfs_saved",
-                        "ok": False,
-                        "filename": target.name,
-                        "error": "Refused: symlink or junction detected.",
-                    }
-                )
-                return
-            fd, tmp_name = tempfile.mkstemp(dir=str(root), prefix=f".{target.name}.", suffix=".tmp")
-            tmp_path = Path(tmp_name)
-            try:
-                with os.fdopen(fd, "wb") as fh:
-                    fh.write(raw_bytes)
-                    fh.flush()
-                    os.fsync(fh.fileno())
-                os.replace(tmp_path, target)
-            except BaseException:
-                tmp_path.unlink(missing_ok=True)
-                raise
-        except OSError as exc:
-            await self.broadcast_ui({"type": "vfs_saved", "ok": False, "filename": target.name, "error": str(exc)})
+            target = self.vfs_store.write_file(filename, content)
+        except VFSSecretError as exc:
+            await self.broadcast_ui(
+                {
+                    "type": "vfs_saved",
+                    "ok": False,
+                    "filename": filename,
+                    "blocked": True,
+                    "error": str(exc),
+                }
+            )
             return
-
-        await self.broadcast_ui({"type": "vfs_saved", "ok": True, "filename": target.name, "bytes": len(raw_bytes)})
+        except (VFSMemoryError, OSError) as exc:
+            await self.broadcast_ui({"type": "vfs_saved", "ok": False, "filename": filename, "error": str(exc)})
+            return
+        written_bytes = len(content.replace("\r\n", "\n").replace("\r", "\n").encode("utf-8"))
+        await self.broadcast_ui({"type": "vfs_saved", "ok": True, "filename": target.name, "bytes": written_bytes})
 
     async def _handle_list_skills(self) -> None:
-        root = skills_dir()
         skills: list[dict[str, Any]] = []
-        if root.is_dir() and not root.is_symlink():
+        seen_files: set[str] = set()
+        try:
+            compiled = self.skill_engine.list_skills()
+        except OSError as exc:
+            log.debug("list_skills error: %s", exc)
+            compiled = []
+        for sk in compiled[:MAX_SKILLS_LIST]:
+            fname = f"{sk.skill_id}.json"
+            seen_files.add(fname.lower())
+            skills.append(
+                {
+                    "id": redact(str(sk.skill_id)[:120]),
+                    "name": redact(str(sk.name)[:120]),
+                    "description": redact(str(sk.description)[:240]),
+                    "steps_count": len(sk.steps),
+                    "filename": fname,
+                }
+            )
+        # Backwards-compatible fallback for pre-v1 skill JSON files that omit "schema".
+        root = getattr(self.skill_engine, "skills_root", None) or skills_dir()
+        if len(skills) < MAX_SKILLS_LIST and root.is_dir() and not _is_link_or_junction(root):
             try:
+                from .live.tools_win import looks_like_secret
+
                 with os.scandir(root) as entries:
                     json_entries = sorted(
                         (
                             e
                             for e in entries
-                            if e.name.endswith(".json") and not e.is_symlink() and e.is_file(follow_symlinks=False)
+                            if e.name.endswith(".json")
+                            and e.name.lower() not in seen_files
+                            and not e.is_symlink()
+                            and e.is_file(follow_symlinks=False)
                         ),
                         key=lambda e: e.name.lower(),
                     )
-                for entry in json_entries[:MAX_SKILLS_LIST]:
+                for entry in json_entries:
+                    if len(skills) >= MAX_SKILLS_LIST:
+                        break
+                    p = Path(entry.path)
+                    if _is_link_or_junction(p):
+                        continue
                     try:
-                        p = Path(entry.path)
                         raw = p.read_bytes()[:65536].decode("utf-8-sig", errors="replace")
                         parsed = json.loads(raw)
                     except (OSError, ValueError, TypeError):
                         continue
-                    if not isinstance(parsed, dict):
+                    if not isinstance(parsed, dict) or "schema" in parsed:
+                        continue
+                    if looks_like_secret(raw) is not None:
                         continue
                     steps = parsed.get("steps")
-                    steps_count = len(steps) if isinstance(steps, list) else 0
+                    if not isinstance(steps, list):
+                        continue
                     skills.append(
                         {
-                            "id": redact(str(parsed.get("id") or p.stem)[:120]),
+                            "id": redact(str(parsed.get("skill_id") or parsed.get("id") or p.stem)[:120]),
                             "name": redact(str(parsed.get("name") or p.stem)[:120]),
                             "description": redact(str(parsed.get("description") or "")[:240]),
-                            "steps_count": steps_count,
+                            "steps_count": len(steps),
                             "filename": entry.name,
                         }
                     )
             except OSError as exc:
-                log.debug("list_skills scan error: %s", exc)
+                log.debug("list_skills legacy scan error: %s", exc)
         await self.broadcast_ui({"type": "skills_list", "skills": skills})
 
     def _save_window_pos_sync(self, x: Any, y: Any) -> list[float] | None:
@@ -2475,7 +2535,7 @@ class SimmyHost:
         if not isinstance(text, str) or not text:
             await self.broadcast_ui({"type": "toast", "ok": False, "message": "Nothing to copy."})
             return
-        from .live.tools_win import clipboard_write, looks_like_secret
+        from .live.tools_win import clipboard_read, clipboard_write, looks_like_secret
 
         reason = looks_like_secret(text)
         if reason is not None or redact(text) != text:
@@ -2483,11 +2543,579 @@ class SimmyHost:
                 {"type": "toast", "ok": False, "message": f"Refused: text appears to contain a {reason or 'secret'}."}
             )
             return
+
+        prev_clip: str | None = None
+        try:
+            prev_res = await asyncio.to_thread(clipboard_read)
+            if isinstance(prev_res, dict) and prev_res.get("ok") and isinstance(prev_res.get("text"), str):
+                prev_clip = prev_res["text"]
+        except Exception:
+            prev_clip = None
+
         res = await asyncio.to_thread(clipboard_write, text)
         if res.get("ok"):
+            if prev_clip is not None and self.undo_stack is not None:
+                with contextlib.suppress(Exception):
+                    self.undo_stack.push(
+                        UndoEntry(
+                            kind="clipboard",
+                            payload={"previous_text": prev_clip},
+                            description="Restore previous clipboard text",
+                        )
+                    )
+            if self.clipboard_history is not None:
+                with contextlib.suppress(Exception):
+                    self.clipboard_history.push(text)
             await self.broadcast_ui({"type": "toast", "ok": True, "message": "Copied to clipboard."})
         else:
             await self.broadcast_ui({"type": "toast", "ok": False, "message": str(res.get("error") or "Copy failed.")})
+
+    # ---------------------------------------------- Wave 3 Undo / Skill / CUA
+    def _capture_window_geometry_for_undo(self, hwnd: int) -> tuple[int, int, int, int] | None:
+        if not hwnd:
+            return None
+        if self.native is not None and hasattr(self.native, "get_window_rect_phys"):
+            with contextlib.suppress(Exception):
+                raw = self.native.get_window_rect_phys(hwnd)
+                if isinstance(raw, (tuple, list)) and len(raw) == 4 and int(raw[2]) > 0 and int(raw[3]) > 0:
+                    return (int(raw[0]), int(raw[1]), int(raw[2]), int(raw[3]))
+        if sys.platform == "win32":
+            user32 = _get_win_user32()
+            if user32 is not None and hasattr(user32, "GetWindowRect"):
+                with contextlib.suppress(Exception):
+                    import ctypes
+                    from ctypes import wintypes
+
+                    rc = wintypes.RECT()
+                    if user32.GetWindowRect(hwnd, ctypes.byref(rc)):
+                        rw = int(rc.right) - int(rc.left)
+                        rh = int(rc.bottom) - int(rc.top)
+                        if rw > 0 and rh > 0:
+                            return (int(rc.left), int(rc.top), rw, rh)
+        return None
+
+    def _capture_window_undo_snapshot(self) -> tuple[int, tuple[int, int, int, int]] | None:
+        if self.undo_stack is None:
+            return None
+        hwnd = self._get_target_foreground_hwnd()
+        rect = self._capture_window_geometry_for_undo(hwnd)
+        if hwnd and rect is not None:
+            return (int(hwnd), rect)
+        return None
+
+    def _record_window_geometry_undo(
+        self,
+        snapshot: tuple[int, tuple[int, int, int, int]] | None,
+        target: str,
+        layout: str,
+    ) -> None:
+        if self.undo_stack is None or snapshot is None:
+            return
+        hwnd, rect = snapshot
+        with contextlib.suppress(Exception):
+            self.undo_stack.push(
+                UndoEntry(
+                    kind="window_geometry",
+                    payload={"hwnd": int(hwnd), "rect": list(rect)},
+                    description=f"Arrange {target or '_active'} ({layout})",
+                )
+            )
+
+    def _push_window_geometry_undo(self, target: str, layout: str) -> None:
+        self._record_window_geometry_undo(self._capture_window_undo_snapshot(), target, layout)
+
+    def _undo_handlers(self) -> dict[str, Any]:
+        def _restore_window_geometry(hwnd: int, rect: list[int]) -> bool:
+            if not hwnd or len(rect) != 4:
+                return False
+            rx, ry, rw, rh = (int(v) for v in rect)
+            if self.native is not None:
+                if hasattr(self.native, "restore_window_rect"):
+                    return bool(self.native.restore_window_rect(hwnd, rx, ry, rw, rh))
+                if hasattr(self.native, "resize_window"):
+                    return bool(
+                        self.native.resize_window(
+                            hwnd,
+                            rw,
+                            rh,
+                            x=rx,
+                            y=ry,
+                            logical=False,
+                            top_crop=0,
+                            side_crop=0,
+                        )
+                    )
+            if sys.platform == "win32":
+                user32 = _get_win_user32()
+                if user32 is not None and hasattr(user32, "SetWindowPos"):
+                    return bool(user32.SetWindowPos(hwnd, None, rx, ry, rw, rh, 0x0004 | 0x0010))
+            return False
+
+        def _restore_clipboard(prev_text: str) -> bool:
+            from .live.tools_win import clipboard_write
+
+            cw = clipboard_write(prev_text)
+            return bool(cw.get("ok"))
+
+        return {
+            "window_geometry": _restore_window_geometry,
+            "clipboard": _restore_clipboard,
+        }
+
+    async def _handle_undo_last(self) -> dict[str, Any]:
+        """Execute 0-LLM LIFO undo and broadcast toast + transcript."""
+        res = self.undo_stack.undo_last(handlers=self._undo_handlers())
+        res_dict = undo_result_to_dict(res)
+        if res.ok:
+            msg = f"Undid {res.kind}: {res.description}" if res.description else f"Undid {res.kind}."
+            await self.broadcast_ui({"type": "toast", "ok": True, "message": msg, "undo": res_dict})
+            self.append_chat_history("assistant", msg)
+            await self.broadcast_ui({"type": "transcript", "role": "agent", "text": msg, "final": True})
+        else:
+            msg = res.error or "Nothing to undo."
+            await self.broadcast_ui({"type": "toast", "ok": False, "message": msg, "undo": res_dict})
+            await self.broadcast_ui({"type": "transcript", "role": "agent", "text": msg, "final": True})
+        return res_dict
+
+    def arrange_window(self, target: str, layout: str) -> bool:
+        """Window-tiling backend method for SlashCommandRouter `/tile`."""
+        driver = self._ensure_input_driver()
+        if driver is None or not hasattr(driver, "arrange_window"):
+            return False
+        before_snapshot = self._capture_window_undo_snapshot()
+        ok = bool(driver.arrange_window(target, layout))
+        if ok:
+            self._record_window_geometry_undo(before_snapshot, target, layout)
+        return ok
+
+    def focus_window(self, target: str) -> bool:
+        """Window-focus backend method for SlashCommandRouter `/focus`."""
+        driver = self._ensure_input_driver()
+        if driver is None or not hasattr(driver, "focus_window"):
+            return False
+        return bool(driver.focus_window(target))
+
+    def media(self, action: str) -> bool | dict[str, Any]:
+        """Media control backend method for SlashCommandRouter `/media`."""
+        raw = (action or "").strip().lower()
+        norm = SMTCController.normalize_action(raw) if raw else "toggle"
+        if norm == "status":
+            smtc = getattr(self.slash_router, "smtc", None) or SMTCController()
+            status_info = smtc.status()
+            if not status_info.get("ok") and sys.platform != "win32" and getattr(smtc, "_backend", None) is None:
+                status_info = {
+                    "ok": True,
+                    "action": "status",
+                    "platform": sys.platform,
+                    "backend": "smtc-unavailable",
+                    "available": False,
+                    "tokens_used": 0,
+                }
+            return {"ok": bool(status_info.get("ok", True)), "status": status_info}
+
+        driver_action = "play_pause" if norm in ("", "play", "pause", "toggle") else norm
+        driver = self._ensure_input_driver()
+        if driver is None or not hasattr(driver, "media"):
+            return False
+        return bool(driver.media(driver_action))
+
+    def _count_skill_files_fast(self) -> int:
+        """Cheaply count non-symlink ``*.json`` skill files via ``os.scandir`` (0 file reads)."""
+        root = getattr(self.skill_engine, "skills_root", None) or skills_dir()
+        try:
+            if not root.is_dir() or _is_link_or_junction(root):
+                return 0
+            count = 0
+            with os.scandir(root) as entries:
+                for entry in entries:
+                    try:
+                        if (
+                            entry.name.endswith(".json")
+                            and not entry.is_symlink()
+                            and entry.is_file(follow_symlinks=False)
+                        ):
+                            count += 1
+                    except OSError:
+                        continue
+            return count
+        except OSError:
+            return 0
+
+    def health_snapshot(self) -> dict[str, Any]:
+        """Instant <1 ms local health snapshot for SlashCommandRouter `/health`."""
+        return {
+            "platform": sys.platform,
+            "state": self.state,
+            "brain_ready": self.brain_ready,
+            "live_on": self.live_on,
+            "mic_on": self.mic_on,
+            "active_timers": len(self.timer_manager.list_active()),
+            "clipboard_items": len(self.clipboard_history),
+            "undo_depth": len(self.undo_stack),
+            "skills_count": self._count_skill_files_fast(),
+            "dnd": bool(getattr(self.slash_router, "_dnd_enabled", False)),
+        }
+
+    async def execute_cua_action(
+        self,
+        action: CuaAction,
+        *,
+        safety_gate: SafetyGate | None = None,
+    ) -> CuaResult:
+        """Run a background-first 4-rung CUA action guarded by SafetyGate & NegationLock."""
+        gate = safety_gate if safety_gate is not None else SafetyGate(platform="windows")
+        return await asyncio.to_thread(
+            self.cua_executor.execute,
+            action,
+            safety_gate=gate,
+            negation_lock=self.negation_lock,
+        )
+
+    @staticmethod
+    def _is_uia_element_sensitive(el: dict[str, Any]) -> bool:
+        """Return True if a UIA element dict is a password or sensitive credential control."""
+        raw_ct = el.get("control_type")
+        ct = int(raw_ct) if isinstance(raw_ct, int) and not isinstance(raw_ct, bool) else None
+        role = str(el.get("role") or (raw_ct if isinstance(raw_ct, str) else "") or "")
+        return bool(
+            win_uia.is_sensitive_element(
+                is_password=bool(el.get("is_password", False)),
+                control_type=ct,
+                role=role,
+                name=str(el.get("name") or el.get("title") or ""),
+                label=str(el.get("label") or ""),
+                placeholder=str(el.get("placeholder") or ""),
+                automation_id=str(el.get("automation_id") or el.get("id") or ""),
+                help_text=str(el.get("help_text") or ""),
+                hwnd=int(el.get("hwnd") or 0),
+                win32_style=int(el.get("win32_style") or 0),
+                password_char=int(el.get("password_char") or 0),
+                msaa_state=int(el.get("msaa_state") or 0),
+            )
+        )
+
+    @classmethod
+    def _elements_have_sensitive_focus(cls, els: list[dict[str, Any]]) -> bool:
+        for el in els:
+            if bool(el.get("is_password", False)) and el.get("enabled", True) is not False:
+                return True
+        focused = [e for e in els if e.get("focused") is True]
+        inspect_els = focused if focused else els
+        return any(cls._is_uia_element_sensitive(el) for el in inspect_els)
+
+    async def _default_skill_self_heal(
+        self,
+        skill: Any,
+        step_idx: int,
+        step: SkillStep,
+        elements: list[dict[str, Any]],
+    ) -> dict[str, Any] | None:
+        """Track A self-heal callback invoked ONLY when a compiled skill locator misses."""
+        if not elements or not has_gemini_api_key():
+            return None
+        compact = [
+            {
+                "index": i,
+                "name": str(el.get("name") or el.get("title") or "")[:80],
+                "role": str(el.get("role") or el.get("control_type") or "")[:40],
+                "automation_id": str(el.get("automation_id") or el.get("id") or "")[:60],
+            }
+            for i, el in enumerate(elements[:40])
+            if isinstance(el, dict) and not self._is_uia_element_sensitive(el)
+        ]
+        if not compact:
+            return None
+        allowed_indices = {int(item["index"]) for item in compact}
+        prompt = (
+            f"Compiled skill {getattr(skill, 'skill_id', '')!r} step #{step_idx} ({step.op}) missed locator "
+            f"{step.locator.to_dict() if step.locator else {}}. Pick the single best matching UIA element index "
+            f'from this list and reply ONLY with JSON {{"index": <int>}} or {{"index": null}}:\n'
+            f"{json.dumps(compact)}"
+        )
+        exec_obj = TrackAExecutor(
+            model=self.settings["planner_model"],
+            api_key=load_gemini_api_key(),
+            negation_lock=self.negation_lock,
+        )
+        res = await exec_obj.run(prompt, jpeg_bytes=self._last_frame_jpeg or None, negation_lock=self.negation_lock)
+        if not getattr(res, "ok", False) or not getattr(res, "text", ""):
+            return None
+        match = re.search(r'"index"\s*:\s*(\d+)', res.text)
+        if not match:
+            return None
+        chosen_idx = int(match.group(1))
+        if chosen_idx in allowed_indices and 0 <= chosen_idx < len(elements):
+            return dict(elements[chosen_idx])
+        return None
+
+    async def _handle_run_skill(self, msg: dict[str, Any]) -> dict[str, Any]:
+        """Load and replay a declarative compiled UIA skill with SafetyGate + NegationLock + self-heal."""
+        skill_id = str(msg.get("skill_id") or msg.get("id") or "").strip()
+        if not skill_id:
+            err = "run_skill requires a skill_id."
+            await self.broadcast_ui({"type": "toast", "ok": False, "message": err})
+            return {"ok": False, "error": err}
+
+        try:
+            skill = self.skill_engine.load_skill(skill_id)
+        except (FileNotFoundError, SkillValidationError, ValueError) as exc:
+            err = str(exc)
+            await self.broadcast_ui({"type": "toast", "ok": False, "message": err})
+            return {"ok": False, "skill_id": skill_id, "error": err}
+
+        async def _elements_fn() -> list[dict[str, Any]]:
+            _summary, els = await self._capture_uia_summary()
+            if els:
+                return els
+            return list(self._last_uia_elements)
+
+        gate = SafetyGate(platform="windows")
+        raw_confirm_fn = self._skill_confirm_fn
+        msg_confirmed = bool(msg.get("confirmed", False))
+        confirmed_steps: set[int] = set()
+
+        async def _tracking_confirm_fn(step: SkillStep, reason: str) -> bool:
+            if raw_confirm_fn is None:
+                return False
+            try:
+                sig = inspect.signature(raw_confirm_fn)
+                params = [
+                    p
+                    for p in sig.parameters.values()
+                    if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+                ]
+                has_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in sig.parameters.values())
+                if has_varargs or len(params) >= 2:
+                    raw_res = raw_confirm_fn(step, reason)
+                elif len(params) == 1:
+                    raw_res = raw_confirm_fn(reason)
+                else:
+                    raw_res = raw_confirm_fn()
+                approved = bool(await raw_res if inspect.isawaitable(raw_res) else raw_res)
+            except Exception:
+                approved = False
+            if approved:
+                confirmed_steps.add(id(step))
+            return approved
+
+        async def _execute_step_fn(step: SkillStep, matched_el: dict[str, Any] | None) -> dict[str, Any]:
+            if step.op == "wait":
+                await asyncio.sleep(max(0.0, min(10.0, float(step.ms) / 1000.0)))
+                return {"ok": True, "via": "wait"}
+
+            confirmed = bool(msg_confirmed or (id(step) in confirmed_steps))
+
+            # Background-first CUA rung when element pointer is available
+            if matched_el is not None and int(matched_el.get("elem_ptr") or 0) > 0:
+                cua_op = "set_value" if step.op == "fill_field" else step.op
+                cua_action = CuaAction(
+                    op=cua_op,
+                    hwnd=int(matched_el.get("hwnd") or 0),
+                    target=str(matched_el.get("name") or matched_el.get("title") or ""),
+                    text=step.value,
+                    elem_ptr=int(matched_el["elem_ptr"]),
+                    target_element=dict(matched_el),
+                    submit=bool(step.submit),
+                    confirmed=confirmed,
+                    allow_foreground=False,
+                )
+                cua_res = await self.execute_cua_action(cua_action, safety_gate=gate)
+                if (
+                    cua_res.blocked
+                    and cua_res.block_reason == "safety_gate_confirm_required"
+                    and not confirmed
+                    and raw_confirm_fn is not None
+                ):
+                    if await _tracking_confirm_fn(step, cua_res.detail or "Skill step requires confirmation"):
+                        cua_action.confirmed = True
+                        cua_res = await self.execute_cua_action(cua_action, safety_gate=gate)
+                if cua_res.ok:
+                    if step.op == "fill_field" and step.submit:
+                        if self.negation_lock.locked:
+                            neg_reason = self.negation_lock.check_action("press", {"keys": "return"})
+                            if neg_reason:
+                                return {"ok": False, "error": neg_reason}
+                        ok_enter, err_enter, *_ = await self._execute_single_command("press return", "drive")
+                        if not ok_enter:
+                            return {"ok": False, "error": err_enter or "Failed to dispatch Enter after fill_field."}
+                    return {"ok": True, "via": cua_res.rung}
+                if cua_res.blocked:
+                    return {"ok": False, "error": cua_res.detail or cua_res.block_reason}
+
+            if step.op == "press":
+                ok, err, *_ = await self._execute_single_command(f"press {step.keys}", "drive")
+                return {"ok": ok, "error": err}
+
+            if step.op in ("invoke", "click", "toggle", "select"):
+                if matched_el is not None and all(k in matched_el for k in ("x", "y", "w", "h")):
+                    cx = int(round(float(matched_el["x"]) + float(matched_el["w"]) / 2.0))
+                    cy = int(round(float(matched_el["y"]) + float(matched_el["h"]) / 2.0))
+                    ok, err, *_ = await self._execute_single_command(f"click {cx} {cy}", "drive")
+                    return {"ok": ok, "error": err}
+                return {"ok": False, "error": f"Matched element for {step.op} lacks coordinates or elem_ptr."}
+
+            if step.op == "fill_field":
+                lines: list[str] = []
+                if matched_el is not None and all(k in matched_el for k in ("x", "y", "w", "h")):
+                    cx = int(round(float(matched_el["x"]) + float(matched_el["w"]) / 2.0))
+                    cy = int(round(float(matched_el["y"]) + float(matched_el["h"]) / 2.0))
+                    lines.append(f"click {cx} {cy}")
+                if step.clear:
+                    lines.append("press ctrl+a")
+                    lines.append("press backspace")
+                if step.value:
+                    lines.append(f"type {quote(step.value)}")
+                if step.submit:
+                    lines.append("press return")
+                for line in lines:
+                    ok, err, *_ = await self._execute_single_command(line, "drive")
+                    if not ok:
+                        return {"ok": False, "error": err}
+                return {"ok": True}
+
+            return {"ok": False, "error": f"Unsupported skill op: {step.op!r}"}
+
+        heal_fn = self._skill_self_heal_fn if callable(self._skill_self_heal_fn) else self._default_skill_self_heal
+        replay_res = await self.skill_engine.replay(
+            skill,
+            elements_fn=_elements_fn,
+            execute_step_fn=_execute_step_fn,
+            safety_gate=gate,
+            negation_lock=self.negation_lock,
+            self_heal_fn=heal_fn,
+            confirm_fn=_tracking_confirm_fn if raw_confirm_fn is not None else None,
+        )
+        out = {
+            "type": "skill_result",
+            "ok": replay_res.ok,
+            "skill_id": replay_res.skill_id,
+            "steps_executed": replay_res.steps_executed,
+            "steps_total": replay_res.steps_total,
+            "gemini_calls": replay_res.gemini_calls,
+            "tokens_used": replay_res.tokens_used,
+            "healed_steps": list(replay_res.healed_steps),
+            "blocked_reason": replay_res.blocked_reason,
+            "error": replay_res.error,
+        }
+        await self.broadcast_ui(out)
+        toast_msg = (
+            f"Ran skill {skill.name} ({replay_res.steps_executed}/{replay_res.steps_total} steps)."
+            if replay_res.ok
+            else (replay_res.blocked_reason or replay_res.error or f"Skill {skill.skill_id} failed.")
+        )
+        await self.broadcast_ui({"type": "toast", "ok": replay_res.ok, "message": toast_msg})
+        return out
+
+    async def _handle_selection_action(self, msg: dict[str, Any]) -> dict[str, Any]:
+        """Run 1-hotkey Act on Selected Text: fail-closed password check -> Track A -> fail-closed insert."""
+        action = str(msg.get("action") or "rewrite").strip().lower()
+        target_lang = str(msg.get("target_lang") or "English").strip()
+        style = str(msg.get("style") or "clear and concise").strip()
+        apply_insert = bool(msg.get("insert", True))
+
+        target_hwnd = self._get_target_foreground_hwnd()
+        explicit_password = bool(msg.get("is_password", False))
+        focused_sensitive = explicit_password or await self._is_focused_control_sensitive(target_hwnd)
+
+        selected_text = str(msg.get("selected_text") or "")
+        if not selected_text and not focused_sensitive:
+            fw, fh = self._last_frame_size
+            rich_fn = (
+                getattr(self.native, "query_foreground_ax_rich", None)
+                if self.native is not None and callable(getattr(self.native, "query_foreground_ax_rich", None))
+                else getattr(win_uia, "query_foreground_ax_rich", None)
+            )
+            if callable(rich_fn):
+                try:
+                    if inspect.iscoroutinefunction(rich_fn):
+                        snap = await rich_fn(fw, fh, self._last_display_rect, set(self.own_pids))
+                    else:
+                        snap = await asyncio.to_thread(
+                            rich_fn,
+                            fw,
+                            fh,
+                            self._last_display_rect,
+                            set(self.own_pids),
+                        )
+                    snap_els = [e for e in (getattr(snap, "elements", None) or ()) if isinstance(e, dict)]
+                    snap_hwnd = int(getattr(snap, "hwnd", 0) or 0)
+                    if (snap_hwnd and is_sensitive_element(hwnd=snap_hwnd)) or self._elements_have_sensitive_focus(
+                        snap_els
+                    ):
+                        focused_sensitive = True
+                        selected_text = ""
+                    else:
+                        snap_ctx = getattr(snap, "context", None)
+                        if isinstance(snap_ctx, dict):
+                            raw_sel = snap_ctx.get("selected_text")
+                            if isinstance(raw_sel, str) and raw_sel.strip():
+                                selected_text = raw_sel
+                except Exception as exc:
+                    log.debug("query_foreground_ax_rich failed during selection_action: %s", exc)
+                    selected_text = ""
+
+            if not selected_text and not focused_sensitive:
+                try:
+                    _summary, els = await self._capture_uia_summary()
+                    if self._elements_have_sensitive_focus(els):
+                        focused_sensitive = True
+                        selected_text = ""
+                    else:
+                        for el in els:
+                            if (
+                                el.get("focused")
+                                and isinstance(el.get("selected_text"), str)
+                                and el["selected_text"].strip()
+                            ):
+                                selected_text = el["selected_text"]
+                                break
+                except Exception:
+                    selected_text = ""
+
+        async def _default_track_a(prompt: str) -> Any:
+            exec_obj = TrackAExecutor(
+                model=self.settings["planner_model"],
+                api_key=load_gemini_api_key(),
+                negation_lock=self.negation_lock,
+            )
+            return await exec_obj.run(prompt, negation_lock=self.negation_lock)
+
+        track_a_fn = self._selection_track_a_fn if callable(self._selection_track_a_fn) else _default_track_a
+
+        insert_ok = False
+
+        async def _insert_fn(transformed: str) -> bool:
+            nonlocal insert_ok
+            insert_ok = await self._handle_insert_at_cursor({"text": transformed})
+            return insert_ok
+
+        res = await self.selection_router.run(
+            action,
+            selected_text=selected_text,
+            is_password=focused_sensitive,
+            track_a_fn=track_a_fn,
+            insert_fn=_insert_fn if apply_insert else None,
+            target_lang=target_lang,
+            style=style,
+        )
+        if apply_insert and res.get("ok"):
+            res["inserted"] = bool(insert_ok)
+
+        await self.broadcast_ui({"type": "selection_action_result", **res})
+        if res.get("ok"):
+            reply_txt = str(res.get("text") or "").strip()
+            if reply_txt:
+                self.append_chat_history("assistant", reply_txt)
+                await self.broadcast_ui({"type": "transcript", "role": "agent", "text": reply_txt, "final": True})
+        else:
+            await self.broadcast_ui(
+                {
+                    "type": "toast",
+                    "ok": False,
+                    "message": str(res.get("error") or "Selection action failed."),
+                }
+            )
+        return res
 
     async def _handle_open_external_url(self, msg: dict[str, Any]) -> bool:
         raw_url = str(msg.get("url") or "")
@@ -3358,6 +3986,8 @@ class SimmyHost:
         if driver is None:
             return False, "input driver unavailable", False, False, False
 
+        before_arrange_snapshot = self._capture_window_undo_snapshot() if verb == "arrange" else None
+
         speed = str(self.settings.get("action_speed", "balanced"))
         ok, _info, err = await asyncio.to_thread(
             driver.execute_line,
@@ -3368,6 +3998,12 @@ class SimmyHost:
             speed,
             mode,
         )
+        if verb == "arrange" and ok:
+            self._record_window_geometry_undo(
+                before_arrange_snapshot,
+                str(args.get("text") or "_active"),
+                str(args.get("layout") or ""),
+            )
         is_win = verb in ("open", "close", "url", "focus_win", "arrange")
         is_mut = verb in MUTATING
         return bool(ok), str(err or ""), is_mut, is_win, False
@@ -3831,7 +4467,7 @@ class SimmyHost:
     def _resize_ui_window(self, width: int, height: int) -> None:
         if self._is_maximized:
             return
-        w = max(240, min(1920, int(width)))
+        w = max(44, min(1920, int(width)))
         h = max(44, min(1080, int(height)))
         if self.ui_host is not None and hasattr(self.ui_host, "resize"):
             with contextlib.suppress(Exception):
@@ -4041,12 +4677,25 @@ class SimmyHost:
                 self.loop.call_soon_threadsafe(lambda: asyncio.create_task(self.broadcast_ui(self.init_payload())))
         elif kind == "quit":
             self.request_shutdown()
+        elif kind == "undo_last":
+            if self.loop is not None and not self.loop.is_closed():
+                self.loop.call_soon_threadsafe(lambda: asyncio.create_task(self._handle_undo_last()))
+        elif kind == "selection_action":
+            self._capture_external_foreground(prev_fg)
+            action_name = str(payload.get("action") or "rewrite")
+            if self.loop is not None and not self.loop.is_closed():
+                self.loop.call_soon_threadsafe(
+                    lambda act=action_name: asyncio.create_task(self._handle_selection_action({"action": act}))
+                )
         elif kind == "hotkey_conflict":
             reason = str(payload.get("reason") or "hotkey conflict")
             if self.loop is not None:
                 self.loop.call_soon_threadsafe(lambda: asyncio.create_task(self.emit_log(f"Hotkey: {reason}")))
 
     def request_shutdown(self) -> None:
+        if getattr(self, "vfs_store", None) is not None and self.chat_history:
+            with contextlib.suppress(Exception):
+                self.vfs_store.flush_before_compaction(list(self.chat_history))
         if self.loop is not None and not self.stop_event.is_set():
             self.loop.call_soon_threadsafe(self.stop_event.set)
         else:
@@ -4261,6 +4910,12 @@ class SimmyHost:
         return True
 
     def _cleanup_native(self) -> None:
+        if getattr(self, "timer_manager", None) is not None and hasattr(self.timer_manager, "cancel_all"):
+            with contextlib.suppress(Exception):
+                self.timer_manager.cancel_all()
+        if getattr(self, "cua_executor", None) is not None and hasattr(self.cua_executor, "close"):
+            with contextlib.suppress(Exception):
+                self.cua_executor.close()
         self._flush_speaker()
         self._stop_mic_device()
         self._release_all_input()

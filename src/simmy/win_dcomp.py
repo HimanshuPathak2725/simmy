@@ -911,21 +911,362 @@ class ClickRippleState:
         return img
 
 
-def render_ghost_cursor_sprite(size: int = CURSOR_SPRITE_SIZE, *, working: bool = True) -> RawImage:
-    """Pre-render the crisp 24x24 Obsidian Simmy Bot cursor sprite as an RGBA ``RawImage``.
+MOOD_PALETTES: dict[str, dict[str, tuple[int, int, int]]] = {
+    "idle": {
+        "accent": (226, 232, 244),
+        "halo": (203, 213, 225),
+        "core": (248, 250, 252),
+        "rim": (242, 245, 250),
+        "body": (16, 17, 23),
+    },
+    "listening": {
+        "accent": (103, 232, 249),
+        "halo": (129, 140, 248),
+        "core": (224, 249, 255),
+        "rim": (165, 243, 252),
+        "body": (13, 20, 28),
+    },
+    "thinking": {
+        "accent": (167, 139, 250),
+        "halo": (196, 181, 253),
+        "core": (237, 233, 254),
+        "rim": (216, 180, 254),
+        "body": (18, 15, 29),
+    },
+    "working": {
+        "accent": (56, 189, 248),
+        "halo": (125, 211, 252),
+        "core": (240, 249, 255),
+        "rim": (224, 242, 254),
+        "body": (12, 18, 26),
+    },
+    "happy": {
+        "accent": (52, 211, 153),
+        "halo": (167, 243, 208),
+        "core": (236, 253, 245),
+        "rim": (167, 243, 208),
+        "body": (12, 22, 20),
+    },
+    "approval": {
+        "accent": (251, 191, 36),
+        "halo": (253, 230, 138),
+        "core": (255, 251, 235),
+        "rim": (253, 224, 71),
+        "body": (24, 19, 12),
+    },
+    "paused": {
+        "accent": (148, 163, 184),
+        "halo": (100, 116, 139),
+        "core": (203, 213, 225),
+        "rim": (148, 163, 184),
+        "body": (18, 20, 25),
+    },
+    "error": {
+        "accent": (251, 113, 133),
+        "halo": (253, 164, 175),
+        "core": (255, 241, 242),
+        "rim": (253, 164, 175),
+        "body": (26, 14, 18),
+    },
+}
 
-    Shared identically across DirectComposition surface upload and GDI fallback.
+_DEFAULT_MOOD_MORPH: dict[str, float] = {
+    "idle": 0.0,
+    "listening": 0.0,
+    "thinking": 0.0,
+    "working": 1.0,
+    "happy": 0.0,
+    "approval": 0.0,
+    "paused": 0.0,
+    "error": 0.0,
+}
+
+# Minimalist directional cursor vertices in normalized [0, 1] space
+_CURSOR_P0: tuple[float, float] = (0.16, 0.12)
+_CURSOR_P1: tuple[float, float] = (0.84, 0.49)
+_CURSOR_P2: tuple[float, float] = (0.52, 0.55)
+_CURSOR_P3: tuple[float, float] = (0.37, 0.86)
+_CURSOR_EDGES: tuple[tuple[tuple[float, float], tuple[float, float]], ...] = (
+    (_CURSOR_P0, _CURSOR_P1),
+    (_CURSOR_P1, _CURSOR_P2),
+    (_CURSOR_P2, _CURSOR_P3),
+    (_CURSOR_P3, _CURSOR_P0),
+)
+
+
+def _normalize_mood_name(mood: str) -> str:
+    m = str(mood or "idle").strip().lower()
+    if m in MOOD_PALETTES:
+        return m
+    if m in ("busy", "acting", "running"):
+        return "working"
+    if m == "speaking":
+        return "happy"
+    if m in ("confirm", "waiting_approval"):
+        return "approval"
+    return "idle"
+
+
+def _dist_to_segment(px: float, py: float, ax: float, ay: float, bx: float, by: float) -> float:
+    dx = bx - ax
+    dy = by - ay
+    len_sq = dx * dx + dy * dy
+    if len_sq <= 1e-12:
+        return math.hypot(px - ax, py - ay)
+    t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / len_sq))
+    return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
+
+
+def _point_in_triangle(
+    px: float,
+    py: float,
+    ax: float,
+    ay: float,
+    bx: float,
+    by: float,
+    cx: float,
+    cy: float,
+) -> bool:
+    d1 = (px - bx) * (ay - by) - (ax - bx) * (py - by)
+    d2 = (px - cx) * (by - cy) - (bx - cx) * (py - cy)
+    d3 = (px - ax) * (cy - ay) - (cx - ax) * (py - ay)
+    has_neg = (d1 < 0.0) or (d2 < 0.0) or (d3 < 0.0)
+    has_pos = (d1 > 0.0) or (d2 > 0.0) or (d3 > 0.0)
+    return not (has_neg and has_pos)
+
+
+def _cursor_sdf(nx: float, ny: float) -> float:
+    """Signed distance to the sleek micro-beveled minimalist cursor silhouette."""
+    min_d = 1e9
+    for (ax, ay), (bx, by) in _CURSOR_EDGES:
+        d = _dist_to_segment(nx, ny, ax, ay, bx, by)
+        if d < min_d:
+            min_d = d
+    inside = _point_in_triangle(
+        nx,
+        ny,
+        _CURSOR_P0[0],
+        _CURSOR_P0[1],
+        _CURSOR_P1[0],
+        _CURSOR_P1[1],
+        _CURSOR_P2[0],
+        _CURSOR_P2[1],
+    ) or _point_in_triangle(
+        nx,
+        ny,
+        _CURSOR_P0[0],
+        _CURSOR_P0[1],
+        _CURSOR_P2[0],
+        _CURSOR_P2[1],
+        _CURSOR_P3[0],
+        _CURSOR_P3[1],
+    )
+    signed = -min_d if inside else min_d
+    # Subtle micro-bevel corner radius (Apple / Linear crisp pointer)
+    return signed - 0.022
+
+
+def _lerp_rgb(c0: tuple[int, int, int], c1: tuple[int, int, int], t: float) -> tuple[float, float, float]:
+    u = clamp01(t)
+    inv = 1.0 - u
+    return (c0[0] * inv + c1[0] * u, c0[1] * inv + c1[1] * u, c0[2] * inv + c1[2] * u)
+
+
+def render_mood_cursor_sprite(
+    mood: str = "working",
+    *,
+    morph: float = 1.0,
+    size: int = 32,
+) -> RawImage:
+    """Render an anti-aliased Liquid-Glass mood-aware Dot <-> Cursor morph sprite.
+
+    - ``morph = 0.0``: luminous floating Dot/Orb with specular highlight & mood halo ring.
+    - ``morph = 1.0``: minimalist directional Cursor pointer with integrated glowing mood core.
+    - ``0.0 < morph < 1.0``: smooth SDF geometric interpolation between Dot and Cursor.
     """
+    sz = max(8, int(size))
+    u = clamp01(morph)
+    norm_mood = _normalize_mood_name(mood)
+    pal = MOOD_PALETTES[norm_mood]
+    accent_rgb = pal["accent"]
+    halo_rgb = pal["halo"]
+    core_rgb = pal["core"]
+    rim_rgb = pal["rim"]
+    body_rgb = pal["body"]
+
+    img = RawImage.new("RGBA", (sz, sz), (0, 0, 0, 0))
+    px_unit = 1.0 / float(sz)
+    aa_w = 1.15 * px_unit
+
+    # Integrated luminous mood core glides smoothly from orb center to cursor heart
+    core_cx = 0.50 * (1.0 - u) + 0.42 * u
+    core_cy = 0.50 * (1.0 - u) + 0.46 * u
+    core_r = 0.125 * (1.0 - u) + 0.092 * u
+    core_glow_r = core_r * 2.15
+
+    # Specular highlight catchlight near top-left dome
+    spec_cx = 0.39 * (1.0 - u) + 0.31 * u
+    spec_cy = 0.36 * (1.0 - u) + 0.31 * u
+
+    halo_width = 0.155 * (1.0 - 0.32 * u)
+    is_muted = norm_mood == "paused"
+    halo_strength = 0.42 if is_muted else 0.74
+    core_strength = 0.68 if is_muted else 1.0
+
+    for py in range(sz):
+        ny = (py + 0.5) * px_unit
+        for px in range(sz):
+            nx = (px + 0.5) * px_unit
+
+            d_orb = math.hypot(nx - 0.50, ny - 0.50) - 0.285
+            d_cur = _cursor_sdf(nx, ny)
+            d_shape = (1.0 - u) * d_orb + u * d_cur
+
+            # Anti-aliased body coverage
+            body_cov = clamp01(0.5 - d_shape / aa_w)
+
+            # Outer luminous mood halo + delicate orbital ring in Dot mode
+            halo_a = 0.0
+            hr, hg, hb = float(halo_rgb[0]), float(halo_rgb[1]), float(halo_rgb[2])
+            if d_shape > -aa_w and d_shape < halo_width:
+                t_out = clamp01(max(0.0, d_shape) / halo_width)
+                soft_falloff = (1.0 - t_out) * (1.0 - t_out)
+                halo_a = soft_falloff * halo_strength * 0.58
+
+                # Subtle concentric halo ring for the luminous Dot (fades as it morphs to Cursor)
+                dot_weight = 1.0 - u
+                if dot_weight > 0.05 and d_shape > 0.0:
+                    ring_center = 0.082
+                    ring_w = max(0.024, 1.35 * px_unit)
+                    ring_dist = abs(d_shape - ring_center)
+                    if ring_dist < ring_w * 2.2:
+                        ring_val = math.exp(-((ring_dist / ring_w) ** 2)) * dot_weight * (0.36 if is_muted else 0.68)
+                        halo_a = min(0.92, halo_a + ring_val)
+                        hr, hg, hb = _lerp_rgb(halo_rgb, accent_rgb, 0.55)
+
+            # Ensure extreme corner pixels remain cleanly transparent
+            dist_center = math.hypot(nx - 0.50, ny - 0.50)
+            if dist_center > 0.485 and body_cov <= 0.0:
+                halo_a = 0.0
+
+            if body_cov <= 0.0 and halo_a <= 0.004:
+                continue
+
+            if body_cov > 0.0:
+                # Frosted obsidian liquid-glass interior with subtle top-left directional depth
+                grad_t = clamp01((nx * 0.55 + ny * 0.75) * 0.85)
+                br = body_rgb[0] + (1.0 - grad_t) * 20.0
+                bg = body_rgb[1] + (1.0 - grad_t) * 22.0
+                bb = body_rgb[2] + (1.0 - grad_t) * 26.0
+
+                # Subtle internal mood ambient refraction
+                br = br * 0.86 + accent_rgb[0] * 0.14
+                bg = bg * 0.86 + accent_rgb[1] * 0.14
+                bb = bb * 0.86 + accent_rgb[2] * 0.14
+
+                # Top-left liquid glass specular catchlight
+                d_spec = math.hypot((nx - spec_cx) * 1.1, (ny - spec_cy) * 1.25)
+                if d_spec < 0.24:
+                    spec_v = math.exp(-((d_spec / 0.115) ** 2)) * 0.34
+                    br += (255.0 - br) * spec_v
+                    bg += (255.0 - bg) * spec_v
+                    bb += (255.0 - bb) * spec_v
+
+                # Integrated glowing mood core dot + radial bloom
+                d_core = math.hypot(nx - core_cx, ny - core_cy)
+                if d_core < core_glow_r:
+                    bloom = math.exp(-((d_core / (core_r * 1.35)) ** 2)) * 0.62 * core_strength
+                    br = br * (1.0 - bloom) + accent_rgb[0] * bloom
+                    bg = bg * (1.0 - bloom) + accent_rgb[1] * bloom
+                    bb = bb * (1.0 - bloom) + accent_rgb[2] * bloom
+                core_cov = clamp01(0.5 - (d_core - core_r) / (1.1 * px_unit)) * core_strength
+                if core_cov > 0.0:
+                    br = br * (1.0 - core_cov) + core_rgb[0] * core_cov
+                    bg = bg * (1.0 - core_cov) + core_rgb[1] * core_cov
+                    bb = bb * (1.0 - core_cov) + core_rgb[2] * core_cov
+
+                # Crisp 1px refractive specular rim (stronger on top-left catchlight)
+                rim_dist = abs(d_shape + 0.65 * px_unit)
+                if rim_dist < 1.9 * px_unit:
+                    rim_band = math.exp(-((rim_dist / (0.88 * px_unit)) ** 2))
+                    top_left_boost = clamp01(1.15 - (nx + ny) * 0.52)
+                    rim_mix = rim_band * (0.42 + 0.48 * top_left_boost)
+                    rr, rg, rb = _lerp_rgb(rim_rgb, (255, 255, 255), top_left_boost * 0.55)
+                    br = br * (1.0 - rim_mix) + rr * rim_mix
+                    bg = bg * (1.0 - rim_mix) + rg * rim_mix
+                    bb = bb * (1.0 - rim_mix) + rb * rim_mix
+
+                body_a = body_cov * 0.96
+                if body_cov < 0.999 and halo_a > 0.0:
+                    # Source-over composite: body over luminous halo
+                    out_a = body_a + halo_a * (1.0 - body_a)
+                    if out_a > 1e-6:
+                        inv_a = 1.0 / out_a
+                        fr = (br * body_a + hr * halo_a * (1.0 - body_a)) * inv_a
+                        fg = (bg * body_a + hg * halo_a * (1.0 - body_a)) * inv_a
+                        fb = (bb * body_a + hb * halo_a * (1.0 - body_a)) * inv_a
+                        img.putpixel(
+                            (px, py),
+                            (
+                                max(0, min(255, int(round(fr)))),
+                                max(0, min(255, int(round(fg)))),
+                                max(0, min(255, int(round(fb)))),
+                                max(0, min(255, int(round(out_a * 255.0)))),
+                            ),
+                        )
+                else:
+                    img.putpixel(
+                        (px, py),
+                        (
+                            max(0, min(255, int(round(br)))),
+                            max(0, min(255, int(round(bg)))),
+                            max(0, min(255, int(round(bb)))),
+                            max(0, min(255, int(round(body_a * 255.0)))),
+                        ),
+                    )
+            else:
+                img.putpixel(
+                    (px, py),
+                    (
+                        max(0, min(255, int(round(hr)))),
+                        max(0, min(255, int(round(hg)))),
+                        max(0, min(255, int(round(hb)))),
+                        max(0, min(255, int(round(halo_a * 255.0)))),
+                    ),
+                )
+
+    return img
+
+
+def render_ghost_cursor_sprite(
+    size: int = CURSOR_SPRITE_SIZE,
+    *,
+    working: bool = True,
+    mood: str | None = None,
+    morph: float | None = None,
+) -> RawImage:
+    """Pre-render the crisp 24x24 Obsidian Simmy cursor sprite as an RGBA ``RawImage``.
+
+    When ``mood`` or ``morph`` is explicitly provided, delegates to
+    :func:`render_mood_cursor_sprite` for mood-aware Dot <-> Cursor morph sprites.
+    Default invocation (``render_ghost_cursor_sprite(size=24)``) remains 100%
+    backwards-compatible with upgraded Liquid-Glass obsidian sheen and specular rim.
+    """
+    if mood is not None or morph is not None:
+        resolved_mood = mood if mood is not None else ("working" if working else "idle")
+        resolved_morph = _DEFAULT_MOOD_MORPH.get(_normalize_mood_name(resolved_mood), 1.0) if morph is None else morph
+        return render_mood_cursor_sprite(resolved_mood, morph=resolved_morph, size=size)
+
     sz = max(8, int(size))
     img = RawImage.new("RGBA", (sz, sz), (0, 0, 0, 0))
 
-    # Rounded squircle matte obsidian body (transparent outer corner pixels)
+    # Rounded squircle Liquid-Glass matte obsidian body (transparent outer corners)
     cr = max(3, min(sz // 3, int(round(sz * 0.28))))
-    body_fill = (16, 16, 18, 244)
-    rim_col = (245, 245, 247, 215)
     r_inner_sq = (cr + 0.5) * (cr + 0.5)
+    inv_sz = 1.0 / float(max(1, sz - 1))
 
     for py in range(1, sz - 1):
+        ny = py * inv_sz
         for px in range(1, sz - 1):
             in_body = True
             if px < cr and py < cr:
@@ -941,15 +1282,21 @@ def render_ghost_cursor_sprite(size: int = CURSOR_SPRITE_SIZE, *, working: bool 
                 dx, dy = px - (sz - 1 - cr), py - (sz - 1 - cr)
                 in_body = (dx * dx + dy * dy) <= r_inner_sq
             if in_body:
-                img.putpixel((px, py), body_fill)
+                # Subtle top refractive sheen while keeping deep obsidian core (R <= 26)
+                sheen = max(0.0, 1.0 - ny * 1.65)
+                r_v = int(round(13 + sheen * 11))
+                g_v = int(round(14 + sheen * 12))
+                b_v = int(round(19 + sheen * 14))
+                img.putpixel((px, py), (r_v, g_v, b_v, 246))
 
-    # Crisp 1px off-white squircle rim
+    # Crisp 1px refractive silver-alabaster squircle rim
+    rim_col = (242, 245, 250, 224)
     img.draw_rect(0, 0, sz - 1, sz - 1, rim_col, width=1, radius=cr)
 
-    # Pure-white minimalist geometric eyes
+    # Pure-white luminous minimalist geometric eyes
     cx = (sz - 1) * 0.5
     cy = (sz - 1) * 0.5
-    eye_col = (248, 248, 250, 255)
+    eye_col = (250, 252, 255, 255)
     eye_dx = sz * 0.195
     eye_y = cy - sz * 0.05
     ew = max(2.0, sz * 0.145)
@@ -966,7 +1313,7 @@ def render_ghost_cursor_sprite(size: int = CURSOR_SPRITE_SIZE, *, working: bool 
 
     # Focused angled brows when working
     if working and sz >= 16:
-        brow_col = (248, 248, 250, 215)
+        brow_col = (245, 248, 252, 222)
         bh = sz * 0.095
         by_out = eye_y - sz * 0.175
         by_in = eye_y - sz * 0.135
@@ -987,11 +1334,11 @@ def render_ghost_cursor_sprite(size: int = CURSOR_SPRITE_SIZE, *, working: bool 
             width=1,
         )
 
-    # Subtle monochrome smile
+    # Subtle luminous smile
     my = cy + sz * 0.21
     mw = sz * (0.115 if working else 0.13)
     dip = max(0.8, sz * 0.035)
-    smile_col = (248, 248, 250, 225)
+    smile_col = (248, 250, 255, 232)
     img.draw_line(
         int(round(cx - mw)),
         int(round(my - 0.5)),
@@ -1917,7 +2264,10 @@ class DirectCompositionOverlay:
         self._gdi = FrameDiffGDIFallback()
 
         self.cursor = GhostCursorState()
+        self._mood: str = "working"
+        self._morph: float = 1.0
         self._cursor_sprite: RawImage = render_ghost_cursor_sprite(CURSOR_SPRITE_SIZE, working=True)
+        self._cursor_sprite_dirty: bool = False
         self._annotations: list[OverlayAnnotation] = []
         self._pending_uploads: list[OverlayAnnotation] = []
         self._annotations_dirty: bool = False
@@ -1961,6 +2311,14 @@ class DirectCompositionOverlay:
     @property
     def cursor_sprite(self) -> RawImage:
         return self._cursor_sprite
+
+    @property
+    def mood(self) -> str:
+        return self._mood
+
+    @property
+    def morph(self) -> float:
+        return self._morph
 
     # ----------------------------------------------------------- lifecycle
     def start(self) -> str:
@@ -2019,6 +2377,7 @@ class DirectCompositionOverlay:
                 self._pending_uploads.clear()
                 self._annotations_dirty = False
                 self._pending_trim_clear = False
+                self._cursor_sprite_dirty = False
                 self._ripples.clear()
                 self.cursor.visible = False
                 self._gdi.reset()
@@ -2042,6 +2401,42 @@ class DirectCompositionOverlay:
         self.stop()
 
     # ----------------------------------------------------------- public API
+    def set_mood(self, mood: str, *, morph: float | None = None) -> RawImage:
+        """Update the overlay presence mood and Dot <-> Cursor morph factor.
+
+        Defaults ``morph=1.0`` (minimalist Cursor pointer) when ``mood == "working"``
+        and ``morph=0.0`` (luminous floating Dot/Orb) for calm/listening/thinking/
+        happy/approval/paused/error moods. Re-renders the cursor sprite and schedules
+        or uploads it to the active DirectComposition / GDI surface cleanly.
+        """
+        with self._lock:
+            norm_mood = _normalize_mood_name(mood)
+            target_morph = _DEFAULT_MOOD_MORPH.get(norm_mood, 0.0) if morph is None else clamp01(morph)
+            sprite_size = self._tree.cursor_size if self._tree is not None else self._cursor_sprite.width
+            sprite_size = max(8, int(sprite_size or CURSOR_SPRITE_SIZE))
+            sprite = render_mood_cursor_sprite(norm_mood, morph=target_morph, size=sprite_size)
+            self._mood = norm_mood
+            self._morph = target_morph
+            self._cursor_sprite = sprite
+            self._cursor_sprite_dirty = True
+
+            if self._thread is not None:
+                self._wake_win_thread_locked()
+                return sprite
+
+            if self._backend_name == "dcomp" and self._tree is not None and self._tree.cursor_surface:
+                self._cursor_sprite_dirty = False
+                ok = self._tree.upload_surface_rgba(self._tree.cursor_surface, sprite)
+                if not ok and self._tree.device_lost:
+                    self._handle_device_lost_locked()
+            elif self._backend_name == "gdi_fallback":
+                self._cursor_sprite_dirty = False
+                if self.cursor.visible:
+                    self._present_gdi_locked(self._clock())
+            else:
+                self._cursor_sprite_dirty = False
+            return sprite
+
     def move_cursor(self, x: float, y: float, label: str = "") -> None:
         """Glide the Ghost Cursor smoothly to screen coordinate ``(x, y)``."""
         with self._lock:
@@ -2363,9 +2758,9 @@ class DirectCompositionOverlay:
                 cy = int(round(rip.y - oy))
                 img.draw_circle(cx, cy, max(1, int(round(radius))), (*rip.color, alpha), fill=None, width=2)
         if self.cursor.visible:
-            cx = int(round(self.cursor.x - ox - CURSOR_SPRITE_SIZE * 0.5))
-            cy = int(round(self.cursor.y - oy - CURSOR_SPRITE_SIZE * 0.5))
             sp = self._cursor_sprite
+            cx = int(round(self.cursor.x - ox - sp.width * 0.5))
+            cy = int(round(self.cursor.y - oy - sp.height * 0.5))
             for sy in range(sp.height):
                 dy = cy + sy
                 if not (0 <= dy < img.height):
@@ -2410,10 +2805,19 @@ class DirectCompositionOverlay:
                 if self._tree is None or self._backend_name != "dcomp":
                     return cursor_moving or ripples_active
 
+            if self._cursor_sprite_dirty and self._tree.cursor_surface:
+                self._cursor_sprite_dirty = False
+                ok = self._tree.upload_surface_rgba(self._tree.cursor_surface, self._cursor_sprite)
+                if not ok and self._tree.device_lost:
+                    self._handle_device_lost_locked()
+                    return cursor_moving or ripples_active
+
             if self.cursor.visible:
                 ox, oy, _, _ = self._vrect
-                off_x = cx - ox - CURSOR_SPRITE_SIZE * 0.5
-                off_y = cy - oy - CURSOR_SPRITE_SIZE * 0.5
+                half_w = self._cursor_sprite.width * 0.5
+                half_h = self._cursor_sprite.height * 0.5
+                off_x = cx - ox - half_w
+                off_y = cy - oy - half_h
                 if self._last_cursor_pushed != (off_x, off_y):
                     ok = self._tree.set_cursor_offset(off_x, off_y)
                     if ok:
@@ -2630,6 +3034,7 @@ __all__ = [
     "IS_WIN",
     "LWA_ALPHA",
     "LWA_COLORKEY",
+    "MOOD_PALETTES",
     "OVERLAY_EX_STYLE_DCOMP",
     "OVERLAY_EX_STYLE_GDI",
     "OverlayAnnotation",
@@ -2696,6 +3101,7 @@ __all__ = [
     "glide_duration_ms",
     "is_device_lost_hr",
     "render_ghost_cursor_sprite",
+    "render_mood_cursor_sprite",
     "supports_exclude_from_capture",
     "supports_host_backdrop_brush",
 ]

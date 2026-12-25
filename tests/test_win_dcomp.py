@@ -32,6 +32,7 @@ from simmy.win_dcomp import (
     DXGI_ERROR_DEVICE_RESET,
     DXGI_FORMAT_B8G8R8A8_UNORM,
     LWA_ALPHA,
+    MOOD_PALETTES,
     OVERLAY_EX_STYLE_DCOMP,
     OVERLAY_EX_STYLE_GDI,
     OverlayAnnotation,
@@ -105,6 +106,7 @@ from simmy.win_dcomp import (
     glide_duration_ms,
     is_device_lost_hr,
     render_ghost_cursor_sprite,
+    render_mood_cursor_sprite,
     supports_exclude_from_capture,
     supports_host_backdrop_brush,
 )
@@ -537,6 +539,116 @@ def test_render_ghost_cursor_sprite():
 
     bgra = sprite.to_premultiplied_bgra()
     assert len(bgra) == 24 * 24 * 4
+
+
+def test_mood_palettes_and_render_mood_cursor_sprite_all_moods_and_morph():
+    expected_moods = ("idle", "listening", "thinking", "working", "happy", "approval", "paused", "error")
+    assert set(MOOD_PALETTES.keys()) == set(expected_moods)
+    # Every mood has a distinct accent color
+    accents = [MOOD_PALETTES[m]["accent"] for m in expected_moods]
+    assert len(set(accents)) == len(expected_moods)
+
+    # All 8 moods render distinct 32x32 RGBA sprites with transparent corners
+    rendered_by_mood: dict[str, bytes] = {}
+    for mood in expected_moods:
+        img = render_mood_cursor_sprite(mood=mood, morph=0.0, size=32)
+        assert isinstance(img, RawImage)
+        assert img.size == (32, 32)
+        assert img.mode == "RGBA"
+        for corner in ((0, 0), (31, 0), (0, 31), (31, 31)):
+            px = img.getpixel(corner)
+            assert isinstance(px, tuple) and px[3] == 0
+        raw = img.tobytes()
+        assert any(b != 0 for b in raw)
+        assert len(img.to_premultiplied_bgra()) == 32 * 32 * 4
+        rendered_by_mood[mood] = raw
+    assert len(set(rendered_by_mood.values())) == len(expected_moods)
+
+    # Geometric morph verification: morph=0.0 (Dot), morph=0.5 (Transition), morph=1.0 (Cursor)
+    dot = render_mood_cursor_sprite("working", morph=0.0, size=32)
+    mid = render_mood_cursor_sprite("working", morph=0.5, size=32)
+    cur = render_mood_cursor_sprite("working", morph=1.0, size=32)
+
+    assert dot.tobytes() != mid.tobytes()
+    assert mid.tobytes() != cur.tobytes()
+    assert dot.tobytes() != cur.tobytes()
+
+    # Dot (morph=0.0): luminous orb centered at (16, 16); top-left cursor apex (6, 4) is transparent
+    dot_center = dot.getpixel((16, 16))
+    assert isinstance(dot_center, tuple) and dot_center[3] >= 220
+    dot_tip = dot.getpixel((6, 4))
+    assert isinstance(dot_tip, tuple) and dot_tip[3] == 0
+
+    # Cursor (morph=1.0): directional pointer covers tip interior (7, 6) & mood core (13, 15);
+    # bottom-right corner outside pointer notch (25, 25) is transparent
+    cur_tip_body = cur.getpixel((7, 6))
+    assert isinstance(cur_tip_body, tuple) and cur_tip_body[3] >= 180
+    cur_core = cur.getpixel((13, 15))
+    assert isinstance(cur_core, tuple) and cur_core[3] >= 220 and max(cur_core[:3]) >= 200
+    cur_outside = cur.getpixel((25, 25))
+    assert isinstance(cur_outside, tuple) and cur_outside[3] == 0
+
+    # Clamping & unknown mood fallback
+    assert (
+        render_mood_cursor_sprite("working", morph=-2.0, size=24).tobytes()
+        == render_mood_cursor_sprite("working", morph=0.0, size=24).tobytes()
+    )
+    assert (
+        render_mood_cursor_sprite("working", morph=3.5, size=24).tobytes()
+        == render_mood_cursor_sprite("working", morph=1.0, size=24).tobytes()
+    )
+    assert (
+        render_mood_cursor_sprite("unknown_state", morph=0.0, size=24).tobytes()
+        == render_mood_cursor_sprite("idle", morph=0.0, size=24).tobytes()
+    )
+
+    # Backwards-compatible delegation from render_ghost_cursor_sprite with optional mood/morph
+    delegated = render_ghost_cursor_sprite(24, mood="happy", morph=0.0)
+    assert delegated.tobytes() == render_mood_cursor_sprite("happy", morph=0.0, size=24).tobytes()
+
+
+def test_overlay_set_mood_defaults_and_dcomp_cursor_upload():
+    handles = _make_mock_handles()
+    cursor_draws: list[int] = []
+
+    def com_hook(ptr: int, slot: int, *_args: Any) -> int:
+        if ptr == handles["cursor_surface"] and slot == VTABLE_DCOMP_SURFACE_BEGIN_DRAW:
+            cursor_draws.append(ptr)
+        return S_OK
+
+    overlay = DirectCompositionOverlay(
+        build=22631,
+        hwnd_factory=lambda _style, _vrect: 0x901,
+        hwnd_destroyer=lambda _hwnd: None,
+        tree_factory=lambda _h, _w, _hh: DirectCompositionTree(**handles, com_call=com_hook),
+        virtual_rect=(0, 0, 128, 128),
+    )
+    assert overlay.start() == "dcomp"
+    initial_draws = len(cursor_draws)
+    assert initial_draws == 1
+
+    # Default morph is 0.0 for calm/ambient moods and 1.0 for working
+    for calm_mood in ("idle", "listening", "thinking", "happy", "paused", "approval", "error"):
+        sp = overlay.set_mood(calm_mood)
+        assert overlay.mood == calm_mood
+        assert overlay.morph == 0.0
+        assert overlay.cursor_sprite is sp
+        assert sp.size == (CURSOR_SPRITE_SIZE, CURSOR_SPRITE_SIZE)
+
+    sp_work = overlay.set_mood("working")
+    assert overlay.mood == "working"
+    assert overlay.morph == 1.0
+    assert sp_work.tobytes() == render_mood_cursor_sprite("working", morph=1.0, size=CURSOR_SPRITE_SIZE).tobytes()
+
+    # Explicit intermediate morph factor
+    sp_mid = overlay.set_mood("thinking", morph=0.5)
+    assert overlay.mood == "thinking"
+    assert math.isclose(overlay.morph, 0.5, rel_tol=1e-9)
+    assert sp_mid.tobytes() == render_mood_cursor_sprite("thinking", morph=0.5, size=CURSOR_SPRITE_SIZE).tobytes()
+
+    # Each set_mood uploaded the updated sprite to DirectComposition cursor_surface
+    assert len(cursor_draws) == initial_draws + 9
+    overlay.close()
 
 
 # ===========================================================================

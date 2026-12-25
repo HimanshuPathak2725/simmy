@@ -65,15 +65,17 @@ def socket_path(port):
 
 
 class Hub:
-    def __init__(self, cfg):
+    def __init__(self, cfg, undo_stack=None, vfs_store=None):
         self.cfg = cfg
         self.sessions = set()
+        self.undo_stack = undo_stack
+        self.vfs_store = vfs_store
 
     async def websocket(self, ws):
         if ws.request.path != "/v1/session":
             await ws.close(1008, "expected /v1/session")
             return
-        s = Session(self.cfg, ws)
+        s = Session(self.cfg, ws, undo_stack=self.undo_stack, vfs_store=self.vfs_store)
         try:
             raw = await asyncio.wait_for(ws.recv(), 10)
             if not isinstance(raw, str):

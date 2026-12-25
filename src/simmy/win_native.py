@@ -1062,6 +1062,9 @@ MODIFIER_CANONICAL: frozenset[str] = frozenset(
 
 MEDIA_VKS: dict[str, int] = {
     "play_pause": 0xB3,
+    "toggle": 0xB3,
+    "play": 0xB3,
+    "pause": 0xB3,
     "next": 0xB0,
     "prev": 0xB1,
     "vol_up": 0xAF,
@@ -3646,6 +3649,8 @@ class WinTrayHost:
     """Native Windows system-tray icon, context menu, global hotkey & single-instance wake host."""
 
     _HOTKEY_ID = 1
+    _HOTKEY_UNDO_ID = 2
+    _HOTKEY_SELECTION_ID = 3
     _WM_TRAY_ICON = WM_APP + 1
     _WM_REBIND_HOTKEY = WM_APP + 2
     _MENU_TOGGLE = 1001
@@ -3668,6 +3673,8 @@ class WinTrayHost:
         on_stop: Callable[[], None] | None = None,
         on_quit: Callable[[], None] | None = None,
         on_hotkey: Callable[[], None] | None = None,
+        on_undo: Callable[[], None] | None = None,
+        on_selection_action: Callable[[], None] | None = None,
         auto_start: bool = True,
     ) -> None:
         self._hotkey_spec = hotkey or hotkey_spec
@@ -3682,6 +3689,8 @@ class WinTrayHost:
             "clear_overlays": on_clear_overlays,
             "stop": on_stop,
             "quit": on_quit,
+            "undo_last": on_undo,
+            "selection_action": on_selection_action,
         }
         self._hwnd = 0
         self._wake_msg = 0
@@ -3780,6 +3789,47 @@ class WinTrayHost:
             err = ctypes.get_last_error()
             self._emit("hotkey_conflict", spec=norm, reason=f"Shortcut already in use (Win32 error {err})")
 
+    def _bind_optional_hotkeys(self, hwnd: int) -> dict[int, bool]:
+        """Register optional global hotkeys (Ctrl+Alt+Z undo, Ctrl+Alt+A selection).
+
+        Silently tolerates RegisterHotKey returning False when another app owns them.
+        """
+        u = _api().user32
+        mods = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT
+        results: dict[int, bool] = {}
+        for hk_id, vk in (
+            (self._HOTKEY_UNDO_ID, ord("Z")),
+            (self._HOTKEY_SELECTION_ID, ord("A")),
+        ):
+            try:
+                u.UnregisterHotKey(hwnd, hk_id)
+                results[hk_id] = bool(u.RegisterHotKey(hwnd, hk_id, mods, vk))
+            except Exception:
+                results[hk_id] = False
+        return results
+
+    def _unbind_all_hotkeys(self, hwnd: int) -> None:
+        """Unregister primary and optional global hotkeys cleanly during teardown."""
+        u = _api().user32
+        for hk_id in (self._HOTKEY_ID, self._HOTKEY_UNDO_ID, self._HOTKEY_SELECTION_ID):
+            try:
+                u.UnregisterHotKey(hwnd, hk_id)
+            except Exception:
+                pass
+
+    def _dispatch_hotkey(self, hk_id: int) -> bool:
+        """Dispatch a WM_HOTKEY identifier to its corresponding tray event."""
+        if hk_id == self._HOTKEY_ID:
+            self._emit("toggle", prev_foreground=foreground_hwnd())
+            return True
+        if hk_id == self._HOTKEY_UNDO_ID:
+            self._emit("undo_last", prev_foreground=foreground_hwnd())
+            return True
+        if hk_id == self._HOTKEY_SELECTION_ID:
+            self._emit("selection_action", prev_foreground=foreground_hwnd())
+            return True
+        return False
+
     def _load_icon(self) -> int:
         u = _api().user32
         if self._icon_path is not None and self._icon_path.is_file():
@@ -3831,8 +3881,7 @@ class WinTrayHost:
                 if self._wake_msg and msg == self._wake_msg:
                     self._emit("wake", prev_foreground=foreground_hwnd(), force_show=True)
                     return 0
-                if msg == WM_HOTKEY and (int(wparam) & 0xFFFF) == self._HOTKEY_ID:
-                    self._emit("toggle", prev_foreground=foreground_hwnd())
+                if msg == WM_HOTKEY and self._dispatch_hotkey(int(wparam) & 0xFFFF):
                     return 0
                 if msg == self._WM_TRAY_ICON:
                     mouse_msg = int(lparam) & 0xFFFF
@@ -3863,6 +3912,7 @@ class WinTrayHost:
                     u.DestroyWindow(hwnd)
                     return 0
                 if msg == WM_DESTROY:
+                    self._unbind_all_hotkeys(hwnd)
                     u.PostQuitMessage(0)
                     return 0
             except Exception:
@@ -3909,6 +3959,7 @@ class WinTrayHost:
         sh.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid))
 
         self._bind_hotkey(hwnd, self._hotkey_spec)
+        self._bind_optional_hotkeys(hwnd)
         ready.put((hwnd, None))
 
         msg = wintypes.MSG()
@@ -3920,7 +3971,7 @@ class WinTrayHost:
                 u.TranslateMessage(ctypes.byref(msg))
                 u.DispatchMessageW(ctypes.byref(msg))
         finally:
-            u.UnregisterHotKey(hwnd, self._HOTKEY_ID)
+            self._unbind_all_hotkeys(hwnd)
             sh.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(nid))
             if hicon:
                 u.DestroyIcon(hicon)

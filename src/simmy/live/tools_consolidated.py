@@ -39,10 +39,10 @@ Tools (12):
 - open_or_focus_app(action, name="", limit=25): `open`, `focus`, `close`, or `list` desktop apps/windows.
 - arrange_window(layout, target="_active"): instant snap/tile/maximize/minimize/restore/center.
 - clipboard(op, text="", max_chars=4000): `read` (secret-scrubbed) or `write` clipboard text.
-- files_and_docs(op, query_or_path="", folder="user", media_action=""): `search` or `read` local files, check `system_info`, or run `media` controls.
+- files_and_docs(op, query_or_path="", folder="user", media_action=""): `search`/`read` text files, `read_doc`/`preview_edit_doc`/`apply_edit_doc` for Office/PDF docs, Explorer-fenced `list`/`mkdir`/`move`/`rename`/`recycle`, `system_info`, or `media` controls.
 - web_research(query_or_url, open_in_browser=false, engine="google"): instant HTTPS search/page read, or open URL/search in browser.
 - deep_reason(question, include_screen=true): secondary deep reasoning with screenshot and window context for hard code/charts/errors/plans.
-- annotate_or_diagram(action, target="", text="", step_number=1, color="teal", strokes=None): native screen overlays (`box`, `circle`, `arrow`, `step`, `point`, `label`, `answer`, `clear`) or canvas strokes.
+- annotate_or_diagram(action, target="", text="", step_number=1, color="teal", strokes=None, diagram_spec=None, diagram_format="auto"): native overlays (`box`, `circle`, `arrow`, `step`, `point`, `label`, `answer`, `clear`), canvas strokes (`draw`), or `diagram_paste` editable diagrams.
 - memory(op, key="", value=""): `remember`, `forget`, or `list` lasting non-secret user preferences.
 - done(summary, answer=""): finish the task once completed and give your concise final answer.
 
@@ -265,18 +265,31 @@ CONSOLIDATED_TOOLS: list[ToolSpec] = [
     ),
     ToolSpec(
         "files_and_docs",
-        "Search or preview local user text/code files safely (blocks secrets/binaries), inspect live system_info (time, battery, RAM, top processes), or run media playback/volume controls.",
+        "Search or read local text/code/PDF/Office (.docx/.xlsx/.pptx) files safely, run preview-gated Office document edits, perform Explorer-fenced file ops (list/mkdir/move/rename/recycle), inspect system_info, or run media controls.",
         {
             "type": "object",
             "properties": {
                 "op": {
                     "type": "string",
-                    "enum": ["search", "read", "system_info", "media"],
+                    "enum": [
+                        "search",
+                        "read",
+                        "read_doc",
+                        "preview_edit_doc",
+                        "apply_edit_doc",
+                        "list",
+                        "mkdir",
+                        "move",
+                        "rename",
+                        "recycle",
+                        "system_info",
+                        "media",
+                    ],
                     "description": "Operation to perform.",
                 },
                 "query_or_path": {
                     "type": "string",
-                    "description": "Filename keywords for op='search', or full local path for op='read'.",
+                    "description": "Filename keywords for op='search', file/document path, or target name for mkdir/rename.",
                 },
                 "folder": {
                     "type": "string",
@@ -294,7 +307,33 @@ CONSOLIDATED_TOOLS: list[ToolSpec] = [
                 },
                 "max_chars": {
                     "type": "integer",
-                    "description": "Maximum characters to preview when op='read' (default: 4000).",
+                    "description": "Maximum characters to preview when op='read' or 'read_doc' (default: 4000).",
+                },
+                "dest": {
+                    "type": "string",
+                    "description": "Destination subfolder inside explorer_root for op='move'.",
+                },
+                "names": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Item names inside explorer_root for op='move' or op='recycle'.",
+                },
+                "new_name": {
+                    "type": "string",
+                    "description": "Replacement filename for op='rename'.",
+                },
+                "edits": {
+                    "type": "array",
+                    "items": {"type": "object"},
+                    "description": "Structured edit operations for op='preview_edit_doc'.",
+                },
+                "preview_token": {
+                    "type": "string",
+                    "description": "Preview confirmation token returned by op='preview_edit_doc' for op='apply_edit_doc'.",
+                },
+                "explorer_root": {
+                    "type": "string",
+                    "description": "Open File Explorer directory root for fenced ops (list/mkdir/move/rename/recycle).",
                 },
             },
             "required": ["op"],
@@ -347,14 +386,26 @@ CONSOLIDATED_TOOLS: list[ToolSpec] = [
     ),
     ToolSpec(
         "annotate_or_diagram",
-        "Draw or clear native transparent desktop overlays (box, circle, arrow, step, point, label, answer, clear) without clicking, OR draw real brush strokes on a canvas when strokes are provided.",
+        "Draw or clear native transparent desktop overlays (box, circle, arrow, step, point, label, answer, clear), draw freehand brush strokes on a canvas (draw), or prepare an editable Excalidraw/draw.io/PNG diagram for pasting (diagram_paste).",
         {
             "type": "object",
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["box", "circle", "arrow", "step", "point", "label", "answer", "clear", "canvas"],
-                    "description": "Overlay annotation action, or 'canvas' when supplying freehand strokes.",
+                    "enum": [
+                        "box",
+                        "circle",
+                        "arrow",
+                        "step",
+                        "point",
+                        "label",
+                        "answer",
+                        "clear",
+                        "draw",
+                        "canvas",
+                        "diagram_paste",
+                    ],
+                    "description": "Overlay action, 'draw'/'canvas' for freehand strokes, or 'diagram_paste' for editable diagrams.",
                 },
                 "target": {
                     "type": "string",
@@ -362,7 +413,7 @@ CONSOLIDATED_TOOLS: list[ToolSpec] = [
                 },
                 "text": {
                     "type": "string",
-                    "description": "Optional label or answer card text.",
+                    "description": "Optional label, answer card text, or diagram title.",
                 },
                 "step_number": {
                     "type": "integer",
@@ -382,6 +433,15 @@ CONSOLIDATED_TOOLS: list[ToolSpec] = [
                             "items": {"type": "number"},
                         },
                     },
+                },
+                "diagram_spec": {
+                    "type": "object",
+                    "description": "Structured diagram specification (nodes, edges, title) when action='diagram_paste'.",
+                },
+                "diagram_format": {
+                    "type": "string",
+                    "enum": ["auto", "excalidraw", "drawio", "png"],
+                    "description": "Target diagram format when action='diagram_paste' (default: 'auto').",
                 },
             },
             "required": ["action"],
