@@ -16,6 +16,8 @@ from typing import Any, AsyncIterator, Sequence
 from ..providers.base import Message
 from ..providers.gemini_live import (
     DEFAULT_BASE_URL,
+    DEFAULT_COMPRESSION_TARGET_TOKENS,
+    DEFAULT_COMPRESSION_TRIGGER_TOKENS,
     GeminiLiveSession,
     LiveSessionConfig,
     ProviderError,
@@ -93,6 +95,8 @@ class GeminiLiveBackend:
             thinking_level=thinking_level,
             media_resolution=media_resolution,
             tool_behavior=tool_behavior,
+            compression_trigger_tokens=DEFAULT_COMPRESSION_TRIGGER_TOKENS,
+            compression_target_tokens=DEFAULT_COMPRESSION_TARGET_TOKENS,
             max_reconnects=1_000_000,
         )
         self.session: GeminiLiveSession | None = None
@@ -149,6 +153,41 @@ class GeminiLiveBackend:
 
     async def send_text(self, text: str) -> None:
         await self.session.send_text(text)
+
+    async def send_multimodal_turn(
+        self,
+        jpeg_bytes: bytes | None,
+        text: str,
+        *,
+        turn_complete: bool = True,
+    ) -> None:
+        if self.session is None:
+            raise ProviderError("Gemini Live session is not connected")
+        await self.session.send_multimodal_turn(jpeg_bytes, text, turn_complete=turn_complete)
+        if jpeg_bytes:
+            self.frames_sent += 1
+
+    @property
+    def needs_rollover(self) -> bool:
+        s = self.session
+        if s is None:
+            return False
+        fn = getattr(s, "should_rollover", None)
+        return bool(fn()) if callable(fn) else False
+
+    async def rollover(self, *, handover_summary: str = "") -> None:
+        if self.session is None:
+            return
+        fn = getattr(self.session, "rollover", None)
+        if not callable(fn):
+            return
+        try:
+            await fn(handover_summary=handover_summary)
+        except Exception as exc:
+            raw = str(exc)
+            if _is_quota_error(raw):
+                raise ProviderError(FREE_TIER_LIVE_QUOTA_ERROR) from None
+            raise ProviderError(redact(raw, (self._key,))) from None
 
     async def send_tool_result(self, call_id: str, name: str, result: dict) -> None:
         await self.session.send_tool_response([{"id": call_id, "name": name, "response": result}])

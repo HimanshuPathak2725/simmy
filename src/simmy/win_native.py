@@ -830,47 +830,53 @@ def get_primary_display() -> dict[str, Any]:
 
 
 # ===========================================================================
-# 2. WinScreenCapture (Zero-yellow-border fast capture via mss + win_wic)
+# 2. WinScreenCapture (Multi-monitor dual-GPU capture + DisplayFrameFence)
 # ===========================================================================
 
 
 class WinScreenCapture:
-    """Fast primary-display capture via `mss` + `win_wic` with zero yellow WGC border.
+    """Multi-monitor dual-GPU screen capture with failover, optional cursor baking,
+    and ``DisplayFrameFence`` freshness tracking (zero yellow WGC border).
 
-    Uses a thread-local `mss` instance so cross-thread calls never corrupt Win32 GDI DCs.
+    Preserves the backwards-compatible ``grab(max_width=1280, quality=82)``
+    return tuple ``(jpeg_bytes, width, height, (left, top, phys_w, phys_h))``.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, monitor_index: int = 0, bake_cursor: bool = False) -> None:
+        from .win_capture import DisplayFrameFence, MultiMonitorCapturer
+
         self._tls = threading.local()
+        self.monitor_index = int(monitor_index)
+        self.bake_cursor = bool(bake_cursor)
+        self.capturer = MultiMonitorCapturer(tls=self._tls)
+        self.fence = DisplayFrameFence()
+        self.last_backend: str = ""
 
     def _get_sct(self) -> Any:
-        sct = getattr(self._tls, "sct", None)
-        if sct is None:
-            import mss  # type: ignore[import-untyped]
+        return self.capturer._get_sct()
 
-            sct = mss.mss()
-            self._tls.sct = sct
-        return sct
+    def grab(
+        self,
+        max_width: int = 1280,
+        quality: int = 82,
+        *,
+        monitor_index: int | None = None,
+        bake_cursor: bool | None = None,
+    ) -> tuple[bytes, int, int, tuple[int, int, int, int]]:
+        """Capture monitor display, optionally bake cursor, scale to ``max_width``, encode JPEG.
 
-    def grab(self, max_width: int = 1280, quality: int = 82) -> tuple[bytes, int, int, tuple[int, int, int, int]]:
-        """Capture primary display, scale to `max_width`, encode JPEG.
-
-        Returns `(jpeg_bytes, width, height, (left, top, phys_w, phys_h))`.
+        Returns ``(jpeg_bytes, width, height, (left, top, phys_w, phys_h))``.
         """
-        from .win_wic import RawImage
+        from .win_capture import composite_cursor, get_cursor_tip_position
 
         init_dpi()
-        sct = self._get_sct()
-        mon = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
-        left = int(mon["left"])
-        top = int(mon["top"])
-        phys_w = max(1, int(mon["width"]))
-        phys_h = max(1, int(mon["height"]))
+        mon_idx = self.monitor_index if monitor_index is None else int(monitor_index)
+        do_cursor = self.bake_cursor if bake_cursor is None else bool(bake_cursor)
 
-        shot = sct.grab(mon)
-        sw, sh = int(shot.size[0]), int(shot.size[1])
-        img = RawImage.from_bgra(sw, sh, bytes(shot.bgra), strip_alpha=True)
-        out_w, out_h = sw, sh
+        res = self.capturer.capture_monitor(mon_idx)
+        img = res.image
+        left, top, phys_w, phys_h = res.rect
+        out_w, out_h = int(img.width), int(img.height)
 
         if max_width > 0 and out_w > max_width:
             scale = max_width / float(out_w)
@@ -878,18 +884,57 @@ class WinScreenCapture:
             out_h = max(1, round(out_h * scale))
             img = img.resize((out_w, out_h))
 
+        if do_cursor:
+            cur = get_cursor_tip_position()
+            if cur is not None and cur[2]:
+                img = composite_cursor(
+                    img,
+                    cur[0],
+                    cur[1],
+                    origin_x=left,
+                    origin_y=top,
+                    scale_x=out_w / float(max(1, phys_w)),
+                    scale_y=out_h / float(max(1, phys_h)),
+                )
+
         q = max(1, min(95, int(quality)))
         jpeg = img.to_jpeg(quality=q)
+        self.last_backend = res.backend
+
+        fg = 0
+        if IS_WIN:
+            try:
+                fg = foreground_hwnd()
+            except Exception:
+                fg = 0
+        self.fence.record((left, top, phys_w, phys_h), hwnd=fg, title="", jpeg_bytes=jpeg, backend=res.backend)
         return jpeg, out_w, out_h, (left, top, phys_w, phys_h)
 
+    def is_frame_stale(
+        self,
+        *,
+        max_age_s: float = 2.0,
+        current_hwnd: int | None = None,
+        current_rect: tuple[int, int, int, int] | None = None,
+        now: float | None = None,
+    ) -> tuple[bool, str]:
+        """Return ``(True, reason)`` if the last captured frame is missing, expired, or shifted."""
+        return self.fence.is_stale(
+            max_age_s=max_age_s,
+            current_hwnd=current_hwnd,
+            current_rect=current_rect,
+            now=now,
+        )
+
     def close(self) -> None:
-        sct = getattr(self._tls, "sct", None)
-        if sct is not None:
-            try:
-                sct.close()
-            except Exception:
-                pass
-            self._tls.sct = None
+        self.capturer.close()
+
+
+def check_target_uipi(hwnd: int) -> Any:
+    """Pre-check Windows UIPI integrity/uiAccess access for target ``hwnd``."""
+    from .win_capture import check_uipi_access
+
+    return check_uipi_access(hwnd)
 
 
 # ===========================================================================
@@ -2473,17 +2518,10 @@ class WinInputDriver:
 # ===========================================================================
 
 
-def query_foreground_ax(
-    frame_w: int = 1280,
-    frame_h: int = 720,
-    display_rect: tuple[int, int, int, int] | None = None,
+def _fallback_query_foreground_window(
     exclude_pids: set[int] | None = None,
 ) -> tuple[str | None, list[dict[str, Any]]]:
-    """Identify the active user window (skipping Simmy's own windows) quickly (< 250 ms).
-
-    Returns `("proc — Window Title", elements)`.
-    """
-    _ = (frame_w, frame_h, display_rect)
+    """Fallback active-window title scan used only if ``win_uia`` raises unexpectedly."""
     if not IS_WIN:
         return None, []
     try:
@@ -2521,6 +2559,30 @@ def query_foreground_ax(
         return None, []
     except Exception:
         return None, []
+
+
+def query_foreground_ax(
+    frame_w: int = 1280,
+    frame_h: int = 720,
+    display_rect: tuple[int, int, int, int] | None = None,
+    exclude_pids: set[int] | None = None,
+) -> tuple[str | None, list[dict[str, Any]]]:
+    """Identify the active user window and UIA elements via ``simmy.win_uia``.
+
+    Returns ``("proc — Window Title", elements)``. Falls back cleanly to a
+    lightweight foreground window-title scan only if ``win_uia`` raises.
+    """
+    try:
+        from .win_uia import query_foreground_ax as _uia_query_foreground_ax
+
+        return _uia_query_foreground_ax(
+            frame_w=frame_w,
+            frame_h=frame_h,
+            display_rect=display_rect,
+            exclude_pids=exclude_pids,
+        )
+    except Exception:
+        return _fallback_query_foreground_window(exclude_pids=exclude_pids)
 
 
 # ===========================================================================
@@ -4835,6 +4897,7 @@ __all__ = [
     "arrange_rect",
     "audio_device_counts",
     "begin_window_drag",
+    "check_target_uipi",
     "foreground_hwnd",
     "frame_to_screen",
     "get_primary_display",

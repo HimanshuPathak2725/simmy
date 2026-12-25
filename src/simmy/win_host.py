@@ -8,11 +8,12 @@ Google-signed Chrome) in ``--app`` mode, connected over loopback
 Architecture (zero unsigned executables, zero extra child brain processes):
   1. Single-instance mutex (``SingleInstanceGuard``) wakes an existing Simmy.
   2. In-process Gemini-only Starlette brain on ``127.0.0.1:<port>`` (uvicorn).
-  3. Internal Protocol v1 WebSocket client to ``ws://127.0.0.1:<port>/v1/session``
-     wiring ``WinScreenCapture``, ``WinInputDriver``, ``query_foreground_ax``,
-     ``MicRecorder`` + ``SpeakerPlayer`` (adaptive Echo Guard + barge-in),
-     ``WinOverlayHost`` (with floating Simmy Bot cursor companion),
-     ``WinTrayHost`` + global ``Ctrl+Shift+Space``, and ``EscapeKillHook``.
+  3. Zero-copy in-process Protocol v1 transport (`InProcessTransport`) to
+     `Hub.websocket` (no self-loopback TCP socket), wiring ``WinScreenCapture``,
+     ``WinInputDriver``, ``query_foreground_ax``, ``MicRecorder`` +
+     ``SpeakerPlayer`` (adaptive Echo Guard + barge-in), ``WinOverlayHost``
+     (with floating Simmy Bot cursor companion), ``WinTrayHost`` + global
+     ``Ctrl+Shift+Space``, and ``EscapeKillHook``.
   4. Loopback WebSocket bridge ``/ui/ws`` streaming compact state, transcripts,
      action status, confirmation prompts, rate-limit cooldowns, and logs to
      ``src/simmy/ui/simmy_glass.html``.
@@ -24,6 +25,7 @@ import argparse
 import asyncio
 import contextlib
 import copy
+import inspect
 import json
 import logging
 import math
@@ -42,16 +44,27 @@ from pathlib import Path
 from typing import Any
 
 from . import redact as redact_mod
-from .commands import MUTATING, Rejected, parse_line
+from . import win_capture
+from .brain.dual_track import TrackAExecutor, TrackRouter
+from .brain.guards import (
+    ApprovalStabilityGuard,
+    NegationLock,
+    ScreenFingerprint,
+    check_answer_contradiction,
+)
+from .commands import MUTATING, Rejected, parse_line, quote
 from .config import (
-    Config,
     PERMITTED_GEMINI_LIVE_MODELS,
     PERMITTED_GEMINI_PLANNER_MODELS,
+    Config,
 )
 from .draw import ALL_DRAW_VERBS
+from .live.tools_consolidated import CONSOLIDATED_TOOLS
 from .redact import redact
 from .server import Hub, _start_windows_control, create_app, socket_path
 from .server.session import HEADER
+from .server.transport import InProcessTransport
+from .win_capture import check_uipi_access
 from .win_cred import (
     delete_gemini_api_key,
     install_faulthandler,
@@ -63,6 +76,7 @@ from .win_cred import (
     roaming_dir,
     save_gemini_api_key,
 )
+from .win_uia import extract_window_context, format_uia_summary, query_foreground_ax
 
 log = logging.getLogger("simmy.win_host")
 
@@ -118,6 +132,14 @@ def _configure_win_user32(dll: Any) -> Any:
 
     dll.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
     dll.PostMessageW.restype = wintypes.BOOL
+
+    if hasattr(dll, "GetForegroundWindow"):
+        dll.GetForegroundWindow.argtypes = []
+        dll.GetForegroundWindow.restype = wintypes.HWND
+
+    if hasattr(dll, "GetWindowRect"):
+        dll.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        dll.GetWindowRect.restype = wintypes.BOOL
     return dll
 
 
@@ -180,6 +202,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "voice_enabled": True,
     "echo_guard": True,
     "live_primary": True,
+    "track_a_direct": False,
     "planner_model": PERMITTED_GEMINI_PLANNER_MODELS[0],
     "live_model": PERMITTED_GEMINI_LIVE_MODELS[0],
     "default_mode": "drive",
@@ -267,6 +290,7 @@ def sanitize_settings(raw: dict[str, Any] | None) -> dict[str, Any]:
         "voice_enabled",
         "echo_guard",
         "live_primary",
+        "track_a_direct",
         "private_scope",
         "auto_resume_on_idle",
         "autostart_on_login",
@@ -791,6 +815,7 @@ class SimmyHost:
         self.stop_event = asyncio.Event()
         self.ui_clients: set[Any] = set()
         self.brain_ws: Any = None
+        self._brain_transport_mode: str = "in_process"
         self.brain_ready = False
         self.state = "idle"
         self.mic_on = False
@@ -803,6 +828,14 @@ class SimmyHost:
         self.paused = False
         self.pending_text_after_live: str | None = None
         self.pending_confirms: dict[str, asyncio.Future[bool]] = {}
+        self.negation_lock = NegationLock()
+        self._last_route: Any = None
+        self._last_frame_jpeg: bytes = b""
+        self._track_a_history: list[dict[str, Any]] = []
+        self._suppress_live_stop_idle: bool = False
+        self._stale_frame_refreshes: int = 0
+        self._last_uia_summary: str = ""
+        self._last_uia_elements: list[dict[str, Any]] = []
 
         # Media / capture / echo guard state
         self._epoch = time.monotonic()
@@ -1028,14 +1061,106 @@ class SimmyHost:
             return False
         return True
 
+    @staticmethod
+    def _split_app_label(app_label: str | None) -> tuple[str, str]:
+        """Split a formatted `'app — title'` window label into `(app_name, title)`."""
+        raw = str(app_label or "").strip()
+        if not raw:
+            return "", ""
+        if " — " in raw:
+            app_part, title_part = raw.split(" — ", 1)
+            return app_part.strip(), title_part.strip()
+        return raw, ""
+
+    async def _capture_uia_summary(self) -> tuple[str, list[dict[str, Any]]]:
+        """Capture foreground UIA elements + compact summary with clean `(app_name, title)`."""
+        fw, fh = self._last_frame_size
+        try:
+            ax_fn = (
+                getattr(self.native, "query_foreground_ax", None) if self.native is not None else query_foreground_ax
+            )
+            if not callable(ax_fn):
+                return "", []
+            app_label, elements = await asyncio.to_thread(
+                ax_fn,
+                fw,
+                fh,
+                self._last_display_rect,
+                set(self.own_pids),
+            )
+            el_list = [e for e in elements if isinstance(e, dict)] if isinstance(elements, list) else []
+            app_name, win_title = self._split_app_label(app_label)
+            if not app_name and not win_title and not el_list:
+                return "", []
+            fg_hwnd = self._get_target_foreground_hwnd()
+            ctx = extract_window_context(
+                fg_hwnd,
+                el_list,
+                app_name=app_name,
+                title=win_title,
+            )
+            summary = format_uia_summary(
+                ctx,
+                el_list,
+                frame_w=fw,
+                frame_h=fh,
+            )
+            self._last_uia_summary = summary
+            self._last_uia_elements = el_list
+            return summary, el_list
+        except Exception as exc:
+            log.debug("Track A UIA summary error: %s", exc)
+            return "", []
+
     # ------------------------------------------------------- UI action handlers
     async def _handle_submit_text(self, text: str) -> None:
         self._last_activity_at = time.monotonic()
         self.paused = False
         self._flush_speaker()
+        self.negation_lock.update_from_turn(text, from_user=True)
         await self.broadcast_ui({"type": "transcript", "role": "user", "text": text, "final": True})
 
-        if not await self._wait_for_brain(timeout_s=5.0):
+        decision = TrackRouter.decide(
+            input_kind="text",
+            mic_on=self.mic_on,
+            live_voice_active=(self.live_on and self.mic_on),
+            planner_model=self.settings["planner_model"],
+            live_model=self.settings["live_model"],
+        )
+        self._last_route = decision
+
+        if decision.track == "track_a" and self.settings.get("track_a_direct", False):
+            if self.live_on and not self.mic_on and self.brain_ws is not None:
+                self._suppress_live_stop_idle = True
+                await self._send_brain("live.stop")
+                self.live_on = False
+            if self.settings.get("focus_policy") == "automatic":
+                self._restore_external_focus()
+            self.task_active = True
+            await self.emit_state("thinking", action_status="")
+            try:
+                await self._run_track_a_turn(text)
+            finally:
+                self.task_active = False
+                await self.emit_state("idle", action_status="")
+            return
+
+        brain_timeout = (
+            0.05 if (decision.track == "track_a" and self.brain_ws is None and has_gemini_api_key()) else 5.0
+        )
+        brain_connected = await self._wait_for_brain(timeout_s=brain_timeout)
+        if not brain_connected:
+            if decision.track == "track_a" and has_gemini_api_key():
+                if self.settings.get("focus_policy") == "automatic":
+                    self._restore_external_focus()
+                self.task_active = True
+                await self.emit_state("thinking", action_status="")
+                try:
+                    await self._run_track_a_turn(text)
+                finally:
+                    self.task_active = False
+                    await self.emit_state("idle", action_status="")
+                return
             await self.emit_log("Brain session not connected yet — please try again.")
             return
 
@@ -1044,19 +1169,243 @@ class SimmyHost:
 
         await self._capture_and_send_frame()
 
-        if (
-            self.settings.get("live_primary", True)
-            and not self.live_on
-            and not self._live_error_active()
-            and has_gemini_api_key()
-        ):
-            self.pending_text_after_live = text
-            await self._start_live(with_mic=False)
+        if decision.track == "track_b":
+            # Track B (Voice / Live Co-Pilot): only active when mic / live voice is on.
+            if not self.live_on and not self._live_error_active() and has_gemini_api_key():
+                self.pending_text_after_live = text
+                await self._start_live(with_mic=self.mic_on)
+                return
+            self.task_active = True
+            await self.emit_state("thinking", action_status="")
+            await self._send_brain("input.text.append", text=text)
             return
+
+        # Track A (Silent Text-First — default when mic is OFF):
+        # NEVER start Live audio or hijack speakers for typed prompts.
+        if self.live_on and not self.mic_on and self.brain_ws is not None:
+            self._suppress_live_stop_idle = True
+            await self._send_brain("live.stop")
+            self.live_on = False
+
+        uia_summary, _ = await self._capture_uia_summary()
+        outbound_text = f"[Current screen]\n{uia_summary}\n\n{text}" if uia_summary else text
 
         self.task_active = True
         await self.emit_state("thinking", action_status="")
-        await self._send_brain("input.text.append", text=text)
+        await self._send_brain("input.text.append", text=outbound_text)
+
+    @staticmethod
+    def _match_uia_element_by_target(target: str, elements: list[dict[str, Any]]) -> dict[str, Any] | None:
+        raw = (target or "").strip()
+        if not raw or not elements:
+            return None
+        if raw.startswith("#") and raw[1:].isdigit():
+            idx = int(raw[1:]) - 1
+            if 0 <= idx < len(elements):
+                return elements[idx]
+        low = raw.lower()
+        for el in elements:
+            for k in ("title", "label", "name", "id"):
+                val = str(el.get(k) or "").strip().lower()
+                if val and val == low:
+                    return el
+        for el in elements:
+            hay = " ".join(str(el.get(k) or "") for k in ("title", "label", "name", "id")).lower()
+            if low in hay:
+                return el
+        return None
+
+    async def _execute_track_a_tool_call(
+        self,
+        tc: dict[str, Any],
+        *,
+        uia_elements: list[dict[str, Any]] = (),
+    ) -> tuple[bool, str, bool]:
+        """Dispatch a Track A tool call cleanly through the host command/tool pipeline (ZERO audio)."""
+        name = str(tc.get("name") or "").strip()
+        args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+        if not name:
+            return False, "empty tool call name", False
+
+        if self.negation_lock.locked:
+            blocked = self.negation_lock.check_action(name, args)
+            if blocked:
+                await self.emit_log(f"Track A tool blocked (NegationLock): {blocked}")
+                return False, blocked, False
+
+        fw, fh = self._last_frame_size
+        did_mutate = False
+
+        if name == "done":
+            reply = str(args.get("answer") or args.get("summary") or "").strip()
+            if reply:
+                contradiction = check_answer_contradiction(reply)
+                if contradiction:
+                    log.warning("Track A done contradiction: %s", contradiction)
+                    await self.emit_log(f"Consistency warning: {contradiction}")
+                await self.broadcast_ui({"type": "transcript", "role": "agent", "text": reply, "final": True})
+            return True, "", False
+
+        if name == "say":
+            reply = str(args.get("text") or "").strip()
+            if reply:
+                contradiction = check_answer_contradiction(reply)
+                if contradiction:
+                    log.warning("Track A say contradiction: %s", contradiction)
+                    await self.emit_log(f"Consistency warning: {contradiction}")
+                await self.broadcast_ui({"type": "transcript", "role": "agent", "text": reply, "final": True})
+            return True, "", False
+
+        lines_to_run: list[str] = []
+        if name == "act":
+            raw_lines = args.get("lines")
+            if isinstance(raw_lines, str):
+                lines_to_run.extend(ln.strip() for ln in raw_lines.splitlines() if ln.strip())
+            elif isinstance(raw_lines, list):
+                lines_to_run.extend(str(ln).strip() for ln in raw_lines if isinstance(ln, str) and ln.strip())
+            steps = args.get("steps")
+            if isinstance(steps, list):
+                for step in steps[:6]:
+                    if not isinstance(step, dict):
+                        continue
+                    op = str(step.get("op") or "").strip().lower()
+                    if op in ("click", "double", "right_click"):
+                        tgt = str(step.get("target") or "").strip()
+                        matched = self._match_uia_element_by_target(tgt, list(uia_elements))
+                        if self.negation_lock.locked:
+                            blk = self.negation_lock.check_action("click_element", step, target_element=matched)
+                            if blk:
+                                await self.emit_log(f"Track A step blocked (NegationLock): {blk}")
+                                return False, blk, did_mutate
+                        if matched is not None and all(k in matched for k in ("x", "y", "w", "h")):
+                            cx = int(round(float(matched["x"]) + float(matched["w"]) / 2.0))
+                            cy = int(round(float(matched["y"]) + float(matched["h"]) / 2.0))
+                            if op == "double":
+                                lines_to_run.append(f"double {cx} {cy}")
+                            elif op == "right_click":
+                                lines_to_run.append(f"click {cx} {cy} right")
+                            else:
+                                lines_to_run.append(f"click {cx} {cy}")
+                        elif tgt:
+                            lines_to_run.append(f"click @{quote(tgt)}")
+                    elif op == "press":
+                        keys = str(step.get("keys") or "").strip()
+                        if keys:
+                            lines_to_run.append(f"press {keys}")
+                    elif op == "type":
+                        txt = str(step.get("text") or "")
+                        if txt:
+                            lines_to_run.append(f"type {quote(txt)}")
+                        if step.get("press_enter"):
+                            lines_to_run.append("press return")
+                    elif op == "scroll":
+                        direction = str(step.get("direction") or "down").strip().lower()
+                        amt = max(40, min(2000, int(step.get("amount") or 400)))
+                        dx, dy = {
+                            "down": (0, amt),
+                            "up": (0, -amt),
+                            "right": (amt, 0),
+                            "left": (-amt, 0),
+                        }.get(direction, (0, amt))
+                        lines_to_run.append(f"scroll {fw // 2} {fh // 2} {dx} {dy}")
+                    elif op == "wait":
+                        ms = max(50, min(4000, int(step.get("ms") or 500)))
+                        lines_to_run.append(f"wait {ms}")
+        elif name == "open_or_focus_app":
+            act = str(args.get("action") or "open").strip().lower()
+            app_name = str(args.get("name") or "").strip()
+            if act == "open" and app_name:
+                lines_to_run.append(f"open {quote(app_name)}")
+            elif act == "focus" and app_name:
+                lines_to_run.append(f"focus_win {quote(app_name)}")
+            elif act == "close" and app_name:
+                lines_to_run.append(f"close {quote(app_name)}")
+        elif name == "arrange_window":
+            layout = str(args.get("layout") or "").strip().lower()
+            tgt = str(args.get("target") or "_active").strip() or "_active"
+            if layout:
+                lines_to_run.append(f"arrange {quote(tgt)} {layout}")
+        elif name == "web_research" and args.get("open_in_browser"):
+            raw = str(args.get("query_or_url") or "").strip()
+            if raw.lower().startswith(("http://", "https://")):
+                lines_to_run.append(f"url {quote(raw)}")
+        elif name == "files_and_docs" and str(args.get("op") or "").strip().lower() == "media":
+            media_act = str(args.get("media_action") or args.get("query_or_path") or "").strip().lower()
+            if media_act:
+                lines_to_run.append(f"media {media_act}")
+        elif name == "annotate_or_diagram":
+            act = str(args.get("action") or "box").strip().lower()
+            if act == "clear":
+                lines_to_run.append("clear")
+            elif act == "answer" and str(args.get("text") or "").strip():
+                lines_to_run.append(f"answer {quote(str(args['text']).strip())}")
+
+        for line in lines_to_run:
+            ok, err, mut, _win_chg, ov = await self._execute_single_command(line, "drive")
+            did_mutate = did_mutate or mut
+            if ov:
+                await self.emit_overlay_count()
+            if not ok:
+                return False, err, did_mutate
+        return True, "", did_mutate
+
+    async def _run_track_a_turn(
+        self,
+        text: str,
+        *,
+        executor: Any | None = None,
+        tools: Any | None = None,
+    ) -> Any:
+        """Execute one silent Track A turn binding fresh frame + UIA summary + user text."""
+        self.negation_lock.update_from_turn(text, from_user=True)
+        if self.brain_ws is not None:
+            await self._capture_and_send_frame()
+        jpeg_bytes: bytes | None = self._last_frame_jpeg or None
+        if jpeg_bytes is None:
+            cap = self._ensure_capture()
+            if cap is not None:
+                with contextlib.suppress(Exception):
+                    grabbed = await asyncio.to_thread(cap.grab)
+                    jpeg_bytes = self._extract_jpeg_bytes(grabbed) or None
+                    if jpeg_bytes:
+                        self._last_frame_jpeg = jpeg_bytes
+
+        uia_summary, uia_elements = await self._capture_uia_summary()
+
+        exec_obj = executor or TrackAExecutor(
+            model=self.settings["planner_model"],
+            api_key=load_gemini_api_key(),
+            negation_lock=self.negation_lock,
+        )
+        run_fn = getattr(exec_obj, "run", None) or getattr(exec_obj, "execute", None)
+        result = await run_fn(
+            text,
+            jpeg_bytes=jpeg_bytes,
+            uia_summary=uia_summary,
+            tools=CONSOLIDATED_TOOLS if tools is None else tools,
+            negation_lock=self.negation_lock,
+        )
+        self._track_a_history.append({"user": text[:300], "ok": bool(getattr(result, "ok", False))})
+        if len(self._track_a_history) > 12:
+            del self._track_a_history[:-12]
+
+        any_mutated = False
+        if getattr(result, "ok", False):
+            tool_calls = getattr(result, "tool_calls", None) or []
+            for tc in tool_calls:
+                if isinstance(tc, dict):
+                    ok_tc, _err_tc, mutated = await self._execute_track_a_tool_call(tc, uia_elements=uia_elements)
+                    any_mutated = any_mutated or mutated
+                    if not ok_tc:
+                        break
+            if any_mutated and self.brain_ws is not None and not self.paused:
+                await self._capture_and_send_frame()
+            reply_text = str(getattr(result, "text", "") or "").strip()
+            if reply_text:
+                await self.broadcast_ui({"type": "transcript", "role": "agent", "text": reply_text, "final": True})
+        elif getattr(result, "blocked_reason", ""):
+            await self.emit_log(f"Track A blocked: {result.blocked_reason}")
+        return result
 
     async def _handle_toggle_mic(self) -> None:
         self._last_activity_at = time.monotonic()
@@ -1075,6 +1424,13 @@ class SimmyHost:
         self.paused = False
         self.live_error = None
         self._live_error_at = 0.0
+        self._last_route = TrackRouter.decide(
+            input_kind="voice",
+            mic_on=True,
+            live_voice_active=True,
+            planner_model=self.settings["planner_model"],
+            live_model=self.settings["live_model"],
+        )
         await self._start_live(with_mic=True)
 
     async def _handle_stop(self, *, scope: str = "user-input") -> None:
@@ -1083,6 +1439,7 @@ class SimmyHost:
         self.mic_on = False
         self.mic_level = 0.0
         self.task_active = False
+        self._suppress_live_stop_idle = False
         self.paused = True
         self.pending_text_after_live = None
         self._release_all_input()
@@ -1500,6 +1857,16 @@ class SimmyHost:
                 log.warning("WinScreenCapture init failed: %s", exc)
         return None
 
+    @staticmethod
+    def _extract_jpeg_bytes(grabbed: Any) -> bytes:
+        if not grabbed:
+            return b""
+        if isinstance(grabbed, tuple):
+            return bytes(grabbed[0]) if grabbed[0] else b""
+        if isinstance(grabbed, (bytes, bytearray)):
+            return bytes(grabbed)
+        return bytes(getattr(grabbed, "jpeg", b""))
+
     async def _capture_and_send_frame(self) -> bool:
         if self.brain_ws is None:
             return False
@@ -1537,6 +1904,7 @@ class SimmyHost:
         self._last_frame_at = time.monotonic()
         self._last_frame_size = (width, height)
         self._last_display_rect = disp_rect
+        self._last_frame_jpeg = jpeg
         header = HEADER.pack(1, self._last_frame_at - self._epoch, self._frame_seq)
         await self.brain_ws.send(header + jpeg)
         await self._send_brain(
@@ -1547,62 +1915,76 @@ class SimmyHost:
         )
         return True
 
-    # ------------------------------------------------------- Brain WS client
+    # ------------------------------------------------------- Brain transport
     async def _send_brain(self, _event_type: str, /, **data: Any) -> None:
         if self.brain_ws is None:
             return
         await self.brain_ws.send(json.dumps({"type": _event_type, "data": data}, allow_nan=False))
 
     async def _brain_client_loop(self) -> None:
-        from websockets.asyncio.client import connect as ws_connect
-
-        uri = f"ws://127.0.0.1:{self.port}/v1/session"
+        """Connect directly to `self.hub.websocket` over zero-copy InProcessTransport."""
+        self._brain_transport_mode = "in_process"
         while not self.stop_event.is_set():
-            try:
-                async with ws_connect(uri, max_size=8 << 20, proxy=None) as ws:
-                    self.brain_ws = ws
-                    mode = "drive"
-                    x, y, w, h, scale = self._display
-                    await self._send_brain(
-                        "session.create",
-                        platform="windows",
-                        modes=["drive"],
-                        mode=mode,
-                        drive_consent=True,
-                        capabilities=["ax.query", "live", "voice.out", "draw"],
-                        target_app=self.settings["target_app"] or None,
-                        displays=[{"id": 1, "x": x, "y": y, "width": w, "height": h, "scale": scale}],
-                    )
-                    if self.settings.get("custom_instructions"):
-                        await self._send_brain("memory.set", text=self.settings["custom_instructions"])
+            client_end, server_end = InProcessTransport.pair(path="/v1/session")
 
-                    async for raw in ws:
-                        if self.stop_event.is_set():
-                            break
-                        if isinstance(raw, (bytes, bytearray)):
-                            self._handle_brain_binary(bytes(raw))
-                        else:
-                            await self._handle_brain_event(json.loads(raw))
+            async def _run_hub_session(srv: Any = server_end) -> None:
+                try:
+                    await self.hub.websocket(srv)
+                finally:
+                    await srv.close()
+
+            hub_task = asyncio.create_task(_run_hub_session())
+            try:
+                self.brain_ws = client_end
+                mode = "drive"
+                x, y, w, h, scale = self._display
+                await self._send_brain(
+                    "session.create",
+                    platform="windows",
+                    modes=["drive"],
+                    mode=mode,
+                    drive_consent=True,
+                    capabilities=["ax.query", "live", "voice.out", "draw"],
+                    target_app=self.settings["target_app"] or None,
+                    displays=[{"id": 1, "x": x, "y": y, "width": w, "height": h, "scale": scale}],
+                )
+                if self.settings.get("custom_instructions"):
+                    await self._send_brain("memory.set", text=self.settings["custom_instructions"])
+
+                async for raw in client_end:
+                    if self.stop_event.is_set():
+                        break
+                    if isinstance(raw, (bytes, bytearray)):
+                        self._handle_brain_binary(bytes(raw))
+                    else:
+                        await self._handle_brain_event(json.loads(raw))
             except asyncio.CancelledError:
                 break
             except Exception as exc:
+                if not self.stop_event.is_set():
+                    log.debug("brain client reconnect after: %s", exc)
+            finally:
                 self.brain_ws = None
                 self.brain_ready = False
                 self.live_on = False
                 self.mic_on = False
                 self.task_active = False
-                if not self.stop_event.is_set():
-                    log.debug("brain client reconnect after: %s", exc)
-                    await asyncio.sleep(0.4)
-            finally:
-                self.brain_ws = None
+                with contextlib.suppress(Exception):
+                    await client_end.close()
+                if not hub_task.done():
+                    hub_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await hub_task
+            if not self.stop_event.is_set():
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self.stop_event.wait(), timeout=0.4)
 
     def _handle_brain_binary(self, payload: bytes) -> None:
         if len(payload) < HEADER.size:
             return
         kind, _ts, _seq = HEADER.unpack_from(payload)
         body = payload[HEADER.size :]
-        if kind == 3 and body:
+        if kind == 3 and body and self.live_on:
             self._last_voice_out_at = time.monotonic()
             self._ensure_speaker()
             if self.speaker is not None:
@@ -1645,6 +2027,11 @@ class SimmyHost:
         elif kind == "say":
             text = str(data.get("text") or "").strip()
             if text:
+                if not self.live_on:
+                    contradiction = check_answer_contradiction(text)
+                    if contradiction:
+                        log.warning("Track A contradiction in say event: %s", contradiction)
+                        await self.emit_log(f"Consistency warning: {contradiction}")
                 await self.broadcast_ui({"type": "transcript", "role": "agent", "text": text, "final": True})
         elif kind == "live.state":
             on = bool(data.get("on", False))
@@ -1662,6 +2049,11 @@ class SimmyHost:
                 self._stop_mic_device()
                 self.mic_on = False
                 self.mic_level = 0.0
+                if self._suppress_live_stop_idle:
+                    self._suppress_live_stop_idle = False
+                    if self.task_active:
+                        await self.emit_state("thinking", action_status="", mic_level=0.0)
+                    return
                 self.task_active = False
                 pending = self.pending_text_after_live
                 self.pending_text_after_live = None
@@ -1672,6 +2064,7 @@ class SimmyHost:
                     return
                 await self.emit_state("idle", action_status="", mic_level=0.0)
             else:
+                self._suppress_live_stop_idle = False
                 self.live_error = None
                 self._live_error_at = 0.0
                 pending = self.pending_text_after_live
@@ -1754,12 +2147,57 @@ class SimmyHost:
             await asyncio.sleep(0.45 if has_window_change else 0.22)
             await self._capture_and_send_frame()
 
+    def _frame_to_screen(self, fx: float, fy: float) -> tuple[int, int]:
+        """Map frame-space coordinates `(fx, fy)` to physical virtual-screen `(sx, sy)`."""
+        fw, fh = self._last_frame_size
+        d_left, d_top, d_w, d_h = self._last_display_rect
+        sx = int(round(d_left + (float(fx) / float(max(1, fw))) * float(max(1, d_w))))
+        sy = int(round(d_top + (float(fy) / float(max(1, fh))) * float(max(1, d_h))))
+        return sx, sy
+
     async def _execute_single_command(
         self,
         line: str,
         mode: str,
     ) -> tuple[bool, str, bool, bool, bool]:
         """Execute one Protocol v1 line. Returns (ok, error, mutating, window_change, overlay_touched)."""
+        trimmed = (line or "").strip()
+        if trimmed and self.negation_lock.locked and not trimmed.startswith(("#", "//")):
+            toks = trimmed.split(None, 1)
+            first_tok = toks[0].lower()
+            rest_tok = toks[1].strip() if len(toks) > 1 else ""
+            non_mutating_verbs = {
+                "say",
+                "done",
+                "note",
+                "task",
+                "inspect",
+                "wait",
+                "ink",
+                "point",
+                "point_at",
+                "el_point",
+            } | set(ALL_DRAW_VERBS)
+            if first_tok not in non_mutating_verbs:
+                neg_args: dict[str, Any] = {"line": trimmed}
+                target_el: dict[str, Any] | None = None
+                if first_tok not in ("type", "write"):
+                    m_ref = re.search(r'@(?:"([^"]+)"|\'([^\']+)\')', rest_tok)
+                    if m_ref:
+                        lbl = (m_ref.group(1) or m_ref.group(2) or "").strip()
+                        if lbl:
+                            neg_args["target"] = lbl
+                            target_el = {"name": lbl, "title": lbl}
+                    else:
+                        q_tgt = _extract_first_quoted_or_arg(rest_tok)
+                        if q_tgt and (rest_tok.startswith(('"', "'")) or first_tok in ("close", "focus_win")):
+                            neg_args["target"] = q_tgt
+                            target_el = {"name": q_tgt, "title": q_tgt}
+                blocked_reason = self.negation_lock.check_action("act", neg_args, target_element=target_el)
+                if blocked_reason:
+                    await self.emit_log(f"Action blocked (NegationLock): {blocked_reason}")
+                    return False, blocked_reason, False, False, False
+
         fw, fh = self._last_frame_size
         parsed = parse_line(line, width=fw, height=fh)
         if parsed is None:
@@ -1790,6 +2228,72 @@ class SimmyHost:
         # Simmy desktop host executes directly in Control (drive) mode.
         if mode == "dry-run":
             return True, "", False, False, False
+
+        # Smart UIPI pre-check: exempt window-management / app-switching verbs from fg_hwnd UIPI,
+        # and for coordinate actions inspect the actual window under the mapped screen point.
+        uipi_exempt = ("open", "url", "focus_win", "arrange", "close", "media")
+        coord_verbs = ("click", "double", "drag", "drag_path", "move", "scroll")
+        if verb in MUTATING and verb not in uipi_exempt:
+            target_hwnd = 0
+            if verb in coord_verbs:
+                pt_xy: tuple[float, float] | None = None
+                if "x" in args and "y" in args:
+                    pt_xy = (float(args["x"]), float(args["y"]))
+                elif "x1" in args and "y1" in args:
+                    pt_xy = (float(args["x1"]), float(args["y1"]))
+                elif verb == "drag_path" and isinstance(args.get("points"), list) and args["points"]:
+                    first_pt = args["points"][0]
+                    if isinstance(first_pt, (list, tuple)) and len(first_pt) >= 2:
+                        pt_xy = (float(first_pt[0]), float(first_pt[1]))
+                if pt_xy is not None:
+                    sx, sy = self._frame_to_screen(pt_xy[0], pt_xy[1])
+                    hwnd_at_pt = getattr(win_capture, "hwnd_at_point", None)
+                    if callable(hwnd_at_pt):
+                        with contextlib.suppress(Exception):
+                            target_hwnd = int(hwnd_at_pt(sx, sy) or 0)
+            if not target_hwnd:
+                target_hwnd = self._get_target_foreground_hwnd()
+            if target_hwnd:
+                uipi = check_uipi_access(target_hwnd)
+                if getattr(uipi, "blocked", False):
+                    reason = str(
+                        getattr(uipi, "reason", "") or "Target window runs elevated and blocks input injection (UIPI)."
+                    )
+                    await self.emit_log(f"Input blocked (UIPI): {reason}")
+                    return False, reason, False, False, False
+
+        # DisplayFrameFence staleness check before executing coordinate actions.
+        if verb in coord_verbs and self.capture is not None:
+            stale_fn = getattr(self.capture, "is_frame_stale", None)
+            if not callable(stale_fn):
+                fence = getattr(self.capture, "fence", None)
+                stale_fn = getattr(fence, "is_stale", None) if fence is not None else None
+            if callable(stale_fn):
+                try:
+                    fg_for_fence = self._get_target_foreground_hwnd() or None
+                    try:
+                        stale_res = stale_fn(current_hwnd=fg_for_fence)
+                    except TypeError:
+                        stale_res = stale_fn()
+                    if isinstance(stale_res, tuple):
+                        is_stale = bool(stale_res[0])
+                        stale_reason = str(stale_res[1]) if len(stale_res) > 1 else "stale"
+                    else:
+                        is_stale = bool(stale_res)
+                        stale_reason = "stale"
+                    if is_stale:
+                        self._stale_frame_refreshes += 1
+                        log.debug("DisplayFrameFence stale before %s (%s); refreshing frame", verb, stale_reason)
+                        if self.brain_ws is not None:
+                            await self._capture_and_send_frame()
+                        elif hasattr(self.capture, "grab"):
+                            with contextlib.suppress(Exception):
+                                grabbed = await asyncio.to_thread(self.capture.grab)
+                                fresh = self._extract_jpeg_bytes(grabbed)
+                                if fresh:
+                                    self._last_frame_jpeg = fresh
+                except Exception as exc:
+                    log.debug("DisplayFrameFence check error: %s", exc)
 
         # Show floating Simmy Bot cursor companion on clicks/drags
         if verb in ("click", "double", "move") and "x" in args and "y" in args:
@@ -1900,11 +2404,125 @@ class SimmyHost:
                 log.debug("query_foreground_ax error: %s", exc)
         await self._send_brain("ax.result", **result)
 
+    def _get_target_foreground_hwnd(self) -> int:
+        """Return the active target window HWND (excluding Simmy's own UI window)."""
+        fg = 0
+        if self.native is not None and hasattr(self.native, "foreground_hwnd"):
+            with contextlib.suppress(Exception):
+                fg = int(self.native.foreground_hwnd() or 0)
+        elif sys.platform == "win32":
+            user32 = _get_win_user32()
+            if user32 is not None and hasattr(user32, "GetForegroundWindow"):
+                with contextlib.suppress(Exception):
+                    fg = int(user32.GetForegroundWindow() or 0)
+        if fg and fg == self.ui_hwnd and self.prev_foreground_hwnd:
+            return int(self.prev_foreground_hwnd)
+        return int(fg or self.prev_foreground_hwnd or 0)
+
+    async def _capture_approval_fingerprint(self) -> ScreenFingerprint:
+        """Capture target window identity, xywh geometry, and visual hash without blocking the loop."""
+        hwnd = self._get_target_foreground_hwnd()
+        pid = 0
+        title = ""
+        rect: tuple[int, int, int, int] = (0, 0, 0, 0)
+
+        if hwnd and self.native is not None:
+            if hasattr(self.native, "get_window_rect_phys"):
+                with contextlib.suppress(Exception):
+                    raw_rect = self.native.get_window_rect_phys(hwnd)
+                    if isinstance(raw_rect, (tuple, list)) and len(raw_rect) == 4:
+                        rect = (int(raw_rect[0]), int(raw_rect[1]), max(0, int(raw_rect[2])), max(0, int(raw_rect[3])))
+            if hasattr(self.native, "get_window_title"):
+                with contextlib.suppress(Exception):
+                    title = str(self.native.get_window_title(hwnd) or "")
+            if hasattr(self.native, "get_window_pid"):
+                with contextlib.suppress(Exception):
+                    pid = int(self.native.get_window_pid(hwnd) or 0)
+
+        if hwnd and sys.platform == "win32":
+            user32 = _get_win_user32()
+            if user32 is not None:
+                with contextlib.suppress(Exception):
+                    import ctypes
+                    from ctypes import wintypes
+
+                    if not pid:
+                        dw_pid = wintypes.DWORD(0)
+                        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(dw_pid))
+                        pid = int(dw_pid.value)
+                    if not title:
+                        tlen = user32.GetWindowTextLengthW(hwnd)
+                        if tlen > 0:
+                            buf = ctypes.create_unicode_buffer(tlen + 1)
+                            user32.GetWindowTextW(hwnd, buf, tlen + 1)
+                            title = buf.value
+                    if rect == (0, 0, 0, 0) and hasattr(user32, "GetWindowRect"):
+                        rc = wintypes.RECT()
+                        if user32.GetWindowRect(hwnd, ctypes.byref(rc)):
+                            # Normalize Win32 RECT (left, top, right, bottom) consistently to xywh.
+                            rect = (
+                                int(rc.left),
+                                int(rc.top),
+                                max(0, int(rc.right) - int(rc.left)),
+                                max(0, int(rc.bottom) - int(rc.top)),
+                            )
+
+        fw, fh = self._last_frame_size
+        disp_origin_x, disp_origin_y = int(self._display[0]), int(self._display[1])
+        phys_w = max(1, int(self._display[2]))
+        phys_h = max(1, int(self._display[3]))
+        if self._last_display_rect != (0, 0, 1920, 1080) or self._display[:4] == (0, 0, 1920, 1080):
+            disp_origin_x = int(self._last_display_rect[0])
+            disp_origin_y = int(self._last_display_rect[1])
+            phys_w = max(1, int(self._last_display_rect[2]))
+            phys_h = max(1, int(self._last_display_rect[3]))
+
+        jpeg_bytes = self._last_frame_jpeg
+        if self.capture is not None and hasattr(self.capture, "grab"):
+            with contextlib.suppress(Exception):
+                grabbed = await asyncio.to_thread(self.capture.grab)
+                fresh_jpeg = self._extract_jpeg_bytes(grabbed)
+                if fresh_jpeg:
+                    jpeg_bytes = fresh_jpeg
+                if isinstance(grabbed, tuple):
+                    if len(grabbed) >= 3:
+                        fw, fh = int(grabbed[1]), int(grabbed[2])
+                    if len(grabbed) >= 4 and isinstance(grabbed[3], tuple) and len(grabbed[3]) == 4:
+                        disp_origin_x = int(grabbed[3][0])
+                        disp_origin_y = int(grabbed[3][1])
+                        phys_w = max(1, int(grabbed[3][2]))
+                        phys_h = max(1, int(grabbed[3][3]))
+
+        frame_scale = (float(max(1, fw)) / float(phys_w), float(max(1, fh)) / float(phys_h))
+        capture_kwargs: dict[str, Any] = {
+            "hwnd": hwnd,
+            "pid": pid,
+            "title": title,
+            "control_type": "",
+            "automation_id": "",
+            "name": "",
+            "rect": rect,
+            "jpeg_bytes": jpeg_bytes,
+        }
+        try:
+            return ApprovalStabilityGuard.capture(
+                **capture_kwargs,
+                rect_format="xywh",
+                display_origin=(disp_origin_x, disp_origin_y),
+                frame_scale=frame_scale,
+            )
+        except TypeError:
+            return ApprovalStabilityGuard.capture(**capture_kwargs)
+
     async def _handle_confirm_request(self, data: dict[str, Any]) -> None:
         cid = str(data.get("confirm_id") or "")
         summary = str(data.get("summary") or "Approve action?")
         countdown_s = float(data.get("countdown_s") or 60.0)
         countdown_s = max(1.0, min(120.0, countdown_s))
+
+        # Capture pre-approval fingerprint BEFORE surfacing the confirm dialog.
+        maybe_before = self._capture_approval_fingerprint()
+        before_fp = await maybe_before if inspect.isawaitable(maybe_before) else maybe_before
 
         # Surface floating glass window so the user immediately sees the approval prompt
         self._show_ui_window()
@@ -1927,6 +2545,18 @@ class SimmyHost:
             approved = False
         finally:
             self.pending_confirms.pop(cid, None)
+
+        if approved:
+            maybe_after = self._capture_approval_fingerprint()
+            after_fp = await maybe_after if inspect.isawaitable(maybe_after) else maybe_after
+            try:
+                stable, drift_reason = ApprovalStabilityGuard.verify(before_fp, after_fp, max_pixel_drift=12.0)
+            except TypeError:
+                stable, drift_reason = ApprovalStabilityGuard.verify(before_fp, after_fp)
+            if not stable:
+                approved = False
+                log.info("Approval stability drift (%s): %s", cid, drift_reason)
+                await self.emit_log("Cancelled: target window or screen changed while waiting for approval.")
 
         if self.brain_ws is not None:
             await self._send_brain("confirm.reply", confirm_id=cid, approved=bool(approved))
