@@ -1856,6 +1856,10 @@ def attach_root_visual_and_commit(
 # ===========================================================================
 
 
+_LIVE_WIN32_HOSTS_LOCK = threading.Lock()
+_LIVE_WIN32_HOSTS: set[Any] = set()
+
+
 class Win32PillFallback:
     """Zero-port native Win32 floating status pill used when WebView2 is absent or crashes.
 
@@ -2060,6 +2064,8 @@ class Win32PillFallback:
                 user32.SetWindowPos(hwnd, 0, px, py, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
 
     def _run_win32_loop(self) -> None:  # pragma: no cover - Windows-only native message loop
+        with _LIVE_WIN32_HOSTS_LOCK:
+            _LIVE_WIN32_HOSTS.add(self)
         try:
             user32 = _win_dll("user32", use_last_error=True)
             gdi32 = _win_dll("gdi32", use_last_error=True)
@@ -2241,6 +2247,8 @@ class Win32PillFallback:
             with self._lock:
                 self.hwnd = 0
             self._ready.set()
+            with _LIVE_WIN32_HOSTS_LOCK:
+                _LIVE_WIN32_HOSTS.discard(self)
 
 
 # ===========================================================================
@@ -2825,6 +2833,8 @@ class WebView2GlassHost:
         return (0, 0, 1920, 1080)
 
     def _run_sta_thread(self, loader_path: Path) -> None:  # pragma: no cover - Windows-only native STA loop
+        with _LIVE_WIN32_HOSTS_LOCK:
+            _LIVE_WIN32_HOSTS.add(self)
         ole32 = _win_dll("ole32", use_last_error=True)
         user32 = _win_dll("user32", use_last_error=True)
         kernel32 = _win_dll("kernel32", use_last_error=True)
@@ -3347,3 +3357,5 @@ class WebView2GlassHost:
                 with contextlib.suppress(Exception):
                     ole32.OleUninitialize()
             self._sta_ready.set()
+            with _LIVE_WIN32_HOSTS_LOCK:
+                _LIVE_WIN32_HOSTS.discard(self)

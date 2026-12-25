@@ -1516,7 +1516,7 @@ class MultiMonitorCapturer:
         ext_rect: tuple[int, int, int, int] | None = None
         cloaked = False
 
-        if user32 is not None:
+        if user32 is not None and self._print_window_backend is None:
             if not user32.IsWindow(hwnd):
                 return None
             if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):

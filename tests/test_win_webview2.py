@@ -1326,7 +1326,10 @@ def test_wm_windowposchanged_forwards_to_defwindowprocw():
     assert order == [("DefWindowProcW", (0x2222, WM_WINDOWPOSCHANGED, 0, 0))]
 
 
-def test_on_close_fires_only_on_user_initiated_wm_close_not_stop_or_fallback(tmp_path: Path):
+def test_on_close_fires_only_on_user_initiated_wm_close_not_stop_or_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(wv2, "IS_WIN", False)
     html = tmp_path / "simmy_glass.html"
     html.write_text("<html></html>", encoding="utf-8")
 

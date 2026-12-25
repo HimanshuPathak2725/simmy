@@ -2048,7 +2048,7 @@ class FrameDiffGDIFallback:
 
         u = user32 if user32 is not None else _load_win_dll("user32", _configure_user32)
         g = gdi32 if gdi32 is not None else _load_win_dll("gdi32", _configure_gdi32)
-        if u is None or g is None:
+        if u is None or g is None or not hasattr(u, "GetDC") or not hasattr(u, "UpdateLayeredWindow"):
             return True
 
         screen_dc = u.GetDC(None)

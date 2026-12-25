@@ -1295,6 +1295,7 @@ def test_rung4_mouse_click_normalizes_virtual_desktop_and_emits_move_first() -> 
         uipi_checker=_uipi_ok,
         uia_runner=lambda _a: False,
         rung2_runner=lambda _a: False,
+        get_system_metrics_fn=lambda _idx: 0,
         send_inputs_fn=_send,
     )
     res_dbl = ex_default.execute(CuaAction(op="double", hwnd=0x100, x=960, y=540))

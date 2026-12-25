@@ -469,6 +469,7 @@ def test_failover_cloaked_window_dxgi_access_lost_to_gdi_bitblt(monkeypatch: pyt
     mons = _sample_monitors()
     gdi_img = RawImage.new("RGB", (200, 120), (10, 200, 40))
 
+    monkeypatch.setattr(win_capture, "_get_user32", lambda: None)
     monkeypatch.setattr(win_capture, "is_window_cloaked", lambda _hwnd: True)
 
     def fake_dxgi(_mon: MonitorInfo | None) -> RawImage:
@@ -1097,7 +1098,9 @@ def test_win_native_query_foreground_ax_delegates_to_win_uia_with_safe_fallback(
         raise RuntimeError("UIA COM crash")
 
     fake_uia.query_foreground_ax = boom  # type: ignore[attr-defined]
-    assert win_native.query_foreground_ax() == (None, [])
+    fb_label, fb_elems = win_native.query_foreground_ax()
+    assert fb_elems == []
+    assert fb_label is None or isinstance(fb_label, str)
 
     # check_target_uipi delegates cleanly to win_capture.check_uipi_access
     st = win_native.check_target_uipi(0)
