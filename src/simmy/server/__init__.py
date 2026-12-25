@@ -17,16 +17,32 @@ import sys
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 from websockets.asyncio.server import serve as listen
 from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidUpgrade
 
 from ..config import Config
-from ..user_group import is_private_group
 from .dispatch import DryRunOnly
 from .session import Session
 
 UI_HTML_PATH = Path(__file__).resolve().parent.parent / "ui" / "simmy_glass.html"
+
+
+def is_private_group(gid: int) -> bool:
+    """True when group `gid` can hold nobody but this user: it is this user's
+    primary group, no other account has it as its primary group, and it lists
+    no other member. False when any of that is unknown."""
+    try:
+        import grp
+        import pwd
+
+        me = pwd.getpwuid(os.getuid())
+        members = grp.getgrgid(gid).gr_mem
+        shared = any(p.pw_gid == gid and p.pw_uid != me.pw_uid for p in pwd.getpwall())
+    except (ImportError, AttributeError, KeyError, OSError):
+        return False
+    return me.pw_gid == gid and not shared and all(name == me.pw_name for name in members)
 
 
 def socket_path(port):
@@ -208,6 +224,37 @@ def _is_loopback_client(conn) -> bool:
         return False
 
 
+def _is_allowed_ui_origin(origin: str | None, host_header: str | None) -> bool:
+    """Allow omitted Origin (non-browser/TestClient) or same-port loopback http Origin."""
+    if origin is None:
+        return True
+    cleaned = origin.strip()
+    if not cleaned or cleaned.lower() == "null":
+        return False
+    parsed = urlsplit(cleaned)
+    if parsed.scheme != "http":
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    if parsed.hostname not in ("127.0.0.1", "localhost"):
+        return False
+    if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+        return False
+    try:
+        origin_port = parsed.port
+    except ValueError:
+        return False
+    if host_header:
+        try:
+            host_parsed = urlsplit(f"http://{host_header.strip()}")
+            host_port = host_parsed.port
+        except ValueError:
+            return False
+        if host_port is not None and origin_port != host_port:
+            return False
+    return True
+
+
 class _StarletteWebSocketAdapter:
     """Adapt Starlette's WebSocket to the websockets interface Hub.websocket expects."""
 
@@ -316,6 +363,12 @@ def create_app(cfg=None, *, hub=None, ui_ws_handler=None):
         return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
     async def session_ws(ws: WebSocket):
+        if not _is_loopback_client(ws):
+            await ws.close(code=1008, reason="loopback only")
+            return
+        if ws.headers.get("origin") is not None:
+            await ws.close(code=1008, reason="browser origins forbidden")
+            return
         await ws.accept()
         adapter = _StarletteWebSocketAdapter(ws)
         await active_hub.websocket(adapter)
@@ -324,6 +377,15 @@ def create_app(cfg=None, *, hub=None, ui_ws_handler=None):
         if not _is_loopback_client(ws):
             await ws.close(code=1008, reason="loopback only")
             return
+        if not _is_allowed_ui_origin(ws.headers.get("origin"), ws.headers.get("host")):
+            await ws.close(code=1008, reason="forbidden origin")
+            return
+        expected_token = getattr(ws.app.state, "ui_ws_token", None)
+        if expected_token is not None:
+            presented = ws.query_params.get("token")
+            if not isinstance(presented, str) or not hmac.compare_digest(presented, expected_token):
+                await ws.close(code=1008, reason="unauthorized")
+                return
         handler = getattr(ws.app.state, "ui_ws_handler", None)
         if handler is None:
             await ws.accept()
@@ -343,5 +405,6 @@ def create_app(cfg=None, *, hub=None, ui_ws_handler=None):
     app.state.hub = active_hub
     app.state.cfg = active_hub.cfg
     app.state.ui_ws_handler = ui_ws_handler
-    app.state.control_token = None
+    app.state.ui_ws_token = None
+    app.state.control_token = secrets.token_urlsafe(24)
     return app

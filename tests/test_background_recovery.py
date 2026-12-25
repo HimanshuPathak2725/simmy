@@ -24,11 +24,9 @@ from simmy.server.session import HISTORY_END, HISTORY_START, HISTORY_TTL_S, hist
 from test_server import ack, client, send, until
 
 import base64
-from io import BytesIO
-
-from PIL import Image
 
 from simmy.commands import GUIDE_VERBS, MUTATING, Command, grid_to_frame, parse_line
+from simmy.win_wic import decode_png
 
 
 def planner(monkeypatch, turns, seen):
@@ -269,8 +267,10 @@ def test_copy_sends_the_region_of_the_frame_as_a_picture(monkeypatch):
             await send(ws, "input.text.append", text="take a screenshot of just the board")
             c = (await until(ws, "computer.commands"))["cmds"][0]
             assert c["line"] == "copy 10 20 50 40"
-            img = Image.open(BytesIO(base64.b64decode(c["image"]["png"])))
-            assert img.format == "PNG" and img.size == (50, 40) == (c["image"]["width"], c["image"]["height"])
+            raw_png = base64.b64decode(c["image"]["png"])
+            assert raw_png.startswith(b"\x89PNG\r\n\x1a\n")
+            img = decode_png(raw_png)
+            assert img.size == (50, 40) == (c["image"]["width"], c["image"]["height"])
             await ack(ws, c)
             # The user's clipboard was replaced: Simmy says so.
             assert (await until(ws, "say"))["text"] == CLIPBOARD_NOTICE

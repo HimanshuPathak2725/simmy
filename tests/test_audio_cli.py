@@ -207,25 +207,21 @@ def test_voice_source_failure_is_reported_not_hung(monkeypatch):
     [
         ("", None),
         ('stt_language = ""', None),
-        ('stt_language = "fr"', "fr"),
-        ('stt-language = "zh"', "zh"),
+        ('stt_language = "fr"', "French"),
+        ('stt-language = "zh"', "Chinese"),
     ],
 )
-def test_openai_transcription_language(monkeypatch, tmp_path, setting, expected):
-    from email import policy
-    from email.parser import BytesParser
-
+def test_gemini_transcription_language(monkeypatch, tmp_path, setting, expected):
     import httpx
 
     from simmy.audio import stt as stt_mod
     from simmy.config import load_config
 
     monkeypatch.delenv("SIMMY_STT_LANGUAGE", raising=False)
-    monkeypatch.delenv("SIMMY_OPENAI_BASE_URL", raising=False)
-    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     config_file = tmp_path / "config.toml"
     config_file.write_text(
-        'gemini_only = false\nstt = "openai:gpt-4o-mini-transcribe"\n' + setting,
+        'stt = "gemini:gemini-3.5-flash-lite"\n' + setting,
         encoding="utf-8",
     )
     cfg = load_config(config_file)
@@ -233,20 +229,12 @@ def test_openai_transcription_language(monkeypatch, tmp_path, setting, expected)
 
     def handler(req: httpx.Request) -> httpx.Response:
         assert req.method == "POST"
-        assert str(req.url) == "https://api.openai.com/v1/audio/transcriptions"
-        assert req.headers["authorization"] == "Bearer test-key"
-        header = f"Content-Type: {req.headers['content-type']}\r\n\r\n".encode("ascii")
-        parts = BytesParser(policy=policy.default).parsebytes(header + req.content)
-        fields = {part.get_param("name", header="content-disposition"): part for part in parts.iter_parts()}
-        assert fields["model"].get_payload(decode=True) == b"gpt-4o-mini-transcribe"
-        assert fields["response_format"].get_payload(decode=True) == b"json"
-        assert fields["file"].get_filename() == "audio.wav"
-        assert fields["file"].get_payload(decode=True) == stt_mod.pcm_to_wav(pcm, RATE)
-        if expected is None:
-            assert "language" not in fields
-        else:
-            assert fields["language"].get_payload(decode=True) == expected.encode("ascii")
-        return httpx.Response(200, json={"text": " test transcript "})
+        assert req.headers["x-goog-api-key"] == "test-key"
+        body = json.loads(req.content)
+        prompt_text = body["contents"][0]["parts"][1]["text"]
+        if expected is not None:
+            assert expected in prompt_text
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": " test transcript "}]}}]})
 
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_client:
@@ -289,116 +277,24 @@ def test_gemini_stt_mocked(monkeypatch):
     assert seen["mime"] == "audio/wav"
 
 
-def _stt_capture(monkeypatch, spec, env=None):
-    """Transcribe through a mocked endpoint and return (text, headers seen)."""
-    from unittest.mock import patch
-
-    import httpx
-
+@pytest.mark.parametrize("spec", ["openai:gpt-4o-mini-transcribe", "openai-compatible:local-stt", "deepseek:asr"])
+def test_non_gemini_stt_specs_are_rejected(spec):
     from simmy.audio import stt as stt_mod
     from simmy.config import Config
 
-    for name in ("OPENAI_API_KEY", "OPENAI_COMPATIBLE_API_KEY"):
-        monkeypatch.delenv(name, raising=False)
-    for name, value in (env or {}).items():
-        monkeypatch.setenv(name, value)
-    seen = {}
-
-    def handler(req: httpx.Request) -> httpx.Response:
-        seen["url"] = str(req.url)
-        seen["auth"] = req.headers.get("authorization")
-        return httpx.Response(200, json={"text": "open notes"})
-
-    mock_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    try:
-        with patch.object(stt_mod, "client", return_value=mock_client):
-            rec = stt_mod.make_stt(spec, Config(gemini_only=False))
-            text = asyncio.run(rec.transcribe(tone(0.1), RATE))
-    finally:
-        asyncio.run(mock_client.aclose())
-    return text, seen
+    with pytest.raises(ValueError, match="Gemini"):
+        stt_mod.make_stt(spec, Config())
 
 
-def test_openai_compatible_stt_works_without_a_key(monkeypatch):
-    text, seen = _stt_capture(monkeypatch, "openai-compatible:local-stt")
-    assert text == "open notes"
-    assert seen["url"] == "http://localhost:8000/v1/audio/transcriptions"
-    assert seen["auth"] is None  # no "Bearer None" sent to a keyless server
-
-
-def test_openai_compatible_stt_sends_a_key_when_set(monkeypatch):
-    _, seen = _stt_capture(monkeypatch, "openai-compatible:local-stt", {"OPENAI_COMPATIBLE_API_KEY": "test-key"})
-    assert seen["auth"] == "Bearer test-key"
-
-
-def test_hosted_openai_stt_still_needs_a_key(monkeypatch):
-    import pytest
-
-    with pytest.raises(RuntimeError, match="no API key for STT openai:gpt-4o-mini-transcribe"):
-        _stt_capture(monkeypatch, "openai:gpt-4o-mini-transcribe")
-
-
-def test_deepseek_stt_mocked(monkeypatch):
-    from unittest.mock import patch
-
-    import httpx
-    import pytest
-
+def test_gemini_stt_needs_api_key(monkeypatch):
     from simmy.audio import stt as stt_mod
     from simmy.config import Config
 
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
-    seen = []
-
-    def handler(req: httpx.Request) -> httpx.Response:
-        seen.append(req)
-        if len(seen) > 1:
-            return httpx.Response(429, json={"error": {"message": "slow down"}})
-        return httpx.Response(200, json={"request_id": "r", "text": " ouvre les réglages ", "duration_ms": 100})
-
-    async def run():
-        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
-            with patch.object(stt_mod, "client", return_value=c):
-                rec = stt_mod.make_stt("deepseek:asr", Config(gemini_only=False))
-                text = await rec.transcribe(tone(0.1), RATE)
-                with pytest.raises(RuntimeError, match="429: slow down"):
-                    await rec.transcribe(tone(0.1), RATE)
-                return text
-
-    assert asyncio.run(run()) == "ouvre les réglages"
-    assert str(seen[0].url) == "https://api.deepseek.com/v1/tools/asr"
-    assert seen[0].headers["authorization"] == "Bearer test-key"
-    assert b'name="file"' in seen[0].content and b"RIFF" in seen[0].content
-
-
-def test_deepseek_stt_refuses_audio_over_its_cap_before_sending(monkeypatch):
-    from unittest.mock import patch
-
-    import httpx
-    import pytest
-
-    from simmy.audio import stt as stt_mod
-    from simmy.config import Config
-
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
-    seen = []
-
-    def handler(req):
-        seen.append(req)
-        return httpx.Response(200, json={"text": "ok"})
-
-    async def run():
-        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
-            with patch.object(stt_mod, "client", return_value=c):
-                rec = stt_mod.make_stt("deepseek:asr", Config(gemini_only=False))
-                assert await rec.transcribe(silence(120), RATE) == "ok"  # exactly the cap is fine
-                with pytest.raises(
-                    stt_mod.AudioTooLong, match="at most 120 s at a time; this was 121 s, so nothing was sent"
-                ):
-                    await rec.transcribe(silence(120.5), RATE)
-
-    asyncio.run(run())
-    assert len(seen) == 1, "the long one never left the Mac"
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    rec = stt_mod.make_stt("gemini:gemini-3.5-flash-lite", Config())
+    with pytest.raises(stt_mod.MissingSTTKey):
+        asyncio.run(rec.transcribe(tone(0.1), RATE))
 
 
 def test_speech_model_command_has_a_handler():

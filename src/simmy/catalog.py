@@ -1,17 +1,10 @@
-"""Live model catalogs (OpenRouter, Vercel AI Gateway) filtered to models that
-can drive Simmy: they take images and call tools.
+"""Google Gemini model catalog filtered to models that can drive Simmy.
 
-The catalog request is a plain GET of the public model list: no key, no
-cookie, no prompt, no screen. It goes to the same host as the provider
-(`config.base_url(vendor) + "/models"`), with a client of its own so no
-default header of the model clients can ride along. The result is cached in
-the profile folder (`data_dir/catalog/<vendor>.json`) with its fetch date for
-24 hours; when the network fails, the cache is used whatever its age and its
-date is shown.
+The catalog request is a plain GET of the model list (`config.base_url("gemini") + "/models"`),
+using a fresh client with no cookie jar. Results are cached in `data_dir/catalog/gemini.json`
+for 24 hours; when the network fails, the stale cache is returned with its date.
 
-`tested_models.json` (committed next to this file) lists the models that
-passed the Simmy benchmark (item 395); they are marked "tested with
-Simmy".
+`tested_models.json` (committed next to this file) lists the models tested with Simmy.
 """
 
 from __future__ import annotations
@@ -28,7 +21,7 @@ import httpx
 
 from .config import Config
 
-CATALOG_VENDORS = ("openrouter", "vercel")
+CATALOG_VENDORS = ("gemini",)
 TTL_S = 24 * 3600
 TIMEOUT = httpx.Timeout(15.0)
 USER_AGENT = "simmy-catalog/1"
@@ -69,48 +62,39 @@ class Catalog:
 
 
 # ------------------------------------------------------------------ parsing
-def _openrouter(entry: dict[str, Any]) -> Model | None:
-    arch = entry.get("architecture") or {}
-    inputs = arch.get("input_modalities") or []
-    outputs = arch.get("output_modalities") or ["text"]
-    if "text" not in outputs:
+def _gemini(entry: dict[str, Any]) -> Model | None:
+    raw_id = str(entry.get("name") or entry.get("id") or "").removeprefix("models/")
+    if not raw_id:
         return None
-    params = entry.get("supported_parameters") or []
+    methods = entry.get("supportedGenerationMethods") or []
+    if methods and not any(m in methods for m in ("generateContent", "bidiGenerateContent")):
+        return None
+    low = raw_id.lower()
+    if any(tag in low for tag in ("embedding", "imagen", "veo", "aqa", "tts")):
+        return None
+    vision = "vision" in entry.get("tags", []) or "gemini" in low
+    tools = "generateContent" in methods or "bidiGenerateContent" in methods or not methods
     return Model(
-        id=str(entry["id"]),
-        name=str(entry.get("name") or entry["id"]),
-        vision="image" in inputs,
-        tools="tools" in params,
-        context=int(entry.get("context_length") or 0),
+        id=raw_id,
+        name=str(entry.get("displayName") or raw_id),
+        vision=vision,
+        tools=tools,
+        context=int(entry.get("inputTokenLimit") or entry.get("context_length") or 0),
     )
 
 
-def _vercel(entry: dict[str, Any]) -> Model | None:
-    if entry.get("type", "language") != "language":
-        return None
-    tags = entry.get("tags") or []
-    mods = entry.get("modalities") or {}
-    if "text" not in (mods.get("output") or ["text"]):
-        return None
-    return Model(
-        id=str(entry["id"]),
-        name=str(entry.get("name") or entry["id"]),
-        vision="vision" in tags or "image" in (mods.get("input") or []),
-        tools="tool-use" in tags or "tools" in (entry.get("supported_parameters") or []),
-        context=int(entry.get("context_window") or 0),
-    )
-
-
-PARSERS: dict[str, Callable[[dict[str, Any]], Model | None]] = {"openrouter": _openrouter, "vercel": _vercel}
+PARSERS: dict[str, Callable[[dict[str, Any]], Model | None]] = {"gemini": _gemini}
 
 
 def parse(vendor: str, body: Any) -> list[Model]:
-    data = body.get("data") if isinstance(body, dict) else None
+    if vendor not in PARSERS:
+        raise CatalogError(f"no public catalog for {vendor!r}; pick one of: {', '.join(CATALOG_VENDORS)}")
+    data = (body.get("models") if "models" in body else body.get("data")) if isinstance(body, dict) else None
     if not isinstance(data, list):
         raise CatalogError(f"{vendor} catalog: no model list in the answer")
     out = []
     for entry in data:
-        if not isinstance(entry, dict) or not entry.get("id"):
+        if not isinstance(entry, dict) or not (entry.get("name") or entry.get("id")):
             continue
         try:
             model = PARSERS[vendor](entry)
@@ -139,9 +123,8 @@ def catalog_url(vendor: str, cfg: Config) -> str:
 
 
 def fetch(url: str, transport: httpx.BaseTransport | None = None) -> Any:
-    """GET the public model list. Only user-agent and accept headers are sent:
+    """GET the model list. Only user-agent and accept headers are sent:
     no key, no cookie (a fresh client with no cookie jar shared with anything)."""
-    # trust_env=False: no ~/.netrc credentials and no proxy auth from the environment.
     with httpx.Client(
         timeout=TIMEOUT,
         transport=transport,

@@ -60,6 +60,27 @@ def test_get_ui_returns_liquid_glass_html_with_zero_external_cdn_links():
     )
     assert external_imports == [], f"Found external CSS @import in simmy_glass.html: {external_imports}"
 
+    # Verify in-UI Gemini API key onboarding + Settings controls, nonce title, WS token, and UI polish
+    for required_id in (
+        "onboardApiKeyInput",
+        "onboardKeyRevealBtn",
+        "onboardSaveKeyBtn",
+        "onboardGetKeyBtn",
+        "onboardSkipBtn",
+        "settingsApiKeyInput",
+        "settingsKeyRevealBtn",
+        "settingsSaveKeyBtn",
+        "settingsRemoveKeyBtn",
+        "settingsGetKeyBtn",
+        "[Simmy-${urlNonce}]",
+        "?token=${encodeURIComponent(urlNonce)}",
+        "payload.api_key = pendingKey",
+        "app.lastServerPanel = null",
+        "els.customInstructionsInput.value = ''",
+    ):
+        assert required_id in html, f"Missing expected UI control/token in simmy_glass.html: {required_id}"
+    assert "localStorage" not in html, "API keys or secrets must never use localStorage"
+
 
 def test_health_endpoint_and_unset_ui_ws_closes_1008():
     app = create_app(Config(provider="fake", decider="fake", stt="fake:ok"))
@@ -186,7 +207,7 @@ def test_ui_ws_bridge_round_trip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     host = SimmyHost(port=8765, settings=dict(DEFAULT_SETTINGS), settings_file=settings_file)
     client = TestClient(host.app)
 
-    with client.websocket_connect("/ui/ws") as ws:
+    with client.websocket_connect(f"/ui/ws?token={host._window_nonce}") as ws:
         init_msg = json.loads(ws.receive_text())
         assert init_msg["type"] == "init"
         assert init_msg["panel"] == "onboarding"
@@ -300,7 +321,7 @@ def test_compact_default_with_api_key_and_window_controls(tmp_path: Path, monkey
     assert host.panel == "compact"
 
     client = TestClient(host.app)
-    with client.websocket_connect("/ui/ws") as ws:
+    with client.websocket_connect(f"/ui/ws?token={host._window_nonce}") as ws:
         init_msg = json.loads(ws.receive_text())
         assert init_msg["panel"] == "compact"
         _ = json.loads(ws.receive_text())
@@ -386,3 +407,186 @@ def test_signed_msi_shortcut_and_launchers():
     ps1 = (REPO_ROOT / "scripts" / "launch-simmy.ps1").read_text(encoding="utf-8")
     assert "pythonw.exe" in ps1
     assert "simmy.win_host" in ps1
+
+
+def test_ui_ws_api_key_test_save_and_delete_roundtrip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.setattr("simmy.win_cred._legacy_migration_done", False)
+    monkeypatch.setattr("simmy.win_cred._get_advapi32", lambda: None)
+    monkeypatch.setattr("simmy.win_cred._read_legacy_windows_registry_key", lambda: None)
+
+    valid_key = "AIza" + "W" * 30
+    offline_key = "AIza" + "O" * 30
+
+    async def fake_test_key(key: str, *, transport=None):
+        if key == valid_key:
+            return {"ok": True, "status": "valid", "message": "Gemini API key verified."}
+        if key == offline_key:
+            return {"ok": False, "status": "offline", "message": "Offline."}
+        return {"ok": False, "status": "invalid", "message": "Rejected."}
+
+    monkeypatch.setattr("simmy.win_host.test_gemini_api_key", fake_test_key)
+
+    settings_file = tmp_path / "settings.json"
+    host = SimmyHost(port=8765, settings=dict(DEFAULT_SETTINGS), settings_file=settings_file)
+    host.live_error = "stale error"
+    client = TestClient(host.app)
+
+    with client.websocket_connect(f"/ui/ws?token={host._window_nonce}") as ws:
+        init0 = json.loads(ws.receive_text())
+        assert init0["type"] == "init"
+        assert init0["has_key"] is False
+        assert init0["key_hint"] == ""
+        _ = json.loads(ws.receive_text())  # state
+        _ = json.loads(ws.receive_text())  # overlay_count
+
+        # Invalid key -> rejected, not saved, no raw key echoed
+        ws.send_text(json.dumps({"type": "test_api_key", "api_key": "AIzaSyWrongKey000000000000000"}))
+        bad_status = json.loads(ws.receive_text())
+        assert bad_status["type"] == "api_key_status"
+        assert bad_status["ok"] is False
+        assert bad_status["status"] == "invalid"
+        assert bad_status["saved"] is False
+        assert bad_status["has_key"] is False
+        assert "AIzaSyWrongKey" not in json.dumps(bad_status)
+
+        # Valid key -> saved, resets live_error, broadcasts api_key_status + updated init with masked key_hint
+        ws.send_text(json.dumps({"type": "test_api_key", "api_key": valid_key}))
+        ok_status = json.loads(ws.receive_text())
+        assert ok_status["type"] == "api_key_status"
+        assert ok_status["ok"] is True
+        assert ok_status["status"] == "valid"
+        assert ok_status["saved"] is True
+        assert ok_status["has_key"] is True
+        assert ok_status["key_hint"] == "AIza••••WWWW"
+        assert valid_key not in json.dumps(ok_status)
+
+        init1 = json.loads(ws.receive_text())
+        assert init1["type"] == "init"
+        assert init1["has_key"] is True
+        assert init1["key_hint"] == "AIza••••WWWW"
+        assert valid_key not in json.dumps(init1)
+        assert host.live_error is None
+
+        # Delete key -> clears env + broadcasts api_key_status + init
+        ws.send_text(json.dumps({"type": "delete_api_key"}))
+        del_status = json.loads(ws.receive_text())
+        assert del_status["type"] == "api_key_status"
+        assert del_status["status"] == "deleted"
+        assert del_status["has_key"] is False
+        assert del_status["key_hint"] == ""
+
+        init2 = json.loads(ws.receive_text())
+        assert init2["type"] == "init"
+        assert init2["has_key"] is False
+        assert init2["key_hint"] == ""
+
+        # Offline with save_anyway=True -> saves key offline
+        ws.send_text(json.dumps({"type": "test_api_key", "api_key": offline_key, "save_anyway": True}))
+        off_status = json.loads(ws.receive_text())
+        assert off_status["type"] == "api_key_status"
+        assert off_status["ok"] is True
+        assert off_status["status"] == "offline"
+        assert off_status["saved"] is True
+        assert off_status["has_key"] is True
+        assert off_status["key_hint"] == "AIza••••OOOO"
+        assert offline_key not in json.dumps(off_status)
+
+        init3 = json.loads(ws.receive_text())
+        assert init3["type"] == "init"
+        assert init3["has_key"] is True
+        assert offline_key not in json.dumps(init3)
+
+    # Confirm settings.json was never polluted with any key
+    if settings_file.exists():
+        raw_settings = settings_file.read_text(encoding="utf-8")
+        assert valid_key not in raw_settings
+        assert offline_key not in raw_settings
+
+
+def test_ui_ws_api_key_reports_error_when_credential_save_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """P2-6 regression: verified key that fails DPAPI CredMan write reports a clear save error."""
+    monkeypatch.setenv("APPDATA", str(tmp_path / "Roaming"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.setattr("simmy.win_cred._legacy_migration_done", False)
+    monkeypatch.setattr("simmy.win_cred._get_advapi32", lambda: None)
+    monkeypatch.setattr("simmy.win_cred._read_legacy_windows_registry_key", lambda: None)
+
+    valid_key = "AIza" + "X" * 30
+
+    async def fake_test_key(_key: str, *, transport=None):
+        return {"ok": True, "status": "valid", "message": "Gemini API key verified."}
+
+    monkeypatch.setattr("simmy.win_host.test_gemini_api_key", fake_test_key)
+    monkeypatch.setattr("simmy.win_host.save_gemini_api_key", lambda _k: False)
+
+    host = SimmyHost(port=8765, settings=dict(DEFAULT_SETTINGS), settings_file=tmp_path / "settings.json")
+    client = TestClient(host.app)
+
+    with client.websocket_connect(f"/ui/ws?token={host._window_nonce}") as ws:
+        _ = json.loads(ws.receive_text())  # init
+        _ = json.loads(ws.receive_text())  # state
+        _ = json.loads(ws.receive_text())  # overlay_count
+
+        ws.send_text(json.dumps({"type": "test_api_key", "api_key": valid_key}))
+        status_msg = json.loads(ws.receive_text())
+        assert status_msg["type"] == "api_key_status"
+        assert status_msg["ok"] is False
+        assert status_msg["saved"] is False
+        assert "could not save to Windows Credential Manager" in status_msg["message"]
+
+
+def test_cswsh_origin_and_token_protections_on_ui_ws_session_and_control(tmp_path: Path):
+    """P1-1 regression: CSWSH Origin checks, /ui/ws token auth, /v1/session Origin ban, and /v1/control token."""
+    host = SimmyHost(port=8765, settings=dict(DEFAULT_SETTINGS), settings_file=tmp_path / "settings.json")
+    token = host._window_nonce
+    client = TestClient(host.app)
+
+    # 1. /ui/ws rejects missing or wrong token
+    for bad_path in ("/ui/ws", "/ui/ws?token=wrongtoken"):
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            with client.websocket_connect(bad_path):
+                pass
+        assert exc_info.value.code == 1008
+
+    # 2. /ui/ws rejects external, null, https, and mismatched-port Origin headers even with valid token
+    for bad_headers in (
+        {"Origin": "https://evil.example", "Host": "127.0.0.1:8765"},
+        {"Origin": "http://evil.example:8765", "Host": "127.0.0.1:8765"},
+        {"Origin": "null", "Host": "127.0.0.1:8765"},
+        {"Origin": "https://127.0.0.1:8765", "Host": "127.0.0.1:8765"},
+        {"Origin": "http://127.0.0.1:9999", "Host": "127.0.0.1:8765"},
+        {"Origin": "http://127.0.0.1", "Host": "127.0.0.1:8765"},
+    ):
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            with client.websocket_connect(f"/ui/ws?token={token}", headers=bad_headers):
+                pass
+        assert exc_info.value.code == 1008
+
+    # 3. /ui/ws accepts matching same-port loopback Origin + valid token
+    with client.websocket_connect(
+        f"/ui/ws?token={token}",
+        headers={"Origin": "http://127.0.0.1:8765", "Host": "127.0.0.1:8765"},
+    ) as ws:
+        init_msg = json.loads(ws.receive_text())
+        assert init_msg["type"] == "init"
+
+    # 4. /v1/session rejects ANY Origin header (strictly native/in-process clients only)
+    for origin in ("https://evil.example", "http://127.0.0.1:8765", "null"):
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            with client.websocket_connect("/v1/session", headers={"Origin": origin}):
+                pass
+        assert exc_info.value.code == 1008
+
+    # 5. /v1/control requires per-app random control_token
+    assert isinstance(host.app.state.control_token, str) and len(host.app.state.control_token) >= 24
+    assert client.post("/v1/control", json={"method": "observe"}).status_code == 403
+    assert client.post("/v1/control", json={"token": "wrong", "method": "observe"}).status_code == 403
+    ok_resp = client.post("/v1/control", json={"token": host.app.state.control_token, "method": "observe"})
+    assert ok_resp.status_code == 200
+    assert ok_resp.json() == {"offline": True}

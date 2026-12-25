@@ -97,14 +97,17 @@ class GeminiProvider:
                     url, headers=headers, payload=payload, timing=self.timing, base_url=self.base_url
                 ):
                     if "error" in ev:
-                        status = str(ev["error"].get("status", "unknown"))
+                        err_obj = ev["error"] if isinstance(ev["error"], dict) else {}
+                        status = str(err_obj.get("status", "unknown"))
+                        detail = str(err_obj.get("message", "") or "").strip()
                         if status == "RESOURCE_EXHAUSTED":
                             raise RateLimitError(
                                 "Google Gemini Free Tier quota exhausted or rate-limited (RESOURCE_EXHAUSTED). "
                                 "Simmy stopped rather than switching to a paid provider. Wait for your Free Tier quota to reset and retry.",
                                 quota_exhausted=True,
                             )
-                        raise ProviderError(f"Gemini error: {status}")
+                        msg = f"Gemini error ({status}): {detail}" if detail else f"Gemini error: {status}"
+                        raise ProviderError(msg)
                     for cand in ev.get("candidates", []):
                         for part in cand.get("content", {}).get("parts", []):
                             text = part.get("text")

@@ -162,7 +162,7 @@ def test_send_input_failure_surfaces_uipi(monkeypatch):
 @windows_only
 def test_backend_factory_selects_by_platform():
     from simmy.act.backend import make_input_backend
-    from simmy.act.quartz import DryRunBackend
+    from simmy.act.backend import DryRunBackend
     from simmy.act.windows import WindowsBackend
 
     assert isinstance(make_input_backend(False), DryRunBackend)

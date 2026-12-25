@@ -8,10 +8,8 @@ import statistics
 import sys
 import time
 from contextlib import asynccontextmanager
-from io import BytesIO
 
 import pytest
-from PIL import Image
 
 from simmy import instant
 from simmy.commands import Command, Rejected, parse_line
@@ -19,6 +17,7 @@ from simmy.config import Config
 from simmy.safety.gate import SafetyGate
 from simmy.server import Hub
 from simmy.server.session import HEADER
+from simmy.win_wic import RawImage
 from ws_test_server import socket_dir, ws_connection
 
 
@@ -193,9 +192,7 @@ def test_pointer_maps_through_region_or_display():
 
 # ------------------------------------------------------------- session wire
 def frame(seq=17):
-    buf = BytesIO()
-    Image.new("RGB", (128, 96), "white").save(buf, "JPEG")
-    return HEADER.pack(1, 0.5, seq) + buf.getvalue()
+    return HEADER.pack(1, 0.5, seq) + RawImage.new("RGB", (128, 96), "white").to_jpeg()
 
 
 async def send(ws, kind, **data):

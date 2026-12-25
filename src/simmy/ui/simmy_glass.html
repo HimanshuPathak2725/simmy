@@ -1793,11 +1793,108 @@
   }
 
   .onboarding-actions {
-    margin-top: 18px;
+    margin-top: 16px;
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 10px;
+  }
+
+  /* Monochrome Liquid-Glass API Key Input & Status */
+  .readiness-key-box {
+    padding: 10px 14px 12px;
+    border-top: 1px solid var(--hairline);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .api-key-entry {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+  }
+
+  .api-key-field {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .api-key-input {
+    width: 100%;
+    height: 32px;
+    padding: 0 56px 0 10px;
+    border-radius: 9px;
+    border: 1px solid var(--input-border);
+    background: var(--input-bg);
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    transition: border-color 160ms ease;
+  }
+
+  .api-key-input::placeholder {
+    font-family: var(--font-sans);
+    color: var(--placeholder);
+  }
+
+  .api-key-input:focus {
+    border-color: var(--input-border-focus);
+  }
+
+  .api-key-reveal {
+    position: absolute;
+    right: 4px;
+    top: 50%;
+    transform: translateY(-50%);
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 6px;
+    border: 1px solid var(--ghost-border);
+    background: var(--ghost-bg);
+    color: var(--text-secondary);
+    font-size: 11px;
+    font-weight: 550;
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease;
+  }
+
+  .api-key-reveal:hover {
+    background: var(--ghost-bg-hover);
+    color: var(--text-primary);
+  }
+
+  .api-key-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+
+  .api-key-feedback {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 24px;
+    padding: 3px 10px;
+    border-radius: var(--radius-pill);
+    background: var(--ghost-bg);
+    border: 1px solid var(--ghost-border);
+    font-size: 11.5px;
+    color: var(--text-primary);
+    line-height: 1.3;
+  }
+
+  .api-key-feedback.is-error {
+    border-color: var(--danger);
+  }
+
+  .api-key-hint-code {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-primary);
   }
 
   /* ==========================================================================
@@ -2197,6 +2294,45 @@
           <div class="inset-card">
             <div class="setting-row">
               <div class="setting-meta">
+                <div class="setting-title">Gemini API Key</div>
+                <div id="settingsKeyHintSub" class="setting-sub">Not configured — encrypted via Windows Credential Manager</div>
+              </div>
+              <div class="setting-control">
+                <span id="settingsKeyStatusPill" class="status-pill">
+                  <span id="settingsKeyStatusDot" class="status-dot dim"></span>
+                  <span id="settingsKeyStatusText">Not set</span>
+                </span>
+              </div>
+            </div>
+
+            <div class="setting-row stacked">
+              <div class="api-key-entry">
+                <div class="api-key-field">
+                  <input
+                    id="settingsApiKeyInput"
+                    class="api-key-input"
+                    type="password"
+                    autocomplete="off"
+                    spellcheck="false"
+                    placeholder="Paste your Gemini API key…"
+                    aria-label="Gemini API key"
+                  />
+                  <button id="settingsKeyRevealBtn" class="api-key-reveal" type="button" aria-label="Show or hide API key">Show</button>
+                </div>
+              </div>
+              <div class="api-key-actions">
+                <button id="settingsSaveKeyBtn" class="pill-btn primary sm" type="button">Save &amp; Test</button>
+                <button id="settingsSaveOfflineBtn" class="pill-btn sm hidden" type="button">Save anyway</button>
+                <button id="settingsRemoveKeyBtn" class="pill-btn sm hidden" type="button">Remove Key</button>
+                <button id="settingsGetKeyBtn" class="pill-btn sm" type="button">Get free key</button>
+              </div>
+              <div id="settingsKeyFeedback" class="api-key-feedback hidden" role="status" aria-live="polite"></div>
+            </div>
+          </div>
+
+          <div class="inset-card">
+            <div class="setting-row">
+              <div class="setting-meta">
                 <div class="setting-title">Gemini 3.8 Live Primary</div>
                 <div class="setting-sub">Use Gemini Live as the primary real-time audiovisual engine</div>
               </div>
@@ -2352,6 +2488,29 @@
           </span>
         </div>
 
+        <div class="readiness-key-box">
+          <div class="api-key-entry">
+            <div class="api-key-field">
+              <input
+                id="onboardApiKeyInput"
+                class="api-key-input"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="Paste your Gemini API key…"
+                aria-label="Gemini API key"
+              />
+              <button id="onboardKeyRevealBtn" class="api-key-reveal" type="button" aria-label="Show or hide API key">Show</button>
+            </div>
+          </div>
+          <div class="api-key-actions">
+            <button id="onboardGetKeyBtn" class="pill-btn sm" type="button">Get free key</button>
+            <button id="onboardSaveKeyBtn" class="pill-btn primary sm" type="button">Save &amp; Test</button>
+            <button id="onboardSaveOfflineBtn" class="pill-btn sm hidden" type="button">Save anyway</button>
+            <span id="onboardKeyFeedback" class="api-key-feedback hidden" role="status" aria-live="polite"></span>
+          </div>
+        </div>
+
         <div class="readiness-row">
           <span class="readiness-label">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -2390,7 +2549,8 @@
       </p>
 
       <div class="onboarding-actions">
-        <button id="onboardControlBtn" class="pill-btn primary lg" type="button">Start Simmy</button>
+        <button id="onboardSkipBtn" class="pill-btn lg" type="button">Skip for now</button>
+        <button id="onboardControlBtn" class="pill-btn primary lg" type="button">Continue</button>
       </div>
     </section>
 
@@ -2427,6 +2587,12 @@
 <script>
 (() => {
   'use strict';
+
+  // Tag window title with per-instance nonce so Edge HWND attachment never matches other tabs.
+  const urlNonce = new URLSearchParams(location.search).get('nonce');
+  if (urlNonce && /^[A-Za-z0-9_-]{4,32}$/.test(urlNonce)) {
+    document.title = `Simmy [Simmy-${urlNonce}]`;
+  }
 
   /* ========================================================================
      Living SVG Simmy Bot Factory (unique gradient IDs per instance)
@@ -2606,6 +2772,11 @@
     mic_level: 0,
     overlay_count: 0,
     has_key: false,
+    key_hint: '',
+    keyTestPending: false,
+    keyFeedback: null,
+    hasInit: false,
+    lastServerPanel: null,
     brain_ready: false,
     audio_info: 'Ready',
     hotkey: 'Ctrl+Shift+Space',
@@ -2697,6 +2868,16 @@
     toggleLivePrimary: $('toggleLivePrimary'),
     liveModelPills: $('liveModelPills'),
     plannerModelPills: $('plannerModelPills'),
+    settingsKeyHintSub: $('settingsKeyHintSub'),
+    settingsKeyStatusDot: $('settingsKeyStatusDot'),
+    settingsKeyStatusText: $('settingsKeyStatusText'),
+    settingsApiKeyInput: $('settingsApiKeyInput'),
+    settingsKeyRevealBtn: $('settingsKeyRevealBtn'),
+    settingsSaveKeyBtn: $('settingsSaveKeyBtn'),
+    settingsSaveOfflineBtn: $('settingsSaveOfflineBtn'),
+    settingsRemoveKeyBtn: $('settingsRemoveKeyBtn'),
+    settingsGetKeyBtn: $('settingsGetKeyBtn'),
+    settingsKeyFeedback: $('settingsKeyFeedback'),
     customInstructionsInput: $('customInstructionsInput'),
     instructionsCount: $('instructionsCount'),
     saveInstructionsBtn: $('saveInstructionsBtn'),
@@ -2717,6 +2898,13 @@
     readyKeyVal: $('readyKeyVal'),
     readyHotkeyVal: $('readyHotkeyVal'),
     readyAudioVal: $('readyAudioVal'),
+    onboardApiKeyInput: $('onboardApiKeyInput'),
+    onboardKeyRevealBtn: $('onboardKeyRevealBtn'),
+    onboardGetKeyBtn: $('onboardGetKeyBtn'),
+    onboardSaveKeyBtn: $('onboardSaveKeyBtn'),
+    onboardSaveOfflineBtn: $('onboardSaveOfflineBtn'),
+    onboardKeyFeedback: $('onboardKeyFeedback'),
+    onboardSkipBtn: $('onboardSkipBtn'),
     onboardControlBtn: $('onboardControlBtn'),
 
     confirmModal: $('confirmModal'),
@@ -2761,7 +2949,8 @@
       return;
     }
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const url = `${proto}//${location.host}/ui/ws`;
+    const tokenParam = urlNonce ? `?token=${encodeURIComponent(urlNonce)}` : '';
+    const url = `${proto}//${location.host}/ui/ws${tokenParam}`;
 
     try {
       ws = new WebSocket(url);
@@ -2829,6 +3018,11 @@
           Object.assign(app.settings, msg.settings);
         }
         if (typeof msg.has_key === 'boolean') app.has_key = msg.has_key;
+        if (typeof msg.key_hint === 'string') {
+          app.key_hint = msg.key_hint;
+        } else if (!app.has_key) {
+          app.key_hint = '';
+        }
         if (typeof msg.audio_info === 'string' && msg.audio_info.trim()) {
           app.audio_info = msg.audio_info.trim();
         }
@@ -2857,15 +3051,41 @@
         if (msg.panel && ['compact', 'palette', 'chat', 'settings', 'onboarding'].includes(msg.panel)) {
           nextView = msg.panel;
         }
-        // Never hijack the entire screen with a giant onboarding window by default — start sleek & compact!
-        if (nextView === 'palette') {
-          if (!els.commandInput.value.startsWith('/')) {
-            els.commandInput.value = '/';
+        const shouldSwitchView = !app.hasInit || (nextView !== app.lastServerPanel);
+        app.hasInit = true;
+        app.lastServerPanel = nextView;
+        if (shouldSwitchView) {
+          if (nextView === 'palette') {
+            if (!els.commandInput.value.startsWith('/')) {
+              els.commandInput.value = '/';
+            }
+            updateSlashBadge();
+            filterPalette(els.commandInput.value);
           }
-          updateSlashBadge();
-          filterPalette(els.commandInput.value);
+          setView(nextView, true);
         }
-        setView(nextView, true);
+        break;
+      }
+
+      case 'api_key_status': {
+        app.keyTestPending = false;
+        if (typeof msg.has_key === 'boolean') app.has_key = msg.has_key;
+        if (typeof msg.key_hint === 'string') {
+          app.key_hint = msg.key_hint;
+        } else if (!app.has_key) {
+          app.key_hint = '';
+        }
+        app.keyFeedback = {
+          ok: Boolean(msg.ok),
+          status: typeof msg.status === 'string' ? msg.status : '',
+          message: typeof msg.message === 'string' ? msg.message : '',
+          saved: Boolean(msg.saved)
+        };
+        if (app.keyFeedback.saved || app.keyFeedback.status === 'deleted') {
+          clearApiKeyInputs();
+        }
+        renderSettings();
+        renderOnboarding();
         break;
       }
 
@@ -2986,7 +3206,7 @@
     let h = 58;
     if (app.view === 'onboarding') {
       w = 600;
-      h = 450;
+      h = 500;
     } else if (app.view === 'settings') {
       w = 640;
       h = 520;
@@ -3016,6 +3236,10 @@
   }
 
   function setView(nextView, forceResize = false) {
+    const prevView = app.view;
+    if (prevView === 'settings' && nextView !== 'settings') {
+      app.lastServerPanel = null;
+    }
     app.view = nextView;
     const isOnboarding = nextView === 'onboarding';
 
@@ -3407,6 +3631,7 @@
     els.audioStatusDetail.textContent = app.audio_info || 'Default Windows audio device';
 
     renderModelPills();
+    renderApiKeyUI();
 
     if (document.activeElement !== els.customInstructionsInput) {
       els.customInstructionsInput.value = app.settings.custom_instructions || '';
@@ -3439,11 +3664,112 @@
   }
 
   /* ========================================================================
+     Gemini API Key Controls (Onboarding + Settings > Models)
+     ======================================================================== */
+  function clearApiKeyInputs() {
+    [
+      [els.onboardApiKeyInput, els.onboardKeyRevealBtn],
+      [els.settingsApiKeyInput, els.settingsKeyRevealBtn]
+    ].forEach(([inputEl, revealBtn]) => {
+      if (inputEl) {
+        inputEl.value = '';
+        inputEl.type = 'password';
+      }
+      if (revealBtn) {
+        revealBtn.textContent = 'Show';
+      }
+    });
+  }
+
+  function toggleKeyReveal(inputEl, revealBtn) {
+    if (!inputEl || !revealBtn) return;
+    const nextVisible = inputEl.type === 'password';
+    inputEl.type = nextVisible ? 'text' : 'password';
+    revealBtn.textContent = nextVisible ? 'Hide' : 'Show';
+  }
+
+  function submitApiKeyTest(inputEl, saveAnyway = false) {
+    if (!inputEl) return;
+    const rawKey = inputEl.value.trim();
+    if (!rawKey) {
+      app.keyFeedback = {
+        ok: false,
+        status: 'format_error',
+        message: 'Paste your Gemini API key first.',
+        saved: false
+      };
+      renderApiKeyUI();
+      return;
+    }
+    app.keyTestPending = true;
+    app.keyFeedback = {
+      ok: true,
+      status: 'testing',
+      message: saveAnyway ? 'Saving key offline…' : 'Testing key with Google Gemini…',
+      saved: false
+    };
+    renderApiKeyUI();
+    sendWS({ type: 'test_api_key', api_key: rawKey, save_anyway: Boolean(saveAnyway) });
+  }
+
+  function renderApiKeyFeedbackEl(el) {
+    if (!el) return;
+    const fb = app.keyFeedback;
+    if (!fb || !fb.message) {
+      el.classList.add('hidden');
+      el.classList.remove('is-error');
+      el.textContent = '';
+      return;
+    }
+    el.classList.remove('hidden');
+    const isErr = !fb.ok && fb.status !== 'testing' && fb.status !== 'deleted';
+    el.classList.toggle('is-error', isErr);
+    el.textContent = fb.message;
+  }
+
+  function renderApiKeyUI() {
+    const hint = app.key_hint ? app.key_hint : '';
+    const showOfflineSave = Boolean(
+      app.keyFeedback && app.keyFeedback.status === 'offline' && !app.keyFeedback.saved
+    );
+
+    if (els.settingsKeyHintSub) {
+      els.settingsKeyHintSub.innerHTML = app.has_key
+        ? `Stored encrypted in Windows Credential Manager${hint ? ` · <span class="api-key-hint-code">${escapeHTML(hint)}</span>` : ''}`
+        : 'Not configured — stored encrypted in Windows Credential Manager';
+    }
+    if (els.settingsKeyStatusDot) {
+      els.settingsKeyStatusDot.classList.toggle('dim', !app.has_key);
+    }
+    if (els.settingsKeyStatusText) {
+      els.settingsKeyStatusText.textContent = app.has_key ? (hint || 'Configured') : 'Not set';
+    }
+    if (els.settingsRemoveKeyBtn) {
+      els.settingsRemoveKeyBtn.classList.toggle('hidden', !app.has_key);
+    }
+    if (els.settingsSaveOfflineBtn) {
+      els.settingsSaveOfflineBtn.classList.toggle('hidden', !showOfflineSave);
+    }
+    if (els.onboardSaveOfflineBtn) {
+      els.onboardSaveOfflineBtn.classList.toggle('hidden', !showOfflineSave);
+    }
+    if (els.settingsSaveKeyBtn) {
+      els.settingsSaveKeyBtn.disabled = app.keyTestPending;
+    }
+    if (els.onboardSaveKeyBtn) {
+      els.onboardSaveKeyBtn.disabled = app.keyTestPending;
+    }
+    renderApiKeyFeedbackEl(els.settingsKeyFeedback);
+    renderApiKeyFeedbackEl(els.onboardKeyFeedback);
+  }
+
+  /* ========================================================================
      Onboarding Readiness View
      ======================================================================== */
   function renderOnboarding() {
+    const keyLabel = app.has_key ? (app.key_hint ? `Configured · ${app.key_hint}` : 'Configured') : 'Not set';
     els.readyKeyVal.innerHTML = app.has_key
-      ? '<span class="status-dot"></span><span>Configured</span>'
+      ? `<span class="status-dot"></span><span>${escapeHTML(keyLabel)}</span>`
       : '<span class="status-dot dim"></span><span>Not set</span>';
 
     const hk = app.hotkey || app.settings.hotkey || 'Ctrl+Shift+Space';
@@ -3452,6 +3778,14 @@
     const engineReady = app.brain_ready || app.has_key;
     const audioText = app.audio_info || (engineReady ? 'Gemini 3.8 Live Ready' : 'Standby');
     els.readyAudioVal.innerHTML = `<span class="status-dot${engineReady ? '' : ' dim'}"></span><span>${escapeHTML(audioText)}</span>`;
+
+    if (els.onboardSkipBtn) {
+      els.onboardSkipBtn.classList.toggle('hidden', app.has_key);
+    }
+    if (els.onboardControlBtn) {
+      els.onboardControlBtn.textContent = app.has_key ? 'Start Simmy' : 'Continue';
+    }
+    renderApiKeyUI();
   }
 
   /* ========================================================================
@@ -3656,7 +3990,12 @@
         els.commandInput.value = '';
         updateSlashBadge();
         setView('compact');
-      } else if ((app.view === 'chat' || app.view === 'settings') && document.activeElement !== els.customInstructionsInput && document.activeElement !== els.hotkeyInput) {
+      } else if (
+        (app.view === 'chat' || app.view === 'settings') &&
+        document.activeElement !== els.customInstructionsInput &&
+        document.activeElement !== els.hotkeyInput &&
+        document.activeElement !== els.settingsApiKeyInput
+      ) {
         setView('compact');
       }
     });
@@ -3833,6 +4172,41 @@
       renderModelPills();
     });
 
+    // Models tab: Gemini API key controls
+    if (els.settingsKeyRevealBtn) {
+      els.settingsKeyRevealBtn.addEventListener('click', () => {
+        toggleKeyReveal(els.settingsApiKeyInput, els.settingsKeyRevealBtn);
+      });
+    }
+    if (els.settingsSaveKeyBtn) {
+      els.settingsSaveKeyBtn.addEventListener('click', () => {
+        submitApiKeyTest(els.settingsApiKeyInput, false);
+      });
+    }
+    if (els.settingsSaveOfflineBtn) {
+      els.settingsSaveOfflineBtn.addEventListener('click', () => {
+        submitApiKeyTest(els.settingsApiKeyInput, true);
+      });
+    }
+    if (els.settingsRemoveKeyBtn) {
+      els.settingsRemoveKeyBtn.addEventListener('click', () => {
+        sendWS({ type: 'delete_api_key' });
+      });
+    }
+    if (els.settingsGetKeyBtn) {
+      els.settingsGetKeyBtn.addEventListener('click', () => {
+        sendWS({ type: 'open_api_key_page' });
+      });
+    }
+    if (els.settingsApiKeyInput) {
+      els.settingsApiKeyInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          submitApiKeyTest(els.settingsApiKeyInput, false);
+        }
+      });
+    }
+
     // Memory tab controls
     els.customInstructionsInput.addEventListener('input', () => {
       els.instructionsCount.textContent = `${els.customInstructionsInput.value.length} / 1500`;
@@ -3844,6 +4218,9 @@
     });
 
     els.clearMemoryBtn.addEventListener('click', () => {
+      app.settings.custom_instructions = '';
+      els.customInstructionsInput.value = '';
+      els.instructionsCount.textContent = '0 / 1500';
       sendWS({ type: 'clear_memory' });
       flashButtonLabel(els.clearMemoryBtn, 'Cleared');
     });
@@ -3882,7 +4259,55 @@
       els.logCard.classList.toggle('open');
     });
 
-    // Onboarding actions
+    // Onboarding API key & actions
+    if (els.onboardKeyRevealBtn) {
+      els.onboardKeyRevealBtn.addEventListener('click', () => {
+        toggleKeyReveal(els.onboardApiKeyInput, els.onboardKeyRevealBtn);
+      });
+    }
+    if (els.onboardGetKeyBtn) {
+      els.onboardGetKeyBtn.addEventListener('click', () => {
+        sendWS({ type: 'open_api_key_page' });
+      });
+    }
+    if (els.onboardSaveKeyBtn) {
+      els.onboardSaveKeyBtn.addEventListener('click', () => {
+        submitApiKeyTest(els.onboardApiKeyInput, false);
+      });
+    }
+    if (els.onboardSaveOfflineBtn) {
+      els.onboardSaveOfflineBtn.addEventListener('click', () => {
+        submitApiKeyTest(els.onboardApiKeyInput, true);
+      });
+    }
+    if (els.onboardApiKeyInput) {
+      els.onboardApiKeyInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          submitApiKeyTest(els.onboardApiKeyInput, false);
+        }
+      });
+    }
+
+    function finishOnboarding() {
+      const pendingKey = els.onboardApiKeyInput ? els.onboardApiKeyInput.value.trim() : '';
+      const payload = { type: 'complete_onboarding', mode: 'drive' };
+      if (pendingKey) {
+        payload.api_key = pendingKey;
+      }
+      app.settings.onboarding_complete = true;
+      app.settings.default_mode = 'drive';
+      clearApiKeyInputs();
+      sendWS(payload);
+      renderChatHeaderControls();
+      setView('compact');
+      els.commandInput.focus();
+    }
+
+    if (els.onboardSkipBtn) {
+      els.onboardSkipBtn.addEventListener('click', finishOnboarding);
+    }
+
     els.onboardingCloseBtn.addEventListener('click', () => {
       if (app.settings.onboarding_complete) {
         setView('compact');
@@ -3892,14 +4317,7 @@
       }
     });
 
-    els.onboardControlBtn.addEventListener('click', () => {
-      app.settings.onboarding_complete = true;
-      app.settings.default_mode = 'drive';
-      sendWS({ type: 'complete_onboarding', mode: 'drive' });
-      renderChatHeaderControls();
-      setView('compact');
-      els.commandInput.focus();
-    });
+    els.onboardControlBtn.addEventListener('click', finishOnboarding);
 
     // Safety approval modal actions
     els.confirmApproveBtn.addEventListener('click', () => replyConfirm(true));

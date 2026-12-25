@@ -9,18 +9,14 @@ import json
 import os
 import sys
 import time
-from contextlib import aclosing
+from contextlib import aclosing, suppress
 from pathlib import Path
 
 from . import __version__
 from .config import Config, ConfigError, load_config, split_spec
 
 DEFAULT_PING_MODELS = {
-    "openai": "openai:gpt-6-luna",
-    "anthropic": "anthropic:claude-haiku-5-5",
     "gemini": "gemini:gemini-3.5-flash-lite",
-    "openrouter": "openrouter:google/gemini-3.1-flash-lite",
-    "deepseek": "deepseek:deepseek-flash",
 }
 
 GEMINI_PRIVACY_DISCLOSURE = (
@@ -66,39 +62,15 @@ def _config_from_args(args) -> Config:
 
 def _key_vendor(spec: str) -> str | None:
     """The vendor whose key a spec needs (None = no key needed)."""
-    vendor, rest = split_spec(spec)
-    if vendor in {
-        "local",
-        "heuristic",
-        "none",
-        "fake",
-        "ollama",
-        "lmstudio",
-        "vllm",
-        "openai-compatible",
-        "nemotron",
-        "whisper-local",
-        "chatgpt",
-        "codex",
-        "claudecode",
-    }:
+    vendor, _rest = split_spec(spec)
+    if vendor in {"local", "heuristic", "none", "fake", "ollama", "lmstudio", "vllm", "whisper-local"}:
         return None
-    if vendor == "structured":
-        return _key_vendor(rest)
-    if vendor in {"jev", "typesafe"} and rest.startswith("openrouter:"):
-        return "openrouter"
     return {
-        "openai-decisions": "openai",
-        "decisions": "openai",
-        "gemini-decision": "gemini",
         "gemini": "gemini",
-        "jev": "typesafe",
-        "claude": "anthropic",
         "google": "gemini",
         "gemini-live": "gemini",
         "gemini-computer-use": "gemini",
-        "openai-realtime": "openai",
-        "realtime": "openai",
+        "claude": "anthropic",
     }.get(vendor, vendor)
 
 
@@ -134,40 +106,12 @@ def _perm_checks_windows() -> list[tuple[str, str, str]]:
     return rows
 
 
-def _perm_checks_macos() -> list[tuple[str, str, str]]:
-    rows = []
-    try:
-        import Quartz as Q
-
-        rows.append(("Screen Recording", "ok" if Q.CGPreflightScreenCaptureAccess() else "MISSING", "capture"))
-        rows.append(
-            (
-                "Input Monitoring",
-                "ok" if Q.CGPreflightListenEventAccess() else "MISSING",
-                "user-input interrupt, Esc x2",
-            )
-        )
-        rows.append(("Post events", "ok" if Q.CGPreflightPostEventAccess() else "MISSING", "--live injection"))
-    except Exception as exc:
-        rows.append(("Quartz", f"ERROR {exc}", ""))
-    from .act.ax import is_trusted
-
-    rows.append(("Accessibility", "ok" if is_trusted() else "MISSING", "AX inspect, --live injection"))
-    try:
-        import AVFoundation as AV
-
-        status = AV.AVCaptureDevice.authorizationStatusForMediaType_(AV.AVMediaTypeAudio)
-        names = {0: "not asked yet", 1: "restricted", 2: "DENIED", 3: "ok"}
-        rows.append(("Microphone", names.get(int(status), str(status)), "--voice"))
-    except Exception as exc:
-        rows.append(("Microphone", f"unknown ({type(exc).__name__})", "--voice"))
-    return rows
-
-
 def _perm_checks() -> list[tuple[str, str, str]]:
     if sys.platform == "win32":
         return _perm_checks_windows()
-    return _perm_checks_macos()
+    return [
+        ("Platform", "non-windows", "live desktop automation requires Windows; dry-run works anywhere"),
+    ]
 
 
 async def _ping(spec: str, cfg: Config) -> str:
@@ -189,84 +133,21 @@ async def _ping(spec: str, cfg: Config) -> str:
         return f"FAIL {type(exc).__name__}: {str(exc)[:160]}"
 
 
-def _is_loopback(url: str) -> bool:
-    import ipaddress
-    from urllib.parse import urlparse
-
-    host = (urlparse(url).hostname or "").strip().lower()
-    if host in {"localhost", "::1"} or host.endswith(".localhost"):
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
-
-
-def _local_server_status(r, url: str) -> str:
-    if r.status_code != 200:
-        return f"HTTP {r.status_code} ({url})"
-    try:
-        payload = r.json()
-    except Exception:
-        return f"unexpected response ({url})"
-    if not isinstance(payload, dict) or "data" not in payload:
-        return f"unexpected response ({url})"
-    data = payload["data"]
-    if data is None:
-        return f"reachable at {url} (0 models)"
-    if not isinstance(data, list):
-        return f"unexpected response ({url})"
-    return f"reachable at {url} ({len(data)} models)"
-
-
-async def _local_servers(cfg: Config, transport=None) -> list[tuple[str, str]]:
-    import httpx
-
-    out = []
-    # Loopback servers skip HTTP(S)_PROXY: a proxy cannot reach this Mac's localhost.
-    async with (
-        httpx.AsyncClient(timeout=0.5, trust_env=False, transport=transport) as local_c,
-        httpx.AsyncClient(timeout=0.5, transport=transport) as remote_c,
-    ):
-        for vendor in ("ollama", "lmstudio", "vllm"):
-            try:
-                url = cfg.base_url(vendor)
-            except ValueError as exc:
-                out.append((vendor, f"misconfigured: {exc}"))
-                continue
-            c = local_c if _is_loopback(url) else remote_c
-            try:
-                r = await c.get(f"{url}/models")
-                out.append((vendor, _local_server_status(r, url)))
-            except Exception:
-                out.append((vendor, f"not running ({url})"))
-    return out
-
-
 LOCAL_SERVERS = {
     "ollama": ("Ollama", "ollama serve"),
     "lmstudio": ("LM Studio", "start the server in LM Studio"),
     "vllm": ("vLLM", "vllm serve <model>"),
 }
 
-
-def _local_up(local: list[tuple[str, str]]) -> set[str]:
-    """Local servers that answered with at least one model: a server with none cannot run a turn."""
-    return {v for v, s in local if s.startswith("reachable") and not s.endswith("(0 models)")}
-
-
 KEY_ENV_FOR = {
+    "gemini": "GEMINI_API_KEY",
     "openai": "OPENAI_API_KEY",
     "anthropic": "ANTHROPIC_API_KEY",
-    "gemini": "GEMINI_API_KEY",
     "openrouter": "OPENROUTER_API_KEY",
     "deepseek": "DEEPSEEK_API_KEY",
     "vercel": "AI_GATEWAY_API_KEY",
 }
 
-# Simmy.app: provider names in Settings -> brain vendor. Keys live in the
-# login Keychain (service ai.simmy.app, account = env var name) and reach
-# only the brain the app starts, as that process's environment.
 APP_ID = "ai.simmy.app"
 APP_PROVIDERS = {
     "openrouter": "openrouter",
@@ -279,8 +160,6 @@ APP_PROVIDERS = {
     "local": "ollama",
     "demo": "fake",
 }
-# Set by Simmy.app on the brain it starts: the key env var names it supplied
-# from the Keychain (names only, never values). Present = the app started us.
 APP_KEYS_ENV = "SIMMY_APP_KEYS"
 
 
@@ -298,11 +177,7 @@ def _run_quiet(argv: list[str]):
 
 
 def app_selection(run=_run_quiet) -> tuple[str | None, bool | None]:
-    """(provider picked in Simmy.app, is its key saved in the Keychain).
-
-    Reads the app's settings and asks the Keychain whether an item exists
-    (`security find-generic-password` without -g/-w: attributes only, the key
-    is never read or printed, and there is no prompt)."""
+    """(provider picked in Simmy.app, is its key saved in the Keychain)."""
     r = run(["/usr/bin/defaults", "read", APP_ID, "provider"])
     if r is None or r.returncode != 0 or not r.stdout.strip():
         return None, None
@@ -414,7 +289,7 @@ def doctor_fixes(
         elif vendor != "fake" and "gemini" not in key_vendors and not _vendor_has_key(cfg, cfg.provider):
             fixes.append(
                 "GEMINI_API_KEY is not set. Set GEMINI_API_KEY to a Google AI Studio Free Tier key "
-                "(strictly ₹0, no billing required), or run an offline dry run with --provider fake:demo."
+                "(strictly INR 0, no billing required), or run an offline dry run with --provider fake:demo."
             )
         return fixes
     usable = bool(key_vendors) or bool(local_up)
@@ -425,11 +300,8 @@ def doctor_fixes(
         )
     elif not usable:
         fixes.append(
-            "No model is reachable: no API key in the environment and no local server running. Pick one: "
-            "export OPENROUTER_API_KEY=... (one key, many models), start Ollama (ollama serve), or "
-            "use your ChatGPT plan: install the Codex CLI, run codex login, then --provider chatgpt:. "
-            "Using the app instead? Paste the key in Simmy.app > Settings > Models; the app hands it "
-            "only to the brain it starts, not to this terminal. To try it with no model at all: "
+            "No model is reachable: no API key in the environment. Set GEMINI_API_KEY to a Google AI Studio "
+            "Free Tier key (strictly INR 0, no billing required). To try it with no model at all: "
             "simmy run --provider fake:demo --text hi"
         )
     elif not _vendor_has_key(cfg, cfg.provider):
@@ -463,110 +335,33 @@ def doctor_notes(cfg: Config) -> list[str]:
     if not _vendor_has_key(cfg, cfg.decider):
         notes.append(
             f"The safety checker {cfg.decider} has no key, so Simmy uses the offline 'local' checker. "
-            "That works; set OPENAI_API_KEY for a smarter one."
+            "That works without any external key."
         )
     return notes
 
 
-def pointer_check(cfg: Config, probe=None) -> tuple[str, str | None]:
-    """(status line, fix or None) for the pointer lane. Sends no frames."""
-    if not cfg.pointer or cfg.pointer.strip().lower() in ("off", "none"):
-        return "off (optional: SIMMY_POINTER=dexter and SIMMY_DEXTER_URL=ws://host:port/ws)", None
-    from .point import PointerError, pointer_url
-    from .point.dexter import cleartext_remote
-    from .point.dexter import probe as dexter_probe
-
-    try:
-        url = pointer_url(cfg.pointer, cfg)
-    except PointerError as exc:
-        return f"MISCONFIGURED: {exc}", f"The pointer lane is on but {exc}."
-    try:
-        status = asyncio.run((probe or dexter_probe)(url, cfg.api_key("dexter")))
-    except PointerError as exc:
-        return f"NOT REACHABLE: {exc}", (
-            f"The pointer lane is on but no dexter-server answers at {url}. Start one (on a Mac: "
-            "dexter-server serve --host 127.0.0.1 --port 8770 --device mlx), fix SIMMY_DEXTER_URL, "
-            "or unset SIMMY_POINTER."
-        )
-    line = f"{url} ok, {status}"
-    if cleartext_remote(url):
-        line += " (WARNING: ws:// to another host sends app frames unencrypted; use wss:// or an SSH tunnel)"
-    return line + ". Frames flow only from a client with a target app.", None
-
-
-LOCAL_STT_START = (
-    "whisper-server --host 127.0.0.1 --port 8178 --inference-path /v1/audio/transcriptions -l auto -m <model.bin>"
-)
-
-
-def voice_check(cfg: Config, probe=None) -> tuple[str, str | None]:
+def voice_check(cfg: Config) -> tuple[str, str | None]:
     """(status line, fix or None) for speech-to-text. Sends no audio."""
-    from .audio.stt import LOCAL_VENDOR, language_name, probe_local
-    from .audio.local_speech import is_local, problem
+    from .audio.stt import language_name
 
     vendor, _ = split_spec(cfg.stt)
     lang = f", language {language_name(cfg.stt_language)}" if cfg.stt_language else ", language auto"
     if vendor == "fake":
         return f"{cfg.stt} (scripted, no audio is sent anywhere){lang}", None
-    if is_local(cfg.stt):
-        why = problem(cfg.stt)
-        if why:
-            return f"{cfg.stt}, audio stays on this computer{lang} (not ready)", why
-        return f"{cfg.stt}, audio stays on this computer{lang} (model ready)", None
-    if vendor != LOCAL_VENDOR:
-        where = "sent to " + (cfg.base_url(vendor) or vendor)
-        key = _key_vendor(cfg.stt)
-        missing = key is not None and cfg.api_key(key) is None
-        line = f"{cfg.stt}, audio is {where}{lang}" + (" (key missing)" if missing else "")
-        fix = None
-        if missing:
-            fix = (
-                f"Voice uses {cfg.stt}, which needs {KEY_ENV_FOR.get(key, 'a ' + key + ' key')}. Set it, or keep "
-                "the voice on this Mac with a local Whisper server: --stt whisper-local (README: Voice that stays on your Mac)."
-            )
-        return line, fix
-    base = cfg.base_url_unchecked(LOCAL_VENDOR)
-    status = asyncio.run((probe or probe_local)(base))
-    line = f"{cfg.stt}, audio stays on this Mac: {status}{lang}"
-    if status.startswith("answers"):
-        return line, None
-    if status.startswith("REFUSED"):
-        return line, (
-            f"The local speech-to-text URL is not on this Mac ({base}). Set "
-            "SIMMY_WHISPER_LOCAL_BASE_URL=http://127.0.0.1:8178/v1."
-        )
-    return line, (
-        f"Voice is set to stay on this Mac, but no local Whisper server answers at {base}. "
-        f"Start one (README: Voice that stays on your Mac): {LOCAL_STT_START}"
-    )
-
-
-def chatgpt_plan_check(cfg: Config, find=None, status=None) -> tuple[str, str | None]:
-    """(status line, fix or None) for "Use my ChatGPT plan". Runs only
-    `codex login status` and reports its category: never a token, never the
-    CLI's own output, and Codex's credential files are never opened."""
-    from .providers import chatgpt
-
-    codex = (find or chatgpt.find_codex)(cfg)
-    selected = split_spec(cfg.provider)[0] in ("chatgpt", "codex")
-    if not codex:
-        if issue := chatgpt.ownership_issue():
-            return "Codex CLI not found (ownership checks unavailable)", issue if selected else None
+    if vendor != "gemini":
         return (
-            "Codex CLI not found (optional: lets Simmy use your ChatGPT plan, provider chatgpt:)",
-            chatgpt.INSTALL_HINT if selected else None,
+            f"{cfg.stt} (disabled; Simmy uses Google Gemini for voice transcription){lang}",
+            "Set stt to gemini:gemini-3.5-flash-lite (local speech models and non-Gemini STT are disabled).",
         )
-    state = (status or chatgpt.login_status)(codex)
-    words = {
-        "chatgpt": "signed in with ChatGPT",
-        "api-key": "signed in with an API key (not a ChatGPT plan)",
-        "signed-out": "not signed in",
-        "unknown": "sign-in state unknown",
-    }[state]
-    line = f"Codex CLI found, {words}" + ("; selected" if selected else "; use it with --provider chatgpt:")
+    where = "sent to " + (cfg.base_url("gemini") or "gemini")
+    missing = cfg.api_key("gemini") is None
+    line = f"{cfg.stt}, audio is {where}{lang}" + (" (key missing)" if missing else "")
     fix = None
-    if selected and state in ("signed-out", "unknown"):
-        fix = f"The ChatGPT plan is selected but the Codex CLI is {words}. {chatgpt.SIGN_IN_HINT}"
+    if missing:
+        fix = (
+            f"Voice uses {cfg.stt}, which needs GEMINI_API_KEY. Set GEMINI_API_KEY to a Google AI Studio "
+            "Free Tier key (strictly INR 0, no billing required)."
+        )
     return line, fix
 
 
@@ -585,94 +380,46 @@ def cmd_doctor(args) -> int:
     perms = _perm_checks()
     for name, status, why in perms:
         print(f"  {name:<17} {status:<14} {why}")
-    app_readiness_fixes: list[str] = []
-    if sys.platform == "darwin":
-        from .app_readiness import read_status, report
-
-        lines, app_readiness_fixes = report(read_status())
-        print("\n" + "\n".join(lines))
     try:
         from .capture.displays import cursor_position, list_displays
 
         print("\nDisplays:")
         unit = "px" if sys.platform == "win32" else "pt"
         for d in list_displays():
-            main = " main" if d.is_main else ""
+            main_tag = " main" if d.is_main else ""
             print(
-                f"  id {d.display_id}{main}: origin ({d.x:.0f},{d.y:.0f}) {d.width_pt:.0f}x{d.height_pt:.0f} {unit} @{d.scale:g}x"
+                f"  id {d.display_id}{main_tag}: origin ({d.x:.0f},{d.y:.0f}) "
+                f"{d.width_pt:.0f}x{d.height_pt:.0f} {unit} @{d.scale:g}x"
             )
         cx, cy = cursor_position()
         print(f"  cursor at ({cx:.0f},{cy:.0f})")
     except Exception as exc:
         print(f"\nDisplays: error {exc}")
-    gemini_only = getattr(cfg, "gemini_only", False)
     print("\nProvider keys (env var names only, values never printed):")
-    vendors = (
-        ("gemini",)
-        if gemini_only
-        else (
-            "openai",
-            "anthropic",
-            "gemini",
-            "openrouter",
-            "deepseek",
-            "vercel",
-            "openai-compatible",
-            "typesafe",
-            "deepgram",
-        )
-    )
-    for vendor in vendors:
+    for vendor in ("gemini",):
         src = cfg.api_key_source(vendor)
         status = f"found in ${src}" if src else "missing (" + " | ".join(cfg.key_envs.get(vendor, [])) + ")"
         print(f"  {vendor:<18} {status}")
-    local: list[tuple[str, str]] = []
-    if not gemini_only:
-        print("\nLocal OpenAI-compatible servers:")
-        local = asyncio.run(_local_servers(cfg))
-        for vendor, status in local:
-            print(f"  {vendor:<18} {status}")
-    else:
-        print("\nProvider policy: Google Gemini Free Tier ONLY (decider=local, no paid fallback, no local AI weights)")
-        print(f"  {GEMINI_PRIVACY_DISCLOSURE}")
+    print("\nProvider policy: Google Gemini Free Tier ONLY (decider=local, no paid fallback, no local AI weights)")
+    print(f"  {GEMINI_PRIVACY_DISCLOSURE}")
     print(f"\nConfigured: provider={cfg.provider} decider={cfg.decider} stt={cfg.stt}")
     selection = (None, None) if sys.platform == "win32" else app_selection()
     for line in selected_key_report(cfg, *selection):
         print(line)
     brain_up = _port_open("127.0.0.1", 8765)
-    if sys.platform == "win32":
-        how = "start with simmy serve"
-    else:
-        how = "Simmy.app starts one by itself; by hand: simmy serve"
+    how = "start with simmy serve"
     print("Brain on 127.0.0.1:8765: " + ("running" if brain_up else f"not running ({how})"))
     if args.ping:
         print("\nPing (tiny text request, Free Tier):")
-        ping_map = {"gemini": DEFAULT_PING_MODELS["gemini"]} if gemini_only else DEFAULT_PING_MODELS
-        specs = args.ping_spec or [s for v, s in ping_map.items() if cfg.api_key(v)]
+        specs = args.ping_spec or [s for v, s in DEFAULT_PING_MODELS.items() if cfg.api_key(v)]
         for spec in specs:
             print(f"  {spec:<40} {asyncio.run(_ping(spec, cfg))}")
-    point_line, point_fix = pointer_check(cfg)
-    print(f"Pointer lane: {point_line}")
     voice_line, voice_fix = voice_check(cfg)
     print(f"Voice (speech-to-text): {voice_line}")
-    plan_fix = None
-    if not gemini_only:
-        plan_line, plan_fix = chatgpt_plan_check(cfg)
-        print(f"ChatGPT plan: {plan_line}")
-    else:
-        plan_line = ""
-    keys = {vendor for vendor in KEY_ENV_FOR if cfg.has_api_key(vendor)}
-    up = _local_up(local)
-    if "signed in with ChatGPT" in plan_line:
-        up.add("chatgpt")  # the user's ChatGPT plan is a usable model with no key
-    fixes = doctor_fixes(perms, keys, up, cfg, _host_app())
-    fixes.extend(app_readiness_fixes)
-    if point_fix:
-        fixes.append(point_fix)
+    keys = {vendor for vendor in ("gemini",) if cfg.has_api_key(vendor)}
+    fixes = doctor_fixes(perms, keys, set(), cfg, _host_app())
     if voice_fix:
         fixes.append(voice_fix)
-    if plan_fix:
-        fixes.append(plan_fix)
     for note in doctor_notes(cfg):
         print(f"\nNote: {note}")
     if not fixes:
@@ -750,9 +497,7 @@ async def _run_async(args, cfg: Config) -> int:
         f"capture: {backend.name} display {display.display_id} {display.width_pt:.0f}x{display.height_pt:.0f} {unit} "
         f"@{display.scale:g}x, <= {cfg.max_edge} px, {cfg.fps:g} fps max, change-gated"
     )
-    windows_voice = live and sys.platform == "win32" and (args.voice or args.voice_file)
-    if not windows_voice:
-        capturer.start()
+    capturer.start()
 
     killswitch = KillSwitch()
     exec_backend = make_input_backend(live)
@@ -766,68 +511,35 @@ async def _run_async(args, cfg: Config) -> int:
         live=live,
         confirmations=cfg.confirmations and not getattr(args, "no_confirm", False),
     )
-    store_path = ":memory:" if windows_voice else Path(cfg.data_dir) / "tasks.sqlite"
-    tasks = TaskStore(store_path, session=tele.session_id)
-    from .act.ax import element_chain
-
-    def make_brain():
-        return Brain(
-            provider=provider,
-            decider=decider,
-            ring=ring,
-            executor=executor,
-            gate=gate,
-            clock=clock,
-            telemetry=tele,
-            tasks=tasks,
-            killswitch=killswitch,
-            printer=out,
-            cursor=cursor_position,
-            ax_chain=None if sys.platform == "win32" else element_chain,
-            config=BrainConfig(
-                max_turns=cfg.max_turns,
-                max_seconds=cfg.max_seconds,
-                max_tokens=cfg.max_tokens,
-                frames_per_turn=cfg.frames_per_turn,
-                app_response_timeout_s=cfg.app_response_timeout_s,
-                coordinate_space=cfg.coordinate_space,
-                language=cfg.stt_language,
-                app_client=sys.platform == "win32",
-                draw=not windows_voice,
-                dry_run=not live,
-                show_events=not args.quiet,
-                check_steps=getattr(args, "check_steps", False),
-            ),
-        )
-
-    brain = make_brain()
-
-    def new_voice_brain():
-        nonlocal brain, tasks, ring
-        tasks.close()
-        tasks = TaskStore(":memory:", session=tele.session_id)
-        ring = FrameRing(cfg.ring_size)
-        brain = make_brain()
-        brain.user_idle = monitor.idle_for
-        return brain
-
-    async def voice_plan(text):
-        # Each task gets a fresh first frame. No continuous screen capture
-        # during local transcription, app launches or idle microphone time.
-        capture = Capturer(
-            make_backend(args.capture_backend, cfg.exclude_bundle_ids),
-            display,
-            clock,
-            ring,
-            fps=cfg.fps,
-            max_edge=cfg.max_edge,
-            jpeg_quality=cfg.jpeg_quality,
-            gate=ChangeGate(cfg.change_threshold, cfg.heartbeat_s),
-        ).start()
-        try:
-            return await brain.run(text)
-        finally:
-            capture.stop()
+    tasks = TaskStore(Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id)
+    brain = Brain(
+        provider=provider,
+        decider=decider,
+        ring=ring,
+        executor=executor,
+        gate=gate,
+        clock=clock,
+        telemetry=tele,
+        tasks=tasks,
+        killswitch=killswitch,
+        printer=out,
+        cursor=cursor_position,
+        ax_chain=None,
+        config=BrainConfig(
+            max_turns=cfg.max_turns,
+            max_seconds=cfg.max_seconds,
+            max_tokens=cfg.max_tokens,
+            frames_per_turn=cfg.frames_per_turn,
+            app_response_timeout_s=cfg.app_response_timeout_s,
+            coordinate_space=cfg.coordinate_space,
+            language=cfg.stt_language,
+            app_client=sys.platform == "win32",
+            draw=True,
+            dry_run=not live,
+            show_events=not args.quiet,
+            check_steps=getattr(args, "check_steps", False),
+        ),
+    )
 
     monitor = None
     if not args.no_tap:
@@ -836,7 +548,6 @@ async def _run_async(args, cfg: Config) -> int:
         loop = asyncio.get_running_loop()
         monitor = UserInputMonitor(
             killswitch,
-            move_threshold_px=6 if windows_voice else 0,
             on_user_input=(lambda kind: loop.call_soon_threadsafe(brain.interrupt, f"user {kind}")) if live else None,
             on_kill=lambda: loop.call_soon_threadsafe(out, "KILL SWITCH: Esc x2, stopping"),
         ).start()
@@ -860,14 +571,6 @@ async def _run_async(args, cfg: Config) -> int:
     task_text = args.text
     voice_task = None
     try:
-        if windows_voice:
-            from .audio.windows_voice import listen
-
-            try:
-                return await listen(args, cfg, brain, new_voice_brain, voice_plan, out)
-            except (ValueError, OSError, RuntimeError, ImportError) as exc:
-                out(f"Voice input unavailable: {exc}")
-                return 2
         if args.voice or args.voice_file:
             from .audio.voice import TranscriptionFailed
 
@@ -901,13 +604,6 @@ async def _run_async(args, cfg: Config) -> int:
         if voice_task:
             voice_task.cancel()
             await asyncio.gather(voice_task, return_exceptions=True)
-        if windows_voice:
-            tele.close()
-            tasks.close()
-        if split_spec(cfg.provider)[0] in {"chatgpt", "codex"}:
-            from .providers.chatgpt import close_all
-
-            await close_all()
         await aclose_all()
 
     if result.status == "unverified":
@@ -946,13 +642,11 @@ async def _voice_start(args, cfg: Config, decider, brain, out):
 
     try:
         stt = make_stt(cfg.stt, cfg)
-    except ValueError as exc:  # unknown spec, or a local STT URL that is not loopback
+    except ValueError as exc:
         raise SystemExit(f"speech-to-text: {exc}") from None
     first: asyncio.Future = asyncio.get_running_loop().create_future()
 
     def on_intent(text: str) -> None:
-        # Partials are useful for UI feedback but can omit the second half of a
-        # multi-step request; execution waits for on_final below.
         out(f"voice partial: {text!r}")
 
     def on_final(text: str) -> None:
@@ -981,8 +675,6 @@ async def _voice_start(args, cfg: Config, decider, brain, out):
         else:
             if not first.done():
                 if pipe.stt_failures:
-                    # Speech was heard and could not be transcribed: not the
-                    # same as silence (public issue #166).
                     n, reasons = len(pipe.stt_failures), ", ".join(dict.fromkeys(pipe.stt_failures))
                     first.set_exception(
                         TranscriptionFailed(
@@ -1004,14 +696,6 @@ async def _voice_start(args, cfg: Config, decider, brain, out):
 
 def cmd_run(args) -> int:
     cfg = _config_from_args(args)
-    if getattr(args, "voice_model", None) and getattr(cfg, "gemini_only", False):
-        raise SystemExit(
-            "Local speech models (--voice-model) are disabled in Simmy. "
-            "Use Gemini audio transcription (--stt gemini:gemini-3.5-flash-lite) instead."
-        )
-    if getattr(args, "voice_loop", False) or getattr(args, "voice_model", None):
-        if sys.platform != "win32" or not args.live or not (args.voice or args.voice_file):
-            raise SystemExit("--voice-loop and --voice-model require Windows live voice mode")
     if args.live:
         if split_spec(cfg.provider)[0] == "fake":
             print(
@@ -1099,17 +783,6 @@ def cmd_replay(args) -> int:
 
 # ----------------------------------------------------------------------- bench
 def cmd_bench(args) -> int:
-    if args.target == "live" and sys.platform == "win32":
-        print("bench live requires the macOS app", file=sys.stderr)
-        return 2
-    if args.target == "live":
-        from .bench_live import bench_live
-
-        cfg = _config_from_args(args)
-        try:
-            return asyncio.run(bench_live(args, cfg))
-        except KeyboardInterrupt:
-            return 130
     from .capture.backends import make_backend
     from .capture.displays import pick_display
     from .capture.gate import encode_jpeg
@@ -1144,7 +817,7 @@ def cmd_bench(args) -> int:
 
 # ---------------------------------------------------------------------- models
 def cmd_models(args) -> int:
-    """Public model list of OpenRouter or Vercel AI Gateway, no key sent."""
+    """List Google Gemini models from the catalog (no key sent)."""
     from . import catalog
 
     cfg = _config_from_args(args)
@@ -1173,7 +846,7 @@ def cmd_models(args) -> int:
 
 # -------------------------------------------------------------------- key check
 def cmd_key_check(args) -> int:
-    """Check provider authentication without making a model request."""
+    """Check Google Gemini API key authentication without making a model request."""
     import httpx
 
     cfg = _config_from_args(args)
@@ -1187,19 +860,8 @@ def cmd_key_check(args) -> int:
         print(f"Could not check the key: {exc}", file=sys.stderr)
         return 1
 
-    headers = {"accept": "application/json"}
-    if args.vendor == "anthropic":
-        url = f"{base}/models"
-        headers.update({"x-api-key": key, "anthropic-version": "2023-06-01"})
-    elif args.vendor == "gemini":
-        url = f"{base}/models"
-        headers["x-goog-api-key"] = key
-    elif args.vendor == "openrouter":
-        url = f"{base}/key"
-        headers["authorization"] = f"Bearer {key}"
-    else:
-        url = f"{base}/models"
-        headers["authorization"] = f"Bearer {key}"
+    headers = {"accept": "application/json", "x-goog-api-key": key}
+    url = f"{base}/models"
 
     try:
         with httpx.Client(timeout=httpx.Timeout(12.0, connect=5.0), trust_env=False, follow_redirects=False) as client:
@@ -1237,7 +899,7 @@ STT_LANGUAGE_HELP = (
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="simmy",
-        description="Voice-and-screen computer-use agent for macOS and Windows",
+        description="Voice-and-screen desktop AI assistant powered by Google Gemini Live",
     )
     p.add_argument("--version", action="version", version=f"simmy {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -1248,32 +910,20 @@ def build_parser() -> argparse.ArgumentParser:
             "--key-env",
             action="append",
             metavar="VENDOR=ENV",
-            help="read VENDOR's key from env var ENV (e.g. anthropic=MY_CLAUDE_KEY)",
+            help="read VENDOR's key from env var ENV (e.g. gemini=MY_GEMINI_KEY)",
         )
         sp.add_argument("--display", type=int, help="0 = display under cursor (default), N = Nth display")
-        sp.add_argument(
-            "--exclude-app", action="append", metavar="BUNDLE_ID", help="hide an app from capture (macOS only)"
-        )
-        sp.add_argument("--capture-backend", default="auto", choices=["auto", "sck", "mss"])
+        sp.add_argument("--exclude-app", action="append", metavar="BUNDLE_ID", help="reserved app exclusion flag")
+        sp.add_argument("--capture-backend", default="auto", choices=["auto", "mss"])
 
     r = sub.add_parser("run", help="run the agent loop")
     common(r)
-    r.add_argument("--provider", help="vendor:model, e.g. openrouter:google/gemini-3.1-flash-lite")
-    r.add_argument(
-        "--decider",
-        help="local | openai:gpt-6-luna | gemini-decision[:model] | structured:<provider> | jev | nemotron[:model]",
-    )
+    r.add_argument("--provider", help="vendor:model, e.g. gemini:gemini-3.5-flash-lite or fake:demo")
+    r.add_argument("--decider", help="local | fake")
     r.add_argument("--text", help="task text")
     r.add_argument("--voice", action="store_true", help="listen on the microphone")
-    r.add_argument("--voice-loop", action="store_true", help="keep listening between Windows voice commands")
-    r.add_argument("--voice-model", type=Path, help="local faster-whisper tiny.en directory for Windows voice")
-    r.add_argument("--voice-review-model", type=Path, help="optional local model for uncertain English speech")
     r.add_argument("--voice-file", help="use a 16-bit WAV file as the microphone")
-    r.add_argument(
-        "--stt",
-        help="speech-to-text spec, e.g. openai:gpt-4o-mini-transcribe or deepseek:asr, or "
-        "whisper-local, parakeet:v3, canary:180m-flash, whisper:small or whisper:turbo for local transcription",
-    )
+    r.add_argument("--stt", help="speech-to-text spec, e.g. gemini:gemini-3.5-flash-lite or fake:<text>")
     r.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
     mode = r.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", default=True, help="print commands, inject nothing (default)")
@@ -1296,55 +946,37 @@ def build_parser() -> argparse.ArgumentParser:
 
     d = sub.add_parser("doctor", help="check permissions, keys and providers")
     common(d)
-    d.add_argument("--ping", action="store_true", help="send a tiny request to each provider with a key")
+    d.add_argument("--ping", action="store_true", help="send a tiny request to Gemini when GEMINI_API_KEY is set")
     d.add_argument("--ping-spec", action="append", help="provider spec to ping (repeatable)")
-    d.add_argument("--stt", help="check this speech-to-text spec instead of the configured one (e.g. whisper-local)")
+    d.add_argument("--stt", help="check this speech-to-text spec instead of the configured one")
     d.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
     d.set_defaults(func=cmd_doctor)
 
-    m = sub.add_parser("models", help="list a provider's public models (OpenRouter, Vercel AI Gateway); no key is sent")
+    m = sub.add_parser("models", help="list Google Gemini models from the catalog; no key is sent")
     m.add_argument("--config", help="TOML config path")
-    m.add_argument("--provider", dest="catalog_vendor", required=True, choices=["openrouter", "vercel"])
+    m.add_argument("--provider", dest="catalog_vendor", default="gemini", choices=["gemini"])
     m.add_argument("--vision", action="store_true", help="only models that take images")
     m.add_argument("--tools", action="store_true", help="only models that call tools")
-    m.add_argument("--json", action="store_true", help="machine-readable output (for the app's model picker)")
+    m.add_argument("--json", action="store_true", help="machine-readable output")
     m.add_argument("--refresh", action="store_true", help="fetch now instead of using the cache (24 h)")
     m.set_defaults(func=cmd_models)
 
     key_check = sub.add_parser("key-check", help="check an API key without sending a model prompt")
     common(key_check)
-    key_check.add_argument(
-        "--vendor", required=True, choices=["openai", "anthropic", "gemini", "openrouter", "deepseek"]
-    )
+    key_check.add_argument("--vendor", default="gemini", choices=["gemini"])
     key_check.set_defaults(func=cmd_key_check)
 
     rp = sub.add_parser("replay", help="print a recorded run (JSONL) with its timing table")
     rp.add_argument("run", nargs="?", default="runs", help="run file or runs/ directory (latest)")
     rp.set_defaults(func=cmd_replay)
 
-    b = sub.add_parser("bench", help="measure capture and provider latency, or Live mode vs the planner (bench live)")
+    b = sub.add_parser("bench", help="measure capture and provider latency")
     common(b)
-    b.add_argument("target", nargs="?", default="capture", choices=["capture", "live"])
     b.add_argument("-n", type=int, default=10)
     b.add_argument("--provider", help="also ping this provider")
     b.add_argument("--provider-n", type=int, default=3)
-    lb = b.add_argument_group("bench live (FixtureApp, background mode, scripted WAV request)")
-    lb.add_argument("--runs", type=int, default=10)
-    lb.add_argument("--modes", default="live,planner", help="comma list: live, planner")
-    lb.add_argument("--live-provider", default="gemini-live:gemini-4-live")
-    lb.add_argument(
-        "--planner", default="gemini-computer-use:gemini-3.5-flash-lite", help="provider for the planner loop"
-    )
-    lb.add_argument("--decider", help="decider for the safety gate and check (default from config)")
-    lb.add_argument("--stt", help="speech-to-text for the planner path")
-    lb.add_argument("--simmy", help="path to the native client (default app/build/simmy-client)")
-    lb.add_argument("--fixture", help="path to FixtureApp.app (default app/build/FixtureApp.app)")
-    lb.add_argument("--wav", help="request WAV (16-bit mono); default: generated with `say`")
-    lb.add_argument("--timeout", type=float, default=40.0, help="seconds per run")
-    lb.add_argument("--pause", type=float, default=2.0, help="seconds between runs")
-    lb.add_argument("--out-dir", help="logs and results.json (default: a temp dir)")
-    lb.add_argument("--json", help="also copy results.json here")
     b.set_defaults(func=cmd_bench)
+
     serve = sub.add_parser("serve", help="listen for v1 app sessions")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8765)
@@ -1352,18 +984,21 @@ def build_parser() -> argparse.ArgumentParser:
         serve.add_argument("--" + key)
     serve.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
     serve.add_argument("--runs-dir", help="write a JSONL timing log per app session here (local only)")
-    serve.add_argument("--pointer", help="pointer lane for `point` lines: dexter or dexter:ws://host:port/ws")
+    serve.add_argument("--pointer", help="legacy pointer option (only off/none accepted)")
     serve.set_defaults(func=cmd_serve)
+
     mcp = sub.add_parser("mcp", help="expose local brain tools over stdio or HTTP")
     mcp.add_argument("--http", metavar="127.0.0.1:8766")
     mcp.set_defaults(func=cmd_mcp)
-    speech = sub.add_parser("speech-model", help="download, inspect or remove on-device speech models")
+
+    speech = sub.add_parser("speech-model", help="local speech models are disabled (Gemini-only policy)")
     speech.set_defaults(func=cmd_speech_model)
     speech_sub = speech.add_subparsers(dest="speech_action", required=True)
-    speech_sub.add_parser("status", help="show whether speech models are installed")
+    speech_sub.add_parser("status", help="show speech model status")
     for action in ("install", "remove"):
         sp = speech_sub.add_parser(action)
         sp.add_argument("model", nargs="?", default="parakeet:v3")
+
     from .update import add_parser as add_update_parser
 
     add_update_parser(sub)  # simmy update check|download (design: src/simmy/update.py)
@@ -1373,20 +1008,15 @@ def build_parser() -> argparse.ArgumentParser:
 def serve_notes(cfg: Config) -> list[str]:
     """Adjust cfg for an unattended brain and say what changed, in plain words."""
     notes = []
-    from .audio.local_speech import is_local
-
     if not _vendor_has_key(cfg, cfg.decider):
         notes.append(f"safety checker {cfg.decider} has no key, using the offline 'local' checker")
         cfg.decider = "local"
     if (
         not getattr(cfg, "gemini_only", False)
         and not _vendor_has_key(cfg, cfg.stt)
-        and not is_local(cfg.stt)
         and _key_vendor(cfg.provider) == "deepseek"
         and _vendor_has_key(cfg, cfg.provider)
     ):
-        # Only when DeepSeek is the planner: it already gets the screen, so
-        # voice never goes to a company the app did not name.
         notes.append(f"speech-to-text {cfg.stt} has no key, using deepseek:asr")
         cfg.stt = "deepseek:asr"
     from_app = os.environ.get(APP_KEYS_ENV)
@@ -1409,25 +1039,8 @@ def serve_notes(cfg: Config) -> list[str]:
         supplied = set(filter(None, (from_app or "").split(",")))
         where = "from Simmy.app (Keychain)" if src in supplied else "from this environment"
         notes.append(f"model {cfg.provider} uses {src}, {where}")
-    from .audio.stt import LOCAL_VENDOR, LocalURLError, language_name, loopback_url
+    from .audio.stt import language_name
 
-    if is_local(cfg.stt):
-        from .audio.local_speech import problem
-
-        why = problem(cfg.stt)
-        notes.append(
-            f"speech-to-text {cfg.stt} is not ready: {why}"
-            if why
-            else f"speech-to-text {cfg.stt}: audio stays on this computer"
-        )
-    elif split_spec(cfg.stt)[0] == LOCAL_VENDOR:
-        try:
-            notes.append(
-                f"speech-to-text {cfg.stt} at {loopback_url(cfg.base_url_unchecked(LOCAL_VENDOR))}: "
-                "audio stays on this Mac"
-            )
-        except LocalURLError as exc:
-            notes.append(f"speech-to-text {cfg.stt} is refused: {exc}")
     if cfg.stt_language:
         notes.append(f"spoken language: {language_name(cfg.stt_language)} ({cfg.stt_language})")
     if getattr(cfg, "gemini_only", False):
@@ -1454,9 +1067,7 @@ def interpreter_line(executable: str | None = None, prefix: str | None = None, b
 
 
 def exit_with_app(stdin=None) -> None:
-    """Simmy.app keeps our stdin open; when the app goes away (even a crash
-    or force quit) stdin closes and the brain it started exits with it, so a
-    stale brain with old keys never outlives the app."""
+    """When the host app goes away, stdin closes and the brain exits with it."""
     import signal
     import threading
 
@@ -1485,17 +1096,8 @@ def cmd_serve(args):
     if os.environ.get("SIMMY_EXIT_WITH_APP") == "1":
         exit_with_app()
     if cfg.pointer and cfg.pointer.strip().lower() not in ("off", "none"):
-        from .point import PointerError, pointer_url
-
-        try:
-            print(
-                f"pointer lane: {cfg.pointer} at {pointer_url(cfg.pointer, cfg)} "
-                "(used only by clients with a target app)",
-                flush=True,
-            )
-        except PointerError as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 2
+        print("error: pointer lane is not available in Simmy", file=sys.stderr)
+        return 2
     print(
         f"brain listening on ws://{args.host}:{args.port}/v1/session (provider={cfg.provider} decider={cfg.decider})",
         flush=True,
@@ -1503,9 +1105,6 @@ def cmd_serve(args):
     try:
         asyncio.run(serve(args.host, args.port, cfg))
     except OSError as exc:
-        # 48 on macOS, 98 on Linux; Windows sockets report WSAEADDRINUSE (10048).
-        # Where WSAEADDRINUSE does not exist, fall back to EADDRINUSE, not None: an
-        # OSError without an errno (a refused ~/.simmy) is not a busy port.
         if exc.errno in (errno.EADDRINUSE, getattr(errno, "WSAEADDRINUSE", errno.EADDRINUSE)):
             check = f"netstat -ano | findstr :{args.port}" if sys.platform == "win32" else f"lsof -i :{args.port}"
             print(
@@ -1526,62 +1125,27 @@ def cmd_mcp(args):
 
 
 def cmd_speech_model(args) -> int:
-    """Line-oriented interface used by Settings > Voice."""
-    from .audio import local_speech
-
+    """Line-oriented interface reporting that local speech models are disabled."""
     action = args.speech_action
-    cfg = load_config()
-    if getattr(cfg, "gemini_only", False) and action == "install":
-        print(
-            "error Local speech model downloads are disabled in Simmy (zero local AI weights policy). "
-            "Use Gemini audio transcription (stt = 'gemini:gemini-3.5-flash-lite') instead.",
-            flush=True,
-        )
-        return 2
     if action == "status":
-        if not local_speech.python_supported():
-            print("unavailable", flush=True)
-            return 0
-        if not local_speech.runtime_available():
-            print("needs-runtime", flush=True)
-            return 0
-        for spec in local_speech.MODELS:
-            print(f"{spec} {'ready' if local_speech.installed(spec) else 'missing'}", flush=True)
+        print("unavailable", flush=True)
         return 0
-
-    spec = args.model
-    if spec not in local_speech.MODELS:
-        print(f"error Unknown speech model: {spec}", flush=True)
-        return 2
     if action == "remove":
-        try:
-            local_speech.remove(spec)
-        except local_speech.LocalSpeechError as exc:
-            print(f"error {exc}", flush=True)
-            return 1
         print("missing", flush=True)
         return 0
-    if not local_speech.python_supported():
-        print(f"error {local_speech.UNSUPPORTED}", flush=True)
-        return 1
-    if not local_speech.runtime_available():
-        print(f"error {local_speech.NO_RUNTIME}", flush=True)
-        return 1
-    import signal
-
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-    print("progress 0", flush=True)
-    try:
-        local_speech.install(spec, progress=lambda value: print(f"progress {value:.4f}", flush=True))
-    except local_speech.LocalSpeechError as exc:
-        print(f"error {exc}", flush=True)
-        return 1
-    print("progress 1", flush=True)
-    print("ready", flush=True)
-    return 0
+    print(
+        "error Local speech model downloads are disabled in Simmy (zero local AI weights policy). "
+        "Use Gemini audio transcription (stt = 'gemini:gemini-3.5-flash-lite') instead.",
+        flush=True,
+    )
+    return 2
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (getattr(sys, "stdout", None), getattr(sys, "stderr", None)):
+        with suppress(Exception):
+            if hasattr(stream, "reconfigure"):
+                stream.reconfigure(encoding="utf-8", errors="replace")
     args = build_parser().parse_args(argv)
     try:
         return int(args.func(args) or 0)

@@ -12,18 +12,65 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_pyproject_is_standalone_simmy_with_no_local_ai_or_macos_deps():
-    data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    raw = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    data = tomllib.loads(raw)
     proj = data["project"]
     assert proj["name"] == "simmy"
     assert "simmy" in proj["scripts"]
     assert "openskydive" not in proj["scripts"]
 
-    all_deps = list(proj.get("dependencies", []))
-    for extra in proj.get("optional-dependencies", {}).values():
+    raw_lower = raw.lower()
+    assert "pillow" not in raw_lower, "pillow must not appear anywhere in pyproject.toml"
+    assert "msgpack" not in raw_lower, "msgpack must not appear anywhere in pyproject.toml"
+
+    core_deps = list(proj.get("dependencies", []))
+    core_names = {re.split(r"[=<>!~;\[\s]", dep, maxsplit=1)[0].lower().replace("_", "-") for dep in core_deps}
+    for forbidden_core in ("mcp", "cryptography", "cffi", "pydantic-core", "rpds-py"):
+        assert forbidden_core not in core_names, (
+            f"optional/native dep must not be in core dependencies: {forbidden_core}"
+        )
+
+    extras = proj.get("optional-dependencies", {})
+    assert "server" in extras
+    assert "mcp" in extras
+
+    all_deps = list(core_deps)
+    for extra in extras.values():
         all_deps.extend(extra)
     joined = "\n".join(all_deps).lower()
-    for forbidden in ("pyobjc", "onnxruntime", "onnx-asr", "faster-whisper", "ctranslate2", "numpy", "torch"):
+    for forbidden in (
+        "pyobjc",
+        "onnxruntime",
+        "onnx-asr",
+        "faster-whisper",
+        "ctranslate2",
+        "numpy",
+        "torch",
+        "pillow",
+        "msgpack",
+    ):
         assert forbidden not in joined, f"forbidden dependency in pyproject.toml: {forbidden}"
+
+
+def test_stage_simmy_ps1_enforces_sac_authenticode_gate_and_blocks_native_bloat():
+    text = (ROOT / "packaging" / "windows" / "stage-simmy.ps1").read_text(encoding="utf-8")
+    assert text.isascii(), "stage-simmy.ps1 must stay pure ASCII for Windows PowerShell 5.1 compatibility"
+    # Strips optional websockets C accelerator so pure-Python fallback is used.
+    assert "websockets" in text and "speedups*.pyd" in text
+    # Blocks Pillow alongside local AI runtimes.
+    assert "'PIL'" in text and "'pillow'" in text
+    # Enforces zero .pyd/.dll in site-packages and Authenticode signatures on all *.exe, *.dll, *.pyd.
+    assert "*.exe" in text and "*.dll" in text and "*.pyd" in text
+    assert "Get-AuthenticodeSignature" in text
+    assert "Python Software Foundation" in text
+    assert "Microsoft Corporation" in text
+    assert "SignerCertificate.Subject" in text
+    assert r"'(?i)(?:^|,\s*)O=(?:Python Software Foundation|Microsoft Corporation)(?:,|$)'" in text
+    assert 'Status -ne "Valid"' in text or 'Status -eq "Valid"' in text
+    # Smoke-tests pure-Python websockets.frames after stripping speedups*.pyd and uses -LiteralPath consistently.
+    assert "import simmy, simmy.win_host, simmy.cli, websockets.frames" in text
+    assert "Get-ChildItem -Path " not in text
+    assert "Test-Path -Path " not in text
 
 
 def test_python_embed_pin_is_valid_psf_https_with_sha256():
@@ -60,6 +107,8 @@ def test_uninstall_ps1_cleans_up_without_touching_data_by_default():
     code_lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
     assert code_lines[-1] == "Uninstall-Simmy"
     assert "SIMMY_PURGE_DATA" in text
+    assert "/delete:LegacyGeneric:target=Simmy:GEMINI_API_KEY" in text
+    assert "/delete:Simmy:GEMINI_API_KEY" in text
     assert "openskydive" not in text.lower()
 
 

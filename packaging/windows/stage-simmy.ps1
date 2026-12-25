@@ -9,10 +9,13 @@
   2. Downloads and verifies the embeddable Python archive against its SHA-256.
   3. Installs ONLY the pinned pure-Python core dependencies from pyproject.toml
      as binary wheels (--only-binary=:all:) plus the pure-Python `simmy` package.
-     Zero local AI runtimes (onnxruntime, faster-whisper, torch, numpy) and zero
-     unsigned `.exe` binaries are staged.
-  4. Compiles unchecked-hash bytecode with build-machine paths stripped and
-     verifies zero build-path leaks.
+     Zero local AI runtimes (onnxruntime, faster-whisper, torch, numpy), zero
+     Pillow, and zero unsigned `.exe`/`.dll`/`.pyd` binaries are staged.
+  4. Strips optional C accelerators (websockets/speedups*.pyd), compiles
+     unchecked-hash bytecode with build-machine paths stripped, verifies every
+     staged binary passes Smart App Control Authenticode signature validation
+     (Python Software Foundation or Microsoft Corporation), and verifies zero
+     build-path leaks.
 #>
 param(
   [string] $StageDir = "",
@@ -83,7 +86,7 @@ $PyDir = Join-Path $StageDir "brain\python"
 if ($IsEmbedZip) {
   New-Item -ItemType Directory -Force -Path $PyDir | Out-Null
   Expand-Archive -Path $Archive -DestinationPath $PyDir -Force
-  $PthFile = Get-ChildItem -Path $PyDir -Filter "python*._pth" -File | Select-Object -First 1
+  $PthFile = Get-ChildItem -LiteralPath $PyDir -Filter "python*._pth" -File | Select-Object -First 1
   if (-not $PthFile) { throw "Embeddable Python zip missing python*._pth file" }
   $PthLines = @(Get-Content -LiteralPath $PthFile.FullName | Where-Object { $_ -notmatch '^\s*#\s*import site' -and $_ -notmatch '^\s*Lib\\site-packages\s*$' })
   $PthLines += "Lib\site-packages"
@@ -131,7 +134,7 @@ Set-Content -LiteralPath (Join-Path $DistInfo "METADATA") -Encoding UTF8 -Value 
   "Metadata-Version: 2.1",
   "Name: simmy",
   "Version: $Version",
-  "Summary: Simmy — open-source, strictly INR 0, real-time Windows 11 desktop AI assistant powered by Google Gemini Live"
+  "Summary: Simmy - open-source, strictly INR 0, real-time Windows 11 desktop AI assistant powered by Google Gemini Live"
 )
 Set-Content -LiteralPath (Join-Path $DistInfo "INSTALLER") -Encoding ASCII -Value "simmy-installer"
 $BinInSite = Join-Path $SitePackages "bin"
@@ -139,29 +142,29 @@ if (Test-Path -LiteralPath $BinInSite) { Remove-Item -LiteralPath $BinInSite -Re
 # Remove unused third-party helper executables from site-packages (e.g. pywin32's
 # Pythonwin.exe / pythonservice.exe) so the bundle ships strictly PSF-signed
 # python.exe and pythonw.exe with zero unsigned executables.
-Get-ChildItem -Path $SitePackages -Recurse -Filter "*.exe" -File | Remove-Item -Force
+Get-ChildItem -LiteralPath $SitePackages -Recurse -Filter "*.exe" -File | Remove-Item -Force
+
+# Strip optional C accelerator websockets/speedups*.pyd so websockets falls back
+# automatically to its pure-Python implementation (zero unsigned .pyd binaries).
+$WebsocketsDir = Join-Path $SitePackages "websockets"
+if (Test-Path -LiteralPath $WebsocketsDir -PathType Container) {
+  Get-ChildItem -LiteralPath $WebsocketsDir -Recurse -Filter "speedups*.pyd" -File | Remove-Item -Force
+}
 
 Write-Host "3/3 Compiling neutral bytecode, staging launchers, and verifying integrity"
-Get-ChildItem -Path $SitePackages -Recurse -Filter "direct_url.json" | Remove-Item -Force
+Get-ChildItem -LiteralPath $SitePackages -Recurse -Filter "direct_url.json" | Remove-Item -Force
 $ScriptsDir = Join-Path $PyDir "Scripts"
 if (Test-Path -LiteralPath $ScriptsDir) { Remove-Item -LiteralPath $ScriptsDir -Recurse -Force }
-Get-ChildItem -Path $PyDir -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
+Get-ChildItem -LiteralPath $PyDir -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
 
 & $Python -I -B -m compileall -q -f -j 0 --invalidation-mode unchecked-hash -s $PyDir -p "brain\python" (Join-Path $PyDir "Lib")
 if ($LASTEXITCODE -ne 0) { throw "compileall failed" }
 
-& $Python -I -B -c "import simmy, simmy.win_host, simmy.cli, sys; print('staged', simmy.__name__, simmy.__version__, sys.version.split()[0])"
+& $Python -I -B -c "import simmy, simmy.win_host, simmy.cli, websockets.frames, sys; print('staged', simmy.__name__, simmy.__version__, sys.version.split()[0])"
 if ($LASTEXITCODE -ne 0) { throw "Staged simmy package failed import check" }
 
-& $Python -I -B -c "import importlib.util, sys; bad = [m for m in ('onnxruntime', 'onnx_asr', 'faster_whisper', 'ctranslate2', 'numpy', 'torch') if importlib.util.find_spec(m) is not None]; print('forbidden:', bad) if bad else None; sys.exit(1 if bad else 0)"
-if ($LASTEXITCODE -ne 0) { throw "Forbidden local AI runtime packages were staged" }
-
-# Verify ZERO unsigned custom executables exist (only PSF-signed python.exe / pythonw.exe).
-$UnexpectedExes = @(Get-ChildItem -Path $StageDir -Recurse -Filter "*.exe" -File | Where-Object { $_.Name -notin @("python.exe", "pythonw.exe") })
-if ($UnexpectedExes.Count -gt 0) {
-  $Names = ($UnexpectedExes | ForEach-Object { $_.FullName }) -join ", "
-  throw "Unexpected .exe binaries in staged Smart-App-Control-clean bundle: $Names"
-}
+& $Python -I -B -c "import importlib.util, sys; bad = [m for m in ('onnxruntime', 'onnx_asr', 'faster_whisper', 'ctranslate2', 'numpy', 'torch', 'PIL', 'pillow') if importlib.util.find_spec(m) is not None]; print('forbidden:', bad) if bad else None; sys.exit(1 if bad else 0)"
+if ($LASTEXITCODE -ne 0) { throw "Forbidden packages (local AI runtimes or Pillow) were staged" }
 
 $SrcIcon = Join-Path $Root "assets\simmy.ico"
 if (-not (Test-Path -LiteralPath $SrcIcon -PathType Leaf)) {
@@ -172,10 +175,41 @@ Copy-Item -LiteralPath (Join-Path $Here "simmy.cmd") -Destination (Join-Path $St
 Copy-Item -LiteralPath (Join-Path $Here "simmy-brain.cmd") -Destination (Join-Path $StageDir "simmy-brain.cmd")
 Copy-Item -LiteralPath (Join-Path $Root "LICENSE") -Destination (Join-Path $StageDir "LICENSE.txt")
 
+# Verify ZERO unsigned custom executables exist (only PSF-signed python.exe / pythonw.exe).
+$UnexpectedExes = @(Get-ChildItem -LiteralPath $StageDir -Recurse -Filter "*.exe" -File | Where-Object { $_.Name -notin @("python.exe", "pythonw.exe") })
+if ($UnexpectedExes.Count -gt 0) {
+  $Names = ($UnexpectedExes | ForEach-Object { $_.FullName }) -join ", "
+  throw "Unexpected .exe binaries in staged Smart-App-Control-clean bundle: $Names"
+}
+
+# Strict Smart App Control (SAC) Enforce Authenticode Gate:
+# 1. Verify ZERO .pyd or .dll files exist anywhere inside site-packages (pure-Python wheels only).
+$NativeInSite = @(Get-ChildItem -LiteralPath $SitePackages -Recurse -File | Where-Object { $_.Name -like "*.pyd" -or $_.Name -like "*.dll" })
+if ($NativeInSite.Count -gt 0) {
+  $Names = ($NativeInSite | ForEach-Object { $_.FullName }) -join ", "
+  throw "Unsigned native binaries (*.pyd, *.dll) are forbidden in site-packages: $Names"
+}
+
+# 2. Verify EVERY *.exe, *.dll, and *.pyd binary anywhere inside $StageDir has a valid
+#    Authenticode signature issued to Python Software Foundation or Microsoft Corporation.
+$AllBinaries = @(Get-ChildItem -LiteralPath $StageDir -Recurse -File | Where-Object { $_.Name -like "*.exe" -or $_.Name -like "*.dll" -or $_.Name -like "*.pyd" })
+if ($AllBinaries.Count -eq 0) {
+  throw "SAC Authenticode gate failed: no *.exe, *.dll, or *.pyd binaries found in $StageDir"
+}
+foreach ($Bin in $AllBinaries) {
+  $Sig = Get-AuthenticodeSignature -FilePath $Bin.FullName
+  $Subject = if ($null -ne $Sig.SignerCertificate) { [string]$Sig.SignerCertificate.Subject } else { "<none>" }
+  $TrustedSigner = $Subject -match '(?i)(?:^|,\s*)O=(?:Python Software Foundation|Microsoft Corporation)(?:,|$)'
+  if ($Sig.Status -ne "Valid" -or -not $TrustedSigner) {
+    throw "SAC Authenticode gate failed for $($Bin.FullName): Status=$($Sig.Status), Signer=$Subject"
+  }
+}
+Write-Host "SAC Authenticode gate passed: verified $($AllBinaries.Count) signed binaries (*.exe, *.dll, *.pyd)"
+
 # Ensure zero build-machine paths leaked into Simmy's own staged files.
 $Needles = @($Root, $StageDir) | ForEach-Object { $_; $_.Replace('\', '/') } | Select-Object -Unique
 $SitePrefix = $SitePackages + "\"
-$Ours = Get-ChildItem -Path $StageDir -Recurse -File | Where-Object {
+$Ours = Get-ChildItem -LiteralPath $StageDir -Recurse -File | Where-Object {
   -not $_.FullName.StartsWith($SitePrefix, [System.StringComparison]::OrdinalIgnoreCase) -or
   $_.FullName.Substring($SitePrefix.Length) -match '^simmy([\\/]|-)'
 }

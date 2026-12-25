@@ -1,7 +1,7 @@
 import asyncio
 
 from simmy.act.executor import Executor
-from simmy.act.quartz import DryRunBackend
+from simmy.act.backend import DryRunBackend
 from simmy.brain import Brain, BrainConfig, timing_table
 from simmy.capture.ring import FrameRing
 from simmy.clock import SessionClock

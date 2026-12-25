@@ -215,14 +215,11 @@ def test_inspect_gets_another_turn_then_the_answer_ends_the_run():
 
 
 def test_inspect_outside_frame_reports_feedback_without_crashing():
-    from io import BytesIO
+    from simmy.win_wic import RawImage
 
-    from PIL import Image
-
-    buf = BytesIO()
-    Image.new("RGB", (W, H), "white").save(buf, "JPEG")
+    jpeg_bytes = RawImage.new("RGB", (W, H), "white").to_jpeg()
     brain, _ = guide_brain(['say "ok"\n'])
-    f = Frame(buf.getvalue(), W, H, 0.0)
+    f = Frame(jpeg_bytes, W, H, 0.0)
     for args in ({"x": W + 10, "y": 0, "w": 20, "h": 20}, {"x": -40, "y": 0, "w": 20, "h": 20}):
         brain.feedback.clear()
         brain.extra_images.clear()

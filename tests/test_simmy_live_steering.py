@@ -7,13 +7,12 @@ from __future__ import annotations
 
 import asyncio
 import json
-from io import BytesIO
 from unittest.mock import AsyncMock
 
 import pytest
-from PIL import Image
 
 from simmy.audio.stt import voice_stays_local
+from simmy.win_wic import RawImage
 from simmy.commands import Command, parse_line
 from simmy.config import (
     PERMITTED_GEMINI_LIVE_MODELS,
@@ -42,9 +41,7 @@ FAKE_GEMINI_KEY = "AIza" + "SyFakeLiveTestKey0123456789abcdefghijk"
 
 
 def _jpeg(w: int = 320, h: int = 200, color: str = "white") -> bytes:
-    buf = BytesIO()
-    Image.new("RGB", (w, h), color).save(buf, "JPEG")
-    return buf.getvalue()
+    return RawImage.new("RGB", (w, h), color).to_jpeg()
 
 
 class FakeWS:

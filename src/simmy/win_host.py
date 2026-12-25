@@ -30,7 +30,9 @@ import math
 import os
 import queue
 import re
+import secrets
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -39,7 +41,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .commands import MUTATING, parse_line
+from . import redact as redact_mod
+from .commands import MUTATING, Rejected, parse_line
 from .config import (
     Config,
     PERMITTED_GEMINI_LIVE_MODELS,
@@ -49,6 +52,17 @@ from .draw import ALL_DRAW_VERBS
 from .redact import redact
 from .server import Hub, _start_windows_control, create_app, socket_path
 from .server.session import HEADER
+from .win_cred import (
+    delete_gemini_api_key,
+    install_faulthandler,
+    local_dir,
+    logs_dir,
+    mask_api_key,
+    migrate_legacy_paths,
+    resolve_gemini_api_key,
+    roaming_dir,
+    save_gemini_api_key,
+)
 
 log = logging.getLogger("simmy.win_host")
 
@@ -57,6 +71,96 @@ PERMITTED_GEMINI_MODELS = PERMITTED_GEMINI_PLANNER_MODELS
 
 DEFAULT_PORT = 8765
 SPEAKER_ECHO_TAIL_S = 0.65
+LIVE_ERROR_COOLDOWN_S = 30.0
+GEMINI_MODELS_CHECK_URL = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1"
+GEMINI_API_KEY_PAGE_URL = "https://aistudio.google.com/apikey"
+_SECRET_ENV_SUFFIXES = (
+    "_API_KEY",
+    "_KEY",
+    "_TOKEN",
+    "_SECRET",
+    "_PASSWORD",
+    "_CREDENTIAL",
+    "_CREDENTIALS",
+)
+_BROWSER_ATTACH_TIMEOUT_S = 15.0
+_EDGE_HANDOFF_GRACE_S = 6.0
+
+_win_user32_cached: Any = None
+_win_kernel32_cached: Any = None
+
+
+def _configure_win_user32(dll: Any) -> Any:
+    """Bind explicit 64-bit-safe argtypes and restype for Win32 user32 calls."""
+    import ctypes
+    from ctypes import wintypes
+
+    dll.EnumWindows.argtypes = [ctypes.c_void_p, wintypes.LPARAM]
+    dll.EnumWindows.restype = wintypes.BOOL
+
+    dll.IsWindowVisible.argtypes = [wintypes.HWND]
+    dll.IsWindowVisible.restype = wintypes.BOOL
+
+    dll.IsWindow.argtypes = [wintypes.HWND]
+    dll.IsWindow.restype = wintypes.BOOL
+
+    dll.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+    dll.GetWindowTextLengthW.restype = ctypes.c_int
+
+    dll.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    dll.GetWindowTextW.restype = ctypes.c_int
+
+    dll.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    dll.GetWindowThreadProcessId.restype = wintypes.DWORD
+
+    dll.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    dll.GetClassNameW.restype = ctypes.c_int
+
+    dll.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    dll.PostMessageW.restype = wintypes.BOOL
+    return dll
+
+
+def _configure_win_kernel32(dll: Any) -> Any:
+    """Bind explicit 64-bit-safe argtypes and restype for Win32 kernel32 calls."""
+    from ctypes import wintypes
+
+    dll.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    dll.OpenProcess.restype = wintypes.HANDLE
+
+    dll.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    dll.TerminateProcess.restype = wintypes.BOOL
+
+    dll.CloseHandle.argtypes = [wintypes.HANDLE]
+    dll.CloseHandle.restype = wintypes.BOOL
+    return dll
+
+
+def _get_win_user32() -> Any:
+    """Return dedicated configured user32 WinDLL on Windows, or None on other platforms."""
+    global _win_user32_cached
+    if sys.platform != "win32":
+        return None
+    if _win_user32_cached is None:
+        import ctypes
+
+        dll = ctypes.WinDLL("user32", use_last_error=True)
+        _win_user32_cached = _configure_win_user32(dll)
+    return _win_user32_cached
+
+
+def _get_win_kernel32() -> Any:
+    """Return dedicated configured kernel32 WinDLL on Windows, or None on other platforms."""
+    global _win_kernel32_cached
+    if sys.platform != "win32":
+        return None
+    if _win_kernel32_cached is None:
+        import ctypes
+
+        dll = ctypes.WinDLL("kernel32", use_last_error=True)
+        _win_kernel32_cached = _configure_win_kernel32(dll)
+    return _win_kernel32_cached
+
 
 VALID_THEMES = frozenset({"dark", "light"})
 VALID_MODES = frozenset({"drive"})
@@ -90,13 +194,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 # -------------------------------------------------------------------- settings
 def settings_path() -> Path:
     """Return ``%APPDATA%\\Simmy\\settings.json`` (or XDG fallback on POSIX)."""
-    appdata = os.environ.get("APPDATA")
-    if appdata:
-        return Path(appdata) / "Simmy" / "settings.json"
-    home = os.environ.get("HOME") or os.environ.get("USERPROFILE")
-    if home:
-        return Path(home) / ".config" / "simmy" / "settings.json"
-    return Path("simmy-settings.json")
+    return roaming_dir() / "settings.json"
 
 
 def _as_bool(value: Any, default: bool) -> bool:
@@ -225,42 +323,11 @@ def save_settings(settings: dict[str, Any], path: Path | None = None) -> dict[st
 
 # --------------------------------------------------------------- API key / env
 def load_gemini_api_key() -> str | None:
-    """Resolve GEMINI_API_KEY (or GOOGLE_API_KEY) from process or Windows env.
+    """Resolve GEMINI_API_KEY via process env, DPAPI Credential Manager, or legacy migration.
 
     Never writes the key to settings.json and never logs its value.
     """
-    for name in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
-        val = (os.environ.get(name) or "").strip()
-        if val:
-            return val
-    if sys.platform != "win32":
-        return None
-    try:
-        import winreg  # type: ignore[import-not-found]
-
-        scopes = (
-            (winreg.HKEY_CURRENT_USER, r"Environment"),
-            (
-                winreg.HKEY_LOCAL_MACHINE,
-                r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
-            ),
-        )
-        for root, subkey in scopes:
-            try:
-                with winreg.OpenKey(root, subkey) as k:
-                    for name in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
-                        try:
-                            val, _ = winreg.QueryValueEx(k, name)
-                            if isinstance(val, str) and val.strip():
-                                os.environ[name] = val.strip()
-                                return val.strip()
-                        except OSError:
-                            continue
-            except OSError:
-                continue
-    except Exception:
-        pass
-    return None
+    return resolve_gemini_api_key()
 
 
 def has_gemini_api_key() -> bool:
@@ -268,28 +335,96 @@ def has_gemini_api_key() -> bool:
 
 
 def save_gemini_api_key_user_env(api_key: str) -> bool:
-    """Persist GEMINI_API_KEY only into process + Windows User environment (never settings.json)."""
-    cleaned = api_key.strip()
-    if not cleaned:
-        return False
-    os.environ["GEMINI_API_KEY"] = cleaned
-    if sys.platform != "win32":
-        return True
-    try:
-        import ctypes
-        import winreg  # type: ignore[import-not-found]
+    """Persist GEMINI_API_KEY into process env + DPAPI Windows Credential Manager.
 
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Environment", 0, winreg.KEY_SET_VALUE) as k:
-            winreg.SetValueEx(k, "GEMINI_API_KEY", 0, winreg.REG_SZ, cleaned)
-        HWND_BROADCAST = 0xFFFF
-        WM_SETTINGCHANGE = 0x001A
-        SMTO_ABORTIFHUNG = 0x0002
-        ctypes.windll.user32.SendMessageTimeoutW(
-            HWND_BROADCAST, WM_SETTINGCHANGE, 0, "Environment", SMTO_ABORTIFHUNG, 1000, None
-        )
-        return True
+    Kept under the historic function name for backwards compatibility. Never
+    writes plaintext registry values or ``settings.json``.
+    """
+    return save_gemini_api_key(api_key)
+
+
+async def test_gemini_api_key(
+    api_key: str,
+    *,
+    transport: Any | None = None,
+) -> dict[str, Any]:
+    """Validate a Gemini API key via zero-token ``GET /v1beta/models?pageSize=1``.
+
+    Sends the key exclusively in the ``x-goog-api-key`` HTTP header (never a
+    URL query parameter) and never includes the raw key in return values or logs.
+    """
+    cleaned = (api_key or "").strip()
+    if not cleaned or not cleaned.isascii() or any(ch.isspace() for ch in cleaned) or len(cleaned) < 20:
+        return {
+            "ok": False,
+            "status": "format_error",
+            "message": "Invalid API key format (expected at least 20 ASCII characters with no spaces).",
+        }
+
+    import httpx
+
+    client_kwargs: dict[str, Any] = {"timeout": 4.0}
+    if transport is not None:
+        client_kwargs["transport"] = transport
+
+    try:
+        async with httpx.AsyncClient(**client_kwargs) as client:
+            resp = await client.get(
+                GEMINI_MODELS_CHECK_URL,
+                headers={"x-goog-api-key": cleaned},
+            )
+    except (httpx.TimeoutException, httpx.ConnectError, httpx.NetworkError, OSError):
+        return {
+            "ok": False,
+            "status": "offline",
+            "message": "Could not reach Google Gemini API (offline or timed out).",
+        }
     except Exception as exc:
-        log.warning("Could not write GEMINI_API_KEY to HKCU\\Environment: %s", redact(str(exc)))
+        log.warning("Gemini API key check error: %s", redact(str(exc), (cleaned,)))
+        return {
+            "ok": False,
+            "status": "offline",
+            "message": "Could not verify API key right now.",
+        }
+
+    code = int(resp.status_code)
+    if 200 <= code < 300:
+        return {
+            "ok": True,
+            "status": "valid",
+            "message": "Gemini API key verified.",
+        }
+    if code in (400, 401, 403):
+        return {
+            "ok": False,
+            "status": "invalid",
+            "message": "Google rejected this API key. Check that it is an active Gemini API key.",
+        }
+    if code == 429:
+        return {
+            "ok": True,
+            "status": "rate_limited",
+            "message": "API key recognized (Free Tier currently rate-limited).",
+        }
+    return {
+        "ok": False,
+        "status": "offline",
+        "message": f"Gemini API returned HTTP {code}; please try again shortly.",
+    }
+
+
+test_gemini_api_key.__test__ = False  # type: ignore[attr-defined]
+
+
+def open_api_key_page() -> bool:
+    """Open the strictly allowlisted Google AI Studio API key page."""
+    if sys.platform != "win32":
+        return False
+    try:
+        os.startfile(GEMINI_API_KEY_PAGE_URL)  # type: ignore[attr-defined]
+        return True
+    except OSError as exc:
+        log.warning("Could not open Google AI Studio API key page: %s", exc)
         return False
 
 
@@ -373,10 +508,38 @@ def find_simmy_icon() -> Path | None:
 
 
 def ui_profile_dir() -> Path:
-    base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
-    if base:
-        return Path(base) / "Simmy" / "ui-profile"
-    return Path.home() / ".simmy" / "ui-profile"
+    return local_dir() / "ui-profile"
+
+
+def _pick_available_port(preferred: int = DEFAULT_PORT) -> int:
+    """Probe loopback TCP ports on 127.0.0.1 starting at ``preferred``.
+
+    Tries ``preferred``, then ``preferred + 1`` .. ``preferred + 10``,
+    falling back to an OS-assigned ephemeral port (0) if all are occupied.
+    """
+    base = int(preferred) if int(preferred) > 0 else DEFAULT_PORT
+    candidates = [base + offset for offset in range(11) if 1 <= base + offset <= 65535]
+    candidates.append(0)
+    for candidate in candidates:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            if sys.platform == "win32" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                with contextlib.suppress(OSError):
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            try:
+                sock.bind(("127.0.0.1", candidate))
+                return int(sock.getsockname()[1])
+            except OSError:
+                continue
+    return base
+
+
+def _scrub_browser_env(env: dict[str, str] | None = None) -> dict[str, str]:
+    """Return a copy of ``env`` stripped of secret-bearing environment variables."""
+    source = os.environ if env is None else env
+    extra_upper = {name.upper() for name in redact_mod._secret_env_names()}
+    return {
+        k: v for k, v in source.items() if not k.upper().endswith(_SECRET_ENV_SUFFIXES) and k.upper() not in extra_upper
+    }
 
 
 # ----------------------------------------------------------- status & cooldown
@@ -619,7 +782,9 @@ class SimmyHost:
 
         self.cfg = _build_brain_config(self.settings)
         self.hub = Hub(self.cfg)
+        self._window_nonce: str = secrets.token_hex(16)
         self.app = create_app(self.cfg, hub=self.hub, ui_ws_handler=self.handle_ui_ws)
+        self.app.state.ui_ws_token = self._window_nonce
 
         # Runtime state
         self.loop: asyncio.AbstractEventLoop | None = None
@@ -631,6 +796,7 @@ class SimmyHost:
         self.mic_on = False
         self.live_on = False
         self.live_error: str | None = None
+        self._live_error_at: float = 0.0
         self.action_status = ""
         self.mic_level = 0.0
         self.task_active = False
@@ -663,6 +829,7 @@ class SimmyHost:
         self.guard: Any = None
         self.browser_proc: subprocess.Popen[Any] | None = None
         self.ui_hwnd: int = 0
+        self._ui_owns_pid: bool = False
         self.prev_foreground_hwnd: int = 0
         self.own_pids: set[int] = {os.getpid()}
         self._display = (0, 0, 1920, 1080, 1.0)
@@ -674,10 +841,13 @@ class SimmyHost:
 
     # ----------------------------------------------------------- init / state
     def init_payload(self) -> dict[str, Any]:
+        has_key = has_gemini_api_key()
+        key_hint = mask_api_key(load_gemini_api_key()) if has_key else ""
         return {
             "type": "init",
             "settings": copy.deepcopy(self.settings),
-            "has_key": has_gemini_api_key(),
+            "has_key": has_key,
+            "key_hint": key_hint,
             "audio_info": _parse_audio_info(self.native),
             "hotkey": self.settings["hotkey"],
             "brain_ready": self.brain_ready,
@@ -833,6 +1003,12 @@ class SimmyHost:
             self.request_shutdown()
         elif kind == "clear_memory":
             await self._handle_clear_memory()
+        elif kind == "test_api_key":
+            await self._handle_test_api_key(msg)
+        elif kind == "delete_api_key":
+            await self._handle_delete_api_key()
+        elif kind == "open_api_key_page":
+            await self._handle_open_api_key_page()
 
     async def _wait_for_brain(self, timeout_s: float = 5.0) -> bool:
         deadline = time.monotonic() + timeout_s
@@ -841,6 +1017,16 @@ class SimmyHost:
                 return True
             await asyncio.sleep(0.05)
         return self.brain_ws is not None
+
+    def _live_error_active(self) -> bool:
+        """Return True while a recent Live error is still within cooldown."""
+        if self.live_error is None:
+            return False
+        if self._live_error_at > 0.0 and (time.monotonic() - self._live_error_at) >= LIVE_ERROR_COOLDOWN_S:
+            self.live_error = None
+            self._live_error_at = 0.0
+            return False
+        return True
 
     # ------------------------------------------------------- UI action handlers
     async def _handle_submit_text(self, text: str) -> None:
@@ -861,7 +1047,7 @@ class SimmyHost:
         if (
             self.settings.get("live_primary", True)
             and not self.live_on
-            and self.live_error is None
+            and not self._live_error_active()
             and has_gemini_api_key()
         ):
             self.pending_text_after_live = text
@@ -888,6 +1074,7 @@ class SimmyHost:
             return
         self.paused = False
         self.live_error = None
+        self._live_error_at = 0.0
         await self._start_live(with_mic=True)
 
     async def _handle_stop(self, *, scope: str = "user-input") -> None:
@@ -946,7 +1133,9 @@ class SimmyHost:
     async def _handle_complete_onboarding(self, msg: dict[str, Any]) -> None:
         api_key = msg.get("api_key")
         if isinstance(api_key, str) and api_key.strip():
-            save_gemini_api_key_user_env(api_key)
+            if save_gemini_api_key_user_env(api_key):
+                self.live_error = None
+                self._live_error_at = 0.0
 
         patch = msg.get("patch") if isinstance(msg.get("patch"), dict) else {}
         if not patch and isinstance(msg.get("settings"), dict):
@@ -962,7 +1151,9 @@ class SimmyHost:
     async def _handle_update_settings(self, msg: dict[str, Any]) -> None:
         api_key = msg.get("api_key")
         if isinstance(api_key, str) and api_key.strip():
-            save_gemini_api_key_user_env(api_key)
+            if save_gemini_api_key_user_env(api_key):
+                self.live_error = None
+                self._live_error_at = 0.0
 
         patch = msg.get("patch") if isinstance(msg.get("patch"), dict) else {}
         if not patch and isinstance(msg.get("settings"), dict):
@@ -972,6 +1163,71 @@ class SimmyHost:
         merged = dict(self.settings)
         merged.update(patch)
         await self._apply_settings_update(merged)
+
+    async def _handle_test_api_key(self, msg: dict[str, Any]) -> None:
+        raw_key = str(msg.get("api_key") or "").strip()
+        save_anyway = bool(msg.get("save_anyway", False))
+        result = await test_gemini_api_key(raw_key)
+        status = str(result.get("status") or "invalid")
+        saved = False
+        if status in ("valid", "rate_limited") or (status == "offline" and save_anyway):
+            saved = save_gemini_api_key(raw_key)
+            if saved:
+                self.live_error = None
+                self._live_error_at = 0.0
+                if status == "offline" and save_anyway:
+                    result = {
+                        "ok": True,
+                        "status": "offline",
+                        "message": "Saved offline; Simmy will use this key once online.",
+                    }
+            else:
+                result = {
+                    "ok": False,
+                    "status": status,
+                    "message": (
+                        "Key verified, but could not save to Windows Credential Manager."
+                        if status in ("valid", "rate_limited")
+                        else "Could not save key to Windows Credential Manager."
+                    ),
+                }
+        has_key = has_gemini_api_key()
+        key_hint = mask_api_key(load_gemini_api_key()) if has_key else ""
+        await self.broadcast_ui(
+            {
+                "type": "api_key_status",
+                "ok": bool(result.get("ok", False)) and (saved if status in ("valid", "rate_limited") else True),
+                "status": status,
+                "message": str(result.get("message") or ""),
+                "saved": saved,
+                "has_key": has_key,
+                "key_hint": key_hint,
+            }
+        )
+        if saved:
+            await self.broadcast_ui(self.init_payload())
+
+    async def _handle_delete_api_key(self) -> None:
+        ok = delete_gemini_api_key()
+        has_key = has_gemini_api_key()
+        key_hint = mask_api_key(load_gemini_api_key()) if has_key else ""
+        await self.broadcast_ui(
+            {
+                "type": "api_key_status",
+                "ok": bool(ok) and not has_key,
+                "status": "deleted" if not has_key else "error",
+                "message": "Gemini API key removed." if not has_key else "Could not remove API key.",
+                "saved": False,
+                "has_key": has_key,
+                "key_hint": key_hint,
+            }
+        )
+        await self.broadcast_ui(self.init_payload())
+
+    async def _handle_open_api_key_page(self) -> None:
+        opened = open_api_key_page()
+        if not opened and sys.platform == "win32":
+            await self.emit_log("Could not open browser for Google AI Studio.")
 
     async def _apply_settings_update(self, merged: dict[str, Any]) -> None:
         prev = copy.deepcopy(self.settings)
@@ -1005,7 +1261,11 @@ class SimmyHost:
                 or self.settings["target_app"] != prev["target_app"]
             ):
                 mode = self.settings["default_mode"]
-                held = self.input_driver.held_items() if self.input_driver is not None else []
+                if self.input_driver is not None:
+                    raw_held = getattr(self.input_driver, "held_items", [])
+                    held = list(raw_held()) if callable(raw_held) else list(raw_held)
+                else:
+                    held = []
                 await self._send_brain(
                     "client.state",
                     mode=mode,
@@ -1023,8 +1283,15 @@ class SimmyHost:
     async def _handle_clear_memory(self) -> None:
         self.settings["custom_instructions"] = ""
         self.settings = save_settings(self.settings, self.settings_file)
+        try:
+            from .live.tools_win import forget_memory_fact
+
+            forget_memory_fact("*")
+        except Exception as exc:
+            log.warning("Could not clear local memory.json: %s", exc)
         if self.brain_ws is not None:
             await self._send_brain("memory.set", text="")
+        await self.broadcast_ui(self.init_payload())
         await self.emit_log("Session memory cleared.")
 
     # ------------------------------------------------------------ Live & audio
@@ -1281,10 +1548,10 @@ class SimmyHost:
         return True
 
     # ------------------------------------------------------- Brain WS client
-    async def _send_brain(self, kind: str, **data: Any) -> None:
+    async def _send_brain(self, _event_type: str, /, **data: Any) -> None:
         if self.brain_ws is None:
             return
-        await self.brain_ws.send(json.dumps({"type": kind, "data": data}, allow_nan=False))
+        await self.brain_ws.send(json.dumps({"type": _event_type, "data": data}, allow_nan=False))
 
     async def _brain_client_loop(self) -> None:
         from websockets.asyncio.client import connect as ws_connect
@@ -1385,6 +1652,7 @@ class SimmyHost:
             self.live_on = on
             if err:
                 self.live_error = str(err)
+                self._live_error_at = time.monotonic()
                 await self.emit_log(f"Live: {err}")
                 rl = detect_rate_limit_cooldown("rate_limit" if "429" in str(err) else "live", str(err))
                 if rl:
@@ -1405,6 +1673,7 @@ class SimmyHost:
                 await self.emit_state("idle", action_status="", mic_level=0.0)
             else:
                 self.live_error = None
+                self._live_error_at = 0.0
                 pending = self.pending_text_after_live
                 self.pending_text_after_live = None
                 if pending and self.brain_ws is not None:
@@ -1495,6 +1764,8 @@ class SimmyHost:
         parsed = parse_line(line, width=fw, height=fh)
         if parsed is None:
             return True, "", False, False, False
+        if isinstance(parsed, Rejected):
+            return False, f"bad_command: {parsed.reason}", False, False, False
 
         verb = parsed.verb
         args = parsed.args
@@ -1662,6 +1933,26 @@ class SimmyHost:
         await self.emit_state("working" if approved else "idle")
 
     # -------------------------------------------------------- Browser & HWND
+    def _window_nonce_token(self) -> str:
+        return f"[Simmy-{self._window_nonce}]"
+
+    def _matches_browser_window(
+        self,
+        *,
+        pid: int,
+        win_pid: int,
+        class_name: str,
+        title: str,
+    ) -> str | None:
+        """Return ``'pid'`` or ``'nonce'`` if a Chromium HWND belongs to this Simmy instance."""
+        if not class_name.startswith("Chrome_WidgetWin_"):
+            return None
+        if pid > 0 and win_pid == pid:
+            return "pid"
+        if self._window_nonce_token() in title:
+            return "nonce"
+        return None
+
     def _launch_browser(self) -> subprocess.Popen[Any] | None:
         browser = find_signed_browser()
         if browser is None:
@@ -1669,7 +1960,7 @@ class SimmyHost:
             return None
         profile = ui_profile_dir()
         profile.mkdir(parents=True, exist_ok=True)
-        url = f"http://127.0.0.1:{self.port}/ui"
+        url = f"http://127.0.0.1:{self.port}/ui?nonce={self._window_nonce}"
         cmd = [
             str(browser),
             f"--app={url}",
@@ -1683,7 +1974,7 @@ class SimmyHost:
             "--disable-features=msEdgeSidebarV2,msEdgeAccountConsistency,msImplicitSignIn,msUndersideButton",
         ]
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        proc = subprocess.Popen(cmd, creationflags=creationflags)
+        proc = subprocess.Popen(cmd, creationflags=creationflags, env=_scrub_browser_env())
         self.browser_proc = proc
         self._register_own_pid(proc.pid)
         return proc
@@ -1693,17 +1984,18 @@ class SimmyHost:
         if self.input_driver is not None and hasattr(self.input_driver, "add_exclude_pid"):
             self.input_driver.add_exclude_pid(int(pid))
 
-    def _find_browser_hwnd(self, pid: int) -> int:
-        if sys.platform != "win32":
-            return 0
+    def _find_browser_hwnd(self, pid: int) -> tuple[int, bool]:
+        user32 = _get_win_user32()
+        if user32 is None:
+            return 0, False
         import ctypes
         from ctypes import wintypes
 
-        user32 = ctypes.windll.user32
         found: list[int] = []
         fallback: list[int] = []
+        cb_factory = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)
 
-        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        @cb_factory(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
         def enum_cb(hwnd, _lparam):
             if not user32.IsWindowVisible(hwnd):
                 return True
@@ -1717,49 +2009,52 @@ class SimmyHost:
             user32.GetWindowThreadProcessId(hwnd, ctypes.byref(win_pid))
             cls_buf = ctypes.create_unicode_buffer(64)
             user32.GetClassNameW(hwnd, cls_buf, 64)
-            is_chromium = cls_buf.value.startswith("Chrome_WidgetWin_")
-            if win_pid.value == pid and is_chromium:
+            match_kind = self._matches_browser_window(
+                pid=pid,
+                win_pid=int(win_pid.value),
+                class_name=cls_buf.value,
+                title=title,
+            )
+            if match_kind == "pid":
                 found.append(int(hwnd))
                 self._register_own_pid(int(win_pid.value))
                 return False
-            if is_chromium and "simmy" in title.lower():
+            if match_kind == "nonce":
                 fallback.append(int(hwnd))
-                self._register_own_pid(int(win_pid.value))
             return True
 
         user32.EnumWindows(enum_cb, 0)
         if found:
-            return found[0]
-        return fallback[0] if fallback else 0
+            return found[0], True
+        if fallback:
+            return fallback[0], False
+        return 0, False
 
     async def _attach_and_watch_browser(self) -> None:
         if self.browser_proc is None:
             return
-        deadline = time.monotonic() + 15.0
+        start = time.monotonic()
+        deadline = start + _BROWSER_ATTACH_TIMEOUT_S
+        handoff_grace = start + _EDGE_HANDOFF_GRACE_S
         while not self.stop_event.is_set() and time.monotonic() < deadline:
-            hwnd = self._find_browser_hwnd(self.browser_proc.pid)
+            hwnd, owns_pid = self._find_browser_hwnd(self.browser_proc.pid)
             if hwnd:
                 self.ui_hwnd = hwnd
+                self._ui_owns_pid = owns_pid
                 self._style_and_position_ui_window()
                 break
-            if self.browser_proc.poll() is not None and not self.ui_clients:
+            now = time.monotonic()
+            if self.browser_proc.poll() is not None and not self.ui_clients and now >= min(deadline, handoff_grace):
                 break
             await asyncio.sleep(0.1)
 
         # Watch for user closing the Edge app window (Alt+F4 / close button)
-        if sys.platform == "win32":
-            import ctypes
-            from ctypes import wintypes
-
-            is_window = ctypes.windll.user32.IsWindow
-            is_window.argtypes = [wintypes.HWND]
-            is_window.restype = wintypes.BOOL
-        else:
-            is_window = None
+        user32 = _get_win_user32()
+        is_window = user32.IsWindow if user32 is not None else None
 
         while not self.stop_event.is_set():
             if self.ui_hwnd and is_window is not None:
-                if not is_window(ctypes.wintypes.HWND(self.ui_hwnd)):
+                if not is_window(self.ui_hwnd):
                     self.request_shutdown()
                     break
             elif self.browser_proc.poll() is not None and not self.ui_clients:
@@ -1775,7 +2070,7 @@ class SimmyHost:
         # Default launch is ALWAYS sleek compact floating bar (600x58) unless explicitly opened to a panel!
         init_w = 600 if self.panel in ("", "compact") else 640
         init_h = {
-            "onboarding": 450,
+            "onboarding": 500,
             "palette": 346,
             "settings": 520,
             "chat": 400,
@@ -2019,28 +2314,38 @@ class SimmyHost:
                     with contextlib.suppress(Exception):
                         fn()
                     break
-        if self.ui_hwnd and sys.platform == "win32":
+        if self.ui_hwnd:
             with contextlib.suppress(Exception):
                 import ctypes
                 from ctypes import wintypes
 
-                u = ctypes.windll.user32
-                u.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-                u.PostMessageW.restype = wintypes.BOOL
-                u.PostMessageW(wintypes.HWND(self.ui_hwnd), 0x0010, 0, 0)
-                # Give Edge's window 0.6s to close gracefully; if orphaned, terminate its owning PID
-                ui_pid = wintypes.DWORD(0)
-                u.GetWindowThreadProcessId(wintypes.HWND(self.ui_hwnd), ctypes.byref(ui_pid))
-                for _ in range(6):
-                    if not u.IsWindow(wintypes.HWND(self.ui_hwnd)):
-                        break
-                    time.sleep(0.1)
-                if u.IsWindow(wintypes.HWND(self.ui_hwnd)) and ui_pid.value and ui_pid.value != os.getpid():
-                    k32 = ctypes.windll.kernel32
-                    h = k32.OpenProcess(0x0001, False, ui_pid.value)
-                    if h:
-                        k32.TerminateProcess(h, 0)
-                        k32.CloseHandle(h)
+                u = _get_win_user32()
+                k32 = _get_win_kernel32()
+                if u is not None:
+                    u.PostMessageW(self.ui_hwnd, 0x0010, 0, 0)
+                    # Give Edge's window 0.6s to close gracefully; ONLY force-terminate
+                    # if we strictly own that exact browser process (never a foreign broker PID).
+                    ui_pid = wintypes.DWORD(0)
+                    u.GetWindowThreadProcessId(self.ui_hwnd, ctypes.byref(ui_pid))
+                    for _ in range(6):
+                        if not u.IsWindow(self.ui_hwnd):
+                            break
+                        time.sleep(0.1)
+                    if (
+                        self._ui_owns_pid
+                        and k32 is not None
+                        and self.browser_proc is not None
+                        and u.IsWindow(self.ui_hwnd)
+                        and ui_pid.value
+                        and int(ui_pid.value) == int(self.browser_proc.pid)
+                        and int(ui_pid.value) != os.getpid()
+                    ):
+                        h = k32.OpenProcess(0x0001, False, ui_pid.value)
+                        if h:
+                            try:
+                                k32.TerminateProcess(h, 0)
+                            finally:
+                                k32.CloseHandle(h)
         if self.browser_proc is not None and self.browser_proc.poll() is None:
             with contextlib.suppress(Exception):
                 self.browser_proc.terminate()
@@ -2054,10 +2359,19 @@ class SimmyHost:
         import uvicorn
 
         self.loop = asyncio.get_running_loop()
+        with contextlib.suppress(Exception):
+            migrate_legacy_paths()
+        with contextlib.suppress(Exception):
+            install_faulthandler()
         load_gemini_api_key()
 
         if not self._init_native_subsystems():
             return 0
+
+        chosen_port = _pick_available_port(self.port)
+        if chosen_port != self.port:
+            log.info("Port %d is busy; using loopback port %d instead.", self.port, chosen_port)
+            self.port = chosen_port
 
         uv_cfg = uvicorn.Config(
             self.app,
@@ -2069,7 +2383,6 @@ class SimmyHost:
             ws_max_size=8 << 20,
         )
         server = uvicorn.Server(uv_cfg)
-        server.install_signal_handlers = lambda: None
         server_task = asyncio.create_task(server.serve())
 
         for _ in range(100):
@@ -2119,7 +2432,12 @@ class SimmyHost:
 # ------------------------------------------------------------------------ CLI
 def _configure_pythonw_stdio() -> None:
     """When launched under pythonw.exe, stdout/stderr can be None; redirect safely."""
-    log_dir = ui_profile_dir().parent
+    with contextlib.suppress(Exception):
+        migrate_legacy_paths()
+    with contextlib.suppress(Exception):
+        install_faulthandler()
+
+    log_dir = logs_dir()
     log_file: Path | None = None
     try:
         log_dir.mkdir(parents=True, exist_ok=True)

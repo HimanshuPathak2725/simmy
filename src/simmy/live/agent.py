@@ -22,13 +22,11 @@ import re
 import sys
 import time
 from dataclasses import dataclass, field
-from io import BytesIO
 from typing import Any
 from urllib.parse import quote_plus
 
-from PIL import Image, ImageChops
-
 from .. import draw
+from ..win_wic import RawImage, decode_image, diff_bbox
 from ..config import DEFAULT_BASE_URLS
 from ..commands import (
     ARRANGE_LAYOUTS,
@@ -692,17 +690,16 @@ def voiced(pcm: bytes, threshold: float = 0.01) -> bool:
 
 
 def diff_box(
-    prev: Image.Image | None, cur: Image.Image, threshold: int = 24
+    prev: RawImage | None, cur: RawImage, threshold: int = 24
 ) -> tuple[float, tuple[int, int, int, int] | None]:
     """(changed fraction 0..1, bounding box in `cur` pixels) between frames."""
     if prev is None or prev.size != cur.size:
         return 1.0, (0, 0, cur.width, cur.height)
     w = 160
     h = max(1, round(cur.height * w / cur.width))
-    a = prev.convert("L").resize((w, h))
-    b = cur.convert("L").resize((w, h))
-    d = ImageChops.difference(a, b).point(lambda v: 255 if v > threshold else 0)
-    box = d.getbbox()
+    a = prev.resize((w, h)).convert("L")
+    b = cur.resize((w, h)).convert("L")
+    box = diff_bbox(a, b, threshold=threshold)
     if box is None:
         return 0.0, None
     sx, sy = cur.width / w, cur.height / h
@@ -1116,7 +1113,7 @@ class LiveAgent:
             f = ring.newest()
             last_seq = f.seq
             try:
-                with Image.open(BytesIO(f.jpeg)) as im:
+                with decode_image(f.jpeg) as im:
                     img = im.convert("RGB")
             except Exception:
                 continue
@@ -1133,16 +1130,15 @@ class LiveAgent:
                 last_sent = time.monotonic()
                 prev = img
 
-    def _crop(self, f: Frame, img: Image.Image, box) -> tuple[Frame, str]:
+    def _crop(self, f: Frame, img: RawImage, box) -> tuple[Frame, str]:
         x0, y0, x1, y1 = box
         pad = 24
         x0, y0 = max(0, x0 - pad), max(0, y0 - pad)
         x1, y1 = min(img.width, x1 + pad), min(img.height, y1 + pad)
-        buf = BytesIO()
-        img.crop((x0, y0, x1, y1)).save(buf, "JPEG", quality=75)
+        crop_jpeg = img.crop((x0, y0, x1, y1)).to_jpeg(quality=75)
         note = f"Screen update: only the region x={x0} y={y0} w={x1 - x0} h={y1 - y0} of the {img.width}x{img.height} screen changed; this image is that region."
         return Frame(
-            buf.getvalue(), x1 - x0, y1 - y0, f.t, seq=f.seq, meta=dict(f.meta, crop=[x0, y0, x1 - x0, y1 - y0])
+            crop_jpeg, x1 - x0, y1 - y0, f.t, seq=f.seq, meta=dict(f.meta, crop=[x0, y0, x1 - x0, y1 - y0])
         ), note
 
     async def _events(self) -> None:

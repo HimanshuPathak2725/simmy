@@ -24,18 +24,12 @@ __all__ = [
     "match_ax",
     "make_backend",
     "DEFAULT_LIVE",
+    "LIVE_VENDORS",
 ]
 
 DEFAULT_LIVE = "gemini-live:gemini-3.8-live"
 LIVE_VENDORS = {
     "gemini-live": "gemini",
-    "gemini": "gemini",
-    "openai-realtime": "openai",
-    "realtime": "openai",
-    "openai": "openai",
-    "qwen": "qwen",
-    "qwen-omni": "qwen",
-    "dashscope": "qwen",
     "fake": "fake",
 }
 
@@ -44,8 +38,9 @@ def make_backend(spec: str | None, config, **kw) -> LiveBackend:
     vendor, model = split_spec(spec or DEFAULT_LIVE)
     mod = LIVE_VENDORS.get(vendor)
     if mod is None:
-        raise ValueError(f"unknown live provider {vendor!r}; known: {', '.join(sorted(LIVE_VENDORS))}")
-    if getattr(config, "gemini_only", False) and vendor not in {"gemini-live", "gemini", "fake"}:
-        raise ValueError(f"Simmy is restricted to Google Gemini Free Tier; live provider {vendor!r} is disabled.")
+        raise ValueError(
+            f"Simmy is restricted to Google Gemini Free Tier (gemini-live:*); "
+            f"live provider {vendor!r} is disabled (known: {', '.join(sorted(LIVE_VENDORS))})."
+        )
     module = importlib.import_module(f"{__name__}.{mod}")
     return module.create(model, config, **kw)

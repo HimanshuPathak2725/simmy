@@ -23,42 +23,16 @@ from urllib.parse import urlsplit
 
 # vendor -> env var names tried in order
 DEFAULT_KEY_ENVS: dict[str, list[str]] = {
+    "gemini": ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
     "openai": ["OPENAI_API_KEY"],
     "anthropic": ["ANTHROPIC_API_KEY", "CLAUDE_API_KEY"],
-    "gemini": ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
     "openrouter": ["OPENROUTER_API_KEY"],
     "deepseek": ["DEEPSEEK_API_KEY"],
     "vercel": ["AI_GATEWAY_API_KEY"],
-    "openai-compatible": ["OPENAI_COMPATIBLE_API_KEY"],
-    "deepgram": ["DEEPGRAM_API_KEY"],
-    "typesafe": ["TYPESAFE_API_KEY"],
-    "dashscope": ["DASHSCOPE_API_KEY"],
-    # Bearer key of a dexter-server started with DEXTER_SERVER_KEY (optional).
-    "dexter": ["SIMMY_DEXTER_KEY"],
 }
 
 DEFAULT_BASE_URLS: dict[str, str] = {
-    "openai": "https://api.openai.com/v1",
-    "anthropic": "https://api.anthropic.com/v1",
     "gemini": "https://generativelanguage.googleapis.com/v1beta",
-    "openrouter": "https://openrouter.ai/api/v1",
-    "deepseek": "https://api.deepseek.com",
-    "vercel": "https://ai-gateway.vercel.sh/v1",
-    "ollama": "http://localhost:11434/v1",
-    "lmstudio": "http://localhost:1234/v1",
-    "vllm": "http://localhost:8000/v1",
-    "openai-compatible": "http://localhost:8000/v1",
-    "nemotron": "http://127.0.0.1:8000/v1",
-    # Local Whisper server for speech-to-text (README: Voice that stays on your Mac). Loopback only:
-    # audio/stt.py refuses any other host.
-    "whisper-local": "http://127.0.0.1:8178/v1",
-}
-
-SIMMY_ENVS = {
-    "SIMMY_POINTER": "pointer",
-    "SIMMY_DEXTER_URL": "dexter_url",
-    "SIMMY_POINTER_GUARD_BOX": "pointer_guard_box",
-    "SIMMY_DEXTER_ALLOW_CLEARTEXT": "dexter_allow_cleartext",
 }
 
 CWD_CONFIG = Path("simmy.toml")
@@ -68,7 +42,7 @@ CONFIG_PATHS = [
 ]
 # A config file in the working directory can ride along with a cloned repo.
 # It may not reroute API traffic or screen frames, pick which env vars are
-# read as keys, weaken the safety check, or choose a program to run (codex_bin).
+# read as keys, or weaken the safety check.
 # The user config and an explicit --config path keep full trust; environment
 # variables still apply.
 CWD_CONFIG_UNTRUSTED = frozenset(
@@ -82,9 +56,6 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         "risk_timeout_s",
         "confirmations",
         "pointer",
-        "dexter_url",
-        "dexter_allow_cleartext",
-        "codex_bin",
         # Where the screen and the voice go: a cloned repo must not pick
         # another company than the one the user chose.
         "provider",
@@ -130,7 +101,7 @@ def _is_loopback(host: str | None) -> bool:
     try:
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
-        return False  # any other name may resolve off this Mac
+        return False  # any other name may resolve off this machine
 
 
 def check_base_url(vendor: str, url: str) -> None:
@@ -174,7 +145,7 @@ class Config:
     change_threshold: float = 1.5  # mean abs diff (0..255) on a small gray thumbnail
     heartbeat_s: float = 2.5  # keep a frame at least this often even if unchanged
     ring_size: int = 4
-    display: int = 0  # 0 = display under the cursor, else CGDirectDisplayID index (1-based)
+    display: int = 0  # 0 = display under the cursor, else 1-based display index
     exclude_bundle_ids: list[str] = field(default_factory=list)
 
     # brain
@@ -194,20 +165,8 @@ class Config:
     # turn it off per session (session.create `confirmations: false`).
     confirmations: bool = True
 
-    # pointer lane: the planner writes `point "Click the Apply button"` and a
-    # pointer model does the mouse work. Off unless set. SIMMY_POINTER and
-    # SIMMY_DEXTER_URL set these from the environment.
-    pointer: str = ""  # "" | "dexter" | "dexter:ws://host:port/ws"
-    dexter_url: str = ""
-    pointer_max_seconds: float = 20.0
-    # When the screen does not show the effect, Dexter presses again. Cap it.
-    pointer_max_presses: int = 2
-    # "x0,y0,x1,y1" in frame pixels (with a target app the frame is the app
-    # crop, so these are crop-relative): refuse any frame lit outside this box
-    # (privacy.check). For benches and tests against one fixture app.
-    pointer_guard_box: str = ""
-    # ws:// to a host that is not this Mac is refused unless this is set.
-    dexter_allow_cleartext: bool = False
+    # legacy pointer option (kept for session compatibility; disabled in Simmy)
+    pointer: str = ""
 
     # voice
     stt: str = "gemini:gemini-3.5-flash-lite"  # Gemini audio transcription; no local speech model download
@@ -220,18 +179,6 @@ class Config:
     live_provider: str = "gemini-live:gemini-3.8-live"
     grounder: str = "gemini:gemini-3.5-flash-lite"  # visual pixel fallback when Windows UIA misses
     live_silence_ms: int = 550  # end-of-speech silence before the live model answers (Google docs: 500-800ms)
-
-    # ChatGPT plan (provider "chatgpt:"): runs the user's own Codex CLI. Off
-    # unless that provider is picked. "" = find a trusted `codex` in the usual
-    # install folders, then absolute PATH folders; else an absolute path. Never
-    # installed or downloaded by Simmy, and never set by ./simmy.toml.
-    codex_bin: str = ""
-    codex_effort: str = "low"  # reasoning effort per planner turn; "" = the model's default
-
-    # Ollama: thinking is off by default so thinking models
-    # answer with command lines fast. [ollama] think = true keeps it on for
-    # every model; think = ["qwen3-vl:8b"] keeps it on for those models only.
-    ollama: dict[str, Any] = field(default_factory=dict)
 
     # storage
     runs_dir: str = "runs"
@@ -267,18 +214,9 @@ class Config:
         return url
 
     def base_url_unchecked(self, vendor: str) -> str:
-        """The configured URL before check_base_url. Only for callers with a
-        stricter check of their own (whisper-local: loopback only, in
-        audio/stt.loopback_url)."""
+        """The configured URL before check_base_url."""
         env = os.environ.get(f"SIMMY_{vendor.upper().replace('-', '_')}_BASE_URL")
         return (env or self.base_urls.get(vendor) or "").rstrip("/")
-
-    def ollama_think(self, model: str) -> bool:
-        """True when config keeps Ollama thinking on for `model`."""
-        think = self.ollama.get("think", False)
-        if isinstance(think, list):
-            return model in think
-        return think is True
 
     def set_key_env(self, vendor: str, env_name: str) -> None:
         from .redact import remember_env
@@ -295,14 +233,7 @@ class Config:
 
 
 def _checked(key: str, current: Any, value: Any) -> Any:
-    """Validate one TOML value against the field it sets.
-
-    tomllib keeps strings, numbers and booleans apart, so without this a
-    quoted number is stored as a str and only crashes where it is used
-    (range(max_turns + 1), deque(maxlen=...), asyncio.timeout(...),
-    risk >= threshold). Ints are allowed for float fields: TOML users write
-    fps = 4, not 4.0.
-    """
+    """Validate one TOML value against the field it sets."""
     if isinstance(current, bool):
         expected, ok = "a boolean", isinstance(value, bool)
     elif isinstance(current, int):
@@ -327,19 +258,6 @@ def _checked(key: str, current: Any, value: Any) -> Any:
     return value
 
 
-def _checked_ollama(value: Any) -> dict[str, Any]:
-    """[ollama] table: think = true | false | ["model", ...]."""
-    if not isinstance(value, dict):
-        raise ValueError(f"config 'ollama' must be a table, got {value!r}")
-    think = value.get("think", False)
-    if not (isinstance(think, bool) or (isinstance(think, list) and all(isinstance(m, str) for m in think))):
-        raise ValueError(f"config 'ollama.think' must be true, false or a list of model names, got {think!r}")
-    unknown = sorted(set(value) - {"think"})
-    if unknown:
-        raise ValueError(f"config 'ollama' has unknown keys: {', '.join(unknown)}")
-    return dict(value)
-
-
 def _apply(cfg: Config, data: dict[str, Any]) -> None:
     names = {f.name for f in fields(cfg)}
     for key, value in data.items():
@@ -349,8 +267,6 @@ def _apply(cfg: Config, data: dict[str, Any]) -> None:
                 cfg.set_key_env(vendor, str(env_name))
         elif key == "base_urls" and isinstance(value, dict):
             cfg.base_urls.update({k: str(v) for k, v in value.items()})
-        elif key == "ollama":
-            cfg.ollama.update(_checked_ollama(value))
         elif key in names:
             setattr(cfg, key, _checked(key, getattr(cfg, key), value))
 
@@ -403,16 +319,13 @@ def load_config(path: str | Path | None = None, overrides: dict[str, Any] | None
         raw = os.environ.get(f"SIMMY_{f.name.upper()}")
         if raw is not None and not isinstance(getattr(cfg, f.name), dict):
             setattr(cfg, f.name, _coerce(getattr(cfg, f.name), raw))
-    for env, name in SIMMY_ENVS.items():
-        if os.environ.get(env):
-            setattr(cfg, name, _coerce(getattr(cfg, name), os.environ[env]))
     if overrides:
         _apply(cfg, {k: v for k, v in overrides.items() if v is not None})
     return cfg
 
 
 def split_spec(spec: str) -> tuple[str, str]:
-    """ "openrouter:google/gemini-2.5-flash" -> ("openrouter", "google/gemini-2.5-flash")."""
+    """ "gemini:gemini-3.5-flash-lite" -> ("gemini", "gemini-3.5-flash-lite")."""
     vendor, sep, rest = spec.partition(":")
     if not sep:
         return vendor.strip().lower(), ""

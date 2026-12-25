@@ -4,10 +4,8 @@ import asyncio
 import json
 import sys
 from contextlib import asynccontextmanager
-from io import BytesIO
 
 import pytest
-from PIL import Image
 from mcp.shared.memory import create_connected_server_and_client_session
 
 from ws_test_server import socket_dir, ws_connection
@@ -20,15 +18,14 @@ from simmy.server import Hub
 from simmy.server.session import HEADER, Session
 from simmy.server.dispatch import WireGate, stale
 from simmy.commands import parse_line
+from simmy.win_wic import RawImage, decode_image
 
 # Use a shortcut that triggers the real platform's confirmation rule.
 DELETE = "press shift+delete" if sys.platform == "win32" else "press cmd+delete"
 
 
 def frame(seq=17, color="white"):
-    buf = BytesIO()
-    Image.new("RGB", (128, 96), color).save(buf, "JPEG")
-    return HEADER.pack(1, 0.5, seq) + buf.getvalue()
+    return HEADER.pack(1, 0.5, seq) + RawImage.new("RGB", (128, 96), color).to_jpeg()
 
 
 async def send(ws, kind, **data):
@@ -393,7 +390,7 @@ def test_local_observe_uses_capture_settings(monkeypatch):
     from simmy.capture.gate import downscale
     from simmy.types import DisplayGeometry
 
-    screen = Image.new("RGB", (128, 96), "white")
+    screen = RawImage.new("RGB", (128, 96), "white")
     display = DisplayGeometry(1, 0, 0, 128, 96, 1)
 
     class Backend:
@@ -422,7 +419,7 @@ def test_local_observe_uses_capture_settings(monkeypatch):
         async with create_connected_server_and_client_session(build(session)) as client:
             result = await client.call_tool("simmy_observe", {})
         assert not result.isError
-        with Image.open(BytesIO(b64decode(result.content[1].data))) as image:
+        with decode_image(b64decode(result.content[1].data)) as image:
             assert image.size == (64, 48)
         assert session.capture.fps == cfg.fps
         assert session.capture.jpeg_quality == cfg.jpeg_quality
@@ -597,18 +594,13 @@ def test_port_probes_do_not_log_handshake_tracebacks(monkeypatch):
 @pytest.mark.parametrize(
     "stt, label",
     [
-        ("openai:gpt-4o-mini-transcribe", "OpenAI"),
-        ("groq:whisper-large-v3-turbo", "Groq"),
         ("gemini:gemini-3.5-flash-lite", "Gemini"),
-        ("deepseek:asr", "DeepSeek"),
     ],
 )
 def test_missing_speech_key_names_the_configured_vendor(monkeypatch, stt, label):
     async def run():
         async with client() as (ws, s):
             s.cfg.stt = stt
-            if not stt.startswith("gemini:"):
-                s.cfg.gemini_only = False
             monkeypatch.setattr(Config, "api_key", lambda self, vendor: None)
             # Not silence: the brain never transcribes a silent recording.
             await ws.send(HEADER.pack(2, 0, 1) + b"\x00\x10\x00\xf0" * 40)

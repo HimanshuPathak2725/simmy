@@ -1,8 +1,6 @@
 import asyncio
 import sys
 
-from PIL import Image
-
 from simmy.capture.gate import ChangeGate, downscale, encode_jpeg, fit_size
 from simmy.capture.ring import FrameRing
 from simmy.commands import parse_line
@@ -11,6 +9,7 @@ from simmy.safety.gate import SafetyGate
 from simmy.safety.killswitch import KillSwitch
 from simmy.tasks import TaskStore
 from simmy.types import Frame
+from simmy.win_wic import RawImage
 
 
 def run(coro):
@@ -181,15 +180,15 @@ def test_run_logs_are_owner_only(tmp_path):
 def test_fit_and_downscale():
     assert fit_size(3024, 1964, 1280) == (1280, 831)
     assert fit_size(800, 600, 1280) == (800, 600)
-    img = downscale(Image.new("RGB", (2560, 1600)), 1280)
+    img = downscale(RawImage.new("RGB", (2560, 1600)), 1280)
     assert img.size == (1280, 800)
     assert encode_jpeg(img)[:2] == b"\xff\xd8"
 
 
 def test_change_gate():
     g = ChangeGate(threshold=2.0, heartbeat_s=1.0)
-    black = Image.new("RGB", (200, 100), "black")
-    white = Image.new("RGB", (200, 100), "white")
+    black = RawImage.new("RGB", (200, 100), "black")
+    white = RawImage.new("RGB", (200, 100), "white")
     assert g.check(black, 0.0)[:2] == (True, True)
     assert g.check(black, 0.2) == (False, False, 0.0)
     keep, changed, score = g.check(white, 0.4)

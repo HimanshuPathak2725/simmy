@@ -3,13 +3,12 @@
 import asyncio
 import json
 from contextlib import asynccontextmanager
-from io import BytesIO
-
-from PIL import Image
 
 import pytest
 
 from ws_test_server import socket_dir, ws_connection
+
+from simmy.win_wic import RawImage
 
 from simmy.cli import (
     app_selection,
@@ -225,9 +224,7 @@ def test_demo_script_is_valid_and_harmless():
 
 
 def _frame(seq=1):
-    buf = BytesIO()
-    Image.new("RGB", (1280, 800), "white").save(buf, "JPEG")
-    return HEADER.pack(1, 0.5, seq) + buf.getvalue()
+    return HEADER.pack(1, 0.5, seq) + RawImage.new("RGB", (1280, 800), "white").to_jpeg()
 
 
 async def _send(ws, kind, **data):

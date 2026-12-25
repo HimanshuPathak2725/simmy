@@ -4,11 +4,9 @@ import array
 import asyncio
 import json
 import math
-from io import BytesIO
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
 import pytest
-from PIL import Image
 
 from simmy.config import Config
 from simmy.elements import ElementStore
@@ -17,10 +15,9 @@ from simmy.live.agent import LiveAgent, act_failed, voiced
 from simmy.live.base import LiveEvent, Usage, resample_pcm16
 from simmy.live.fake import FakeLiveBackend
 from simmy.live.gemini import GeminiLiveBackend, usage_from
-from simmy.live.openai import OpenAIRealtimeBackend
-from simmy.live.openai import usage_from as oa_usage
 from simmy.server.session import Session
 from simmy.types import Frame
+from simmy.win_wic import RawImage
 
 FIXTURE = [
     dict(role="AXStaticText", value="Fixture", x=907, y=526, w=54, h=20),
@@ -45,9 +42,7 @@ def silence(seconds, rate=24000):
 
 
 def jpeg(w=1280, h=831):
-    b = BytesIO()
-    Image.new("RGB", (w, h), "black").save(b, "JPEG")
-    return b.getvalue()
+    return RawImage.new("RGB", (w, h), "black").to_jpeg()
 
 
 def test_match_ax_targets_and_ordinals():
@@ -80,10 +75,6 @@ def test_usage_cost():
     )
     assert (u.in_audio, u.in_image, u.in_text, u.out_text) == (1000, 2000, 500, 50)
     assert abs(u.cost("gemini-4-live") - (1000 * 3 + 2000 * 1 + 500 * 0.75 + 50 * 4.5) / 1e6) < 1e-12
-    o = oa_usage(
-        {"input_token_details": {"audio_tokens": 10, "image_tokens": 5}, "output_token_details": {"text_tokens": 3}}
-    )
-    assert (o.in_audio, o.in_image, o.out_text) == (10, 5, 3)
     assert Usage().cost("unknown-model") == 0.0
 
 
@@ -124,125 +115,6 @@ def test_gemini_events_parsing():
     assert ("interrupted", "") in kinds
     assert ("transcript_out", "Done.") in kinds and ("turn_complete", "") in kinds
     assert kinds[-1][0] == "closed"
-
-
-def test_openai_session_update_has_tools_and_vad():
-    b = OpenAIRealtimeBackend(api_key="k")
-    from simmy.live import TOOLS
-
-    s = b.session_update("sys", TOOLS)["session"]
-    assert {t["name"] for t in s["tools"]} == {
-        "click_element",
-        "drag_and_drop",
-        "draw_on_canvas",
-        "type_text",
-        "press_keys",
-        "scroll_screen",
-        "open_app",
-        "close_app",
-        "list_open_windows",
-        "focus_window",
-        "arrange_window",
-        "open_url",
-        "web_search",
-        "deep_reason",
-        "web_research",
-        "remember_fact",
-        "forget_fact",
-        "clipboard_read",
-        "clipboard_write",
-        "search_files",
-        "read_text_file",
-        "system_info",
-        "media_control",
-        "read_screen_elements",
-        "wait_for_screen",
-        "annotate_screen",
-        "act",
-        "find",
-        "check",
-        "say",
-        "task",
-        "draw",
-    }
-    assert s["audio"]["input"]["turn_detection"]["interrupt_response"] is True
-    assert b.prefers_crops and b.max_fps <= 1
-
-
-@pytest.mark.parametrize(("limit", "expected"), [(1, "FFFFF"), (2, "FCFFC"), (3, "FCCFC")])
-def test_openai_crops_keep_a_full_screen_in_context(limit, expected):
-    from simmy.live.agent import LiveAgent
-
-    # F = full screen, C = crop. Two small changes, a new screen, then a small change.
-    screen = Image.new("RGB", (320, 160))
-    frames = []
-    boxes = [None, (16, 16, 48, 48), (256, 96, 288, 128), (0, 0, 320, 160), (80, 64, 112, 96)]
-    for seq, box in enumerate(boxes, 1):
-        if box:
-            screen.paste("black" if seq == 5 else "white", box)
-        buf = BytesIO()
-        screen.save(buf, "JPEG")
-        frames.append(Frame(buf.getvalue(), *screen.size, t=float(seq), seq=seq))
-
-    async def run():
-        session = Mock()
-        session.ring.wait_for = AsyncMock(side_effect=frames)
-        session.ring.newest.side_effect = frames
-        backend = OpenAIRealtimeBackend(api_key="k")
-        backend.keep_images = limit
-        backend._ws = AsyncMock()
-        agent = LiveAgent(session, backend, None, None)
-        agent.frame_gap = lambda: 0
-        with pytest.raises(StopAsyncIteration):
-            await agent._frames()
-        return [json.loads(call.args[0]) for call in backend._ws.send.await_args_list]
-
-    # Replay the wire messages. Even between deletes a crop needs its full screen.
-    retained = {}
-    sent = ""
-    for message in asyncio.run(run()):
-        if message["type"] == "conversation.item.delete":
-            del retained[message["item_id"]]
-        else:
-            assert len(retained) <= limit
-            item = message["item"]
-            content = item["content"]
-            kind = "C" if content[0]["type"] == "input_text" else "F"
-            if kind == "F":
-                assert content[-1]["image_url"] == frames[len(sent)].data_url()
-            retained[item["id"]] = kind
-            sent += kind
-        assert next(iter(retained.values())) == "F"
-    assert sent == expected
-    assert len(retained) <= limit
-
-
-def test_openai_crops_cannot_outlive_their_screen(monkeypatch):
-    cm = AsyncMock()
-    first, second = AsyncMock(), AsyncMock()
-    cm.__aenter__.side_effect = [first, second]
-    monkeypatch.setattr("simmy.live.openai.connect", Mock(return_value=cm))
-
-    async def run():
-        backend = OpenAIRealtimeBackend(api_key="k")
-        full = Frame(jpeg(320, 160), 320, 160, 0)
-        crop = Frame(jpeg(16, 16), 16, 16, 1, meta={"crop": [8, 8, 16, 16]})
-        await backend.connect("sys", [])
-        assert await backend.send_frame(full)
-        assert await backend.send_frame(crop, "update")
-        assert not await backend.send_frame(crop, "update")
-        await backend.close()
-        await backend.connect("sys", [])
-        assert not await backend.send_frame(crop, "update")
-        assert await backend.send_frame(full)
-        await backend.close()
-
-    asyncio.run(run())
-    # No deletes referencing image IDs from the old connection.
-    assert [json.loads(c.args[0])["type"] for c in second.send.await_args_list] == [
-        "session.update",
-        "conversation.item.create",
-    ]
 
 
 def local_session():
@@ -712,36 +584,9 @@ def test_make_backend_specs():
     try:
         make_backend("nope:x", cfg)
     except ValueError as exc:
-        assert "unknown live provider" in str(exc)
+        assert "Gemini" in str(exc) or "unknown live provider" in str(exc)
     else:
         raise AssertionError
-
-
-def test_realtime_backends_map_http_to_ws_and_skip_ssl(monkeypatch):
-    from simmy.live.qwen import QwenOmniBackend
-
-    calls = []
-    cm = AsyncMock()
-    cm.__aenter__.return_value = AsyncMock()
-
-    def fake_connect(url, **kwargs):
-        calls.append((url, kwargs.get("ssl")))
-        return cm
-
-    monkeypatch.setattr("simmy.live.openai.connect", fake_connect)
-
-    async def run():
-        oa_http = OpenAIRealtimeBackend(api_key="k", base_url="http://127.0.0.1:8080/v1")
-        oa_https = OpenAIRealtimeBackend(api_key="k", base_url="https://api.openai.com/v1")
-        qw_http = QwenOmniBackend(model="qwen-omni?v=1", api_key="k", base_url="http://127.0.0.1:8081/api-ws/v1")
-        await oa_http.connect("sys", [])
-        await oa_https.connect("sys", [])
-        await qw_http.connect("sys", [])
-
-    asyncio.run(run())
-    assert calls[0][0] == "ws://127.0.0.1:8080/v1/realtime?model=gpt-realtime-2.1" and calls[0][1] is None
-    assert calls[1][0] == "wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1" and calls[1][1] is not None
-    assert calls[2][0] == "ws://127.0.0.1:8081/api-ws/v1/realtime?model=qwen-omni%3Fv%3D1" and calls[2][1] is None
 
 
 def test_gemini_events_respects_interaction_status_and_tool_cancel():
