@@ -745,8 +745,8 @@ def test_win_native_capture_and_overlay_use_win_wic_contract(monkeypatch: pytest
             return FakeShot()
 
     monkeypatch.setattr("simmy.win_native.IS_WIN", False)
+    monkeypatch.setattr("simmy.win_capture.IS_WIN", False)
     cap = WinScreenCapture()
-    cap._capturer = None
     cap._tls.sct = FakeSct()
     jpeg, out_w, out_h, rect = cap.grab(max_width=1280, quality=80)
     assert jpeg.startswith(b"\xff\xd8")

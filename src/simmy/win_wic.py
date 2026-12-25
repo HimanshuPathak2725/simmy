@@ -3177,8 +3177,31 @@ def encode_jpeg(img: RawImage, quality: int = 75, *, subsampling: str = "4:4:4")
     return _py_encode_jpeg(img, quality=quality, subsampling=subsampling)
 
 
+def _check_jpeg_scan_not_truncated(data: bytes, width: int, height: int) -> None:
+    """Reject blatantly truncated large JPEGs before WIC allocates a giant buffer."""
+    blocks = ((width + 7) // 8) * ((height + 7) // 8)
+    if blocks < 1024:
+        return
+    sos_idx = data.find(b"\xff\xda")
+    if sos_idx < 0 or sos_idx + 4 > len(data):
+        raise ValueError("truncated JPEG scan data")
+    sos_len = (data[sos_idx + 2] << 8) | data[sos_idx + 3]
+    scan_start = sos_idx + 2 + sos_len
+    if scan_start >= len(data):
+        raise ValueError("truncated JPEG scan data")
+    # Locate first unstuffed EOI (FF D9) after scan_start to bound effective scan payload.
+    eoi_idx = data.find(b"\xff\xd9", scan_start)
+    scan_end = eoi_idx if eoi_idx >= scan_start else len(data)
+    scan_len = scan_end - scan_start
+    # Each 8x8 block consumes at least 2 bits (DC + EOB), so minimum bytes >= blocks // 4.
+    min_bytes = max(16, blocks // 8)
+    if scan_len < min_bytes:
+        raise ValueError(f"truncated JPEG scan data: {scan_len}B for {width}x{height}")
+
+
 def decode_jpeg(data: bytes, *, max_pixels: int = DEFAULT_MAX_PIXELS) -> RawImage:
-    probe_jpeg(data, max_pixels=max_pixels)
+    w, h = probe_jpeg(data, max_pixels=max_pixels)
+    _check_jpeg_scan_not_truncated(data, w, h)
     if IS_WIN:
         res = _wic_decode_impl(data, max_pixels=max_pixels)
         if res is not None:

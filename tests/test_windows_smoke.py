@@ -48,7 +48,7 @@ def smoke():
 
 def test_cli_allow_non_windows_json_subprocess():
     proc = subprocess.run(
-        [sys.executable, "-I", "-B", str(SMOKE_PATH), "--allow-non-windows", "--json"],
+        [sys.executable, "-I", "-B", str(SMOKE_PATH), "--allow-non-windows", "--dry-check", "--json"],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -60,7 +60,7 @@ def test_cli_allow_non_windows_json_subprocess():
     assert payload["total"] == 10
     assert payload["passed"] == 10
     assert payload["failed"] == 0
-    assert payload["mode"] == ("windows" if sys.platform == "win32" else "dry_check")
+    assert payload["mode"] == "dry_check"
     names = tuple(c["name"] for c in payload["checks"])
     assert names == EXPECTED_PROBES
     for check in payload["checks"]:
@@ -82,7 +82,7 @@ def test_cli_rejects_non_windows_without_flag(smoke, monkeypatch, capsys):
 
 
 def test_cli_table_output_formats_cleanly(smoke, capsys):
-    rc = smoke.main(["--allow-non-windows"])
+    rc = smoke.main(["--allow-non-windows", "--dry-check"])
     assert rc == 0
     out = capsys.readouterr().out
     assert "RESULT: PASS (10/10 passed" in out

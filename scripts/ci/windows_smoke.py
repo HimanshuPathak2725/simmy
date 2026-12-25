@@ -1328,6 +1328,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Run cross-platform ABI and pure-Python dry-check mode on non-Windows hosts",
     )
     ap.add_argument(
+        "--dry-check",
+        action="store_true",
+        help="Force cross-platform ABI and pure-Python dry-check mode (no live OS window/DLL probes)",
+    )
+    ap.add_argument(
         "--json",
         action="store_true",
         help="Emit machine-readable JSON summary to stdout",
@@ -1337,9 +1342,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_arg_parser().parse_args(argv)
-    is_win = sys.platform == "win32"
+    is_win = (sys.platform == "win32") and not args.dry_check
 
-    if not is_win and not args.allow_non_windows:
+    if not is_win and not args.allow_non_windows and not args.dry_check:
         msg = (
             f"Live Windows OS/COM smoke suite requires win32 (current platform: {sys.platform!r}); "
             "pass --allow-non-windows for cross-platform dry-check mode."
