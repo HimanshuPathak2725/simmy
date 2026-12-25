@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "simmy"
-version = "0.2.0"
+version = "0.3.0"
 description = "Simmy - open-source, strictly INR 0, real-time Windows 11 desktop AI assistant powered by Google Gemini Live"
 readme = "README.md"
 license = { text = "MIT" }
