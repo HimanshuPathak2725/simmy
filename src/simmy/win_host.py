@@ -4244,6 +4244,12 @@ class SimmyHost:
         countdown_s = float(data.get("countdown_s") or 60.0)
         countdown_s = max(1.0, min(120.0, countdown_s))
 
+        # Remember the active external target window BEFORE surfacing the approval dialog
+        # so focus returns to the browser/app cleanly after the user approves.
+        target_hwnd = self._get_target_foreground_hwnd()
+        if target_hwnd and target_hwnd != self.ui_hwnd:
+            self.prev_foreground_hwnd = target_hwnd
+
         # Capture pre-approval fingerprint BEFORE surfacing the confirm dialog.
         maybe_before = self._capture_approval_fingerprint()
         before_fp = await maybe_before if inspect.isawaitable(maybe_before) else maybe_before
@@ -4281,6 +4287,11 @@ class SimmyHost:
                 approved = False
                 log.info("Approval stability drift (%s): %s", cid, drift_reason)
                 await self.emit_log("Cancelled: target window or screen changed while waiting for approval.")
+            elif target_hwnd and target_hwnd != self.ui_hwnd and self.native is not None:
+                if hasattr(self.native, "restore_foreground"):
+                    with contextlib.suppress(Exception):
+                        self.native.restore_foreground(target_hwnd)
+                        await asyncio.sleep(0.06)
 
         if self.brain_ws is not None:
             await self._send_brain("confirm.reply", confirm_id=cid, approved=bool(approved))

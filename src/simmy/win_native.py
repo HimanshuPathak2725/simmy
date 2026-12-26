@@ -83,6 +83,8 @@ KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_UNICODE = 0x0004
 
 WHEEL_DELTA = 120
+SCROLL_PX_PER_NOTCH = 120.0
+MAX_WHEEL_DELTA = 30_000
 
 SM_CXSCREEN = 0
 SM_CYSCREEN = 1
@@ -479,6 +481,12 @@ class _Win32API:
         u.GetForegroundWindow.restype = wintypes.HWND
         u.SetForegroundWindow.argtypes = [wintypes.HWND]
         u.SetForegroundWindow.restype = wintypes.BOOL
+        u.BringWindowToTop.argtypes = [wintypes.HWND]
+        u.BringWindowToTop.restype = wintypes.BOOL
+        u.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+        u.AttachThreadInput.restype = wintypes.BOOL
+        u.IsWindow.argtypes = [wintypes.HWND]
+        u.IsWindow.restype = wintypes.BOOL
         u.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
         u.ShowWindow.restype = wintypes.BOOL
         u.SetWindowPos.argtypes = [
@@ -1170,6 +1178,30 @@ def normalize_absolute(
     return _axis(x, vleft, vwidth), _axis(y, vtop, vheight)
 
 
+def scroll_pixels_to_wheel_delta(px: int | float, *, vertical: bool = True) -> int:
+    """Convert Simmy screenshot-pixel scroll delta to signed Win32 wheel data.
+
+    Simmy convention:
+      - vertical (`dy`): positive = scroll DOWN, negative = scroll UP
+      - horizontal (`dx`): positive = scroll RIGHT, negative = scroll LEFT
+    Win32 SendInput convention:
+      - `MOUSEEVENTF_WHEEL`: negative = DOWN, positive = UP
+      - `MOUSEEVENTF_HWHEEL`: positive = RIGHT, negative = LEFT
+
+    One standard Windows wheel detent (`WHEEL_DELTA = 120`) scrolls ~120 px (3 lines).
+    Values are quantized to detents (minimum 1 detent for non-zero deltas so Win32 apps
+    such as File Explorer always scroll) and clamped strictly inside signed 16-bit range.
+    """
+    val = float(px)
+    if val == 0.0 or not math.isfinite(val):
+        return 0
+    notches = max(1, round(abs(val) / SCROLL_PX_PER_NOTCH))
+    mag = min(MAX_WHEEL_DELTA, notches * WHEEL_DELTA)
+    if vertical:
+        return -mag if val > 0 else mag
+    return mag if val > 0 else -mag
+
+
 def validate_http_url(raw: str) -> str:
     """Strictly validate an `http://` or `https://` URL with host and no whitespace/control chars."""
     url = (raw or "").strip()
@@ -1318,13 +1350,13 @@ _register_app(
     ),
 )
 _register_app(
-    ("file explorer", "explorer", "windows explorer"),
+    ("file explorer", "explorer", "windows explorer", "file manager", "files", "this pc", "my computer"),
     AppSpec(
         exes=("explorer.exe",),
         shortcuts=("file explorer",),
         process_stems=("explorer",),
-        title_hints=(),
-        prefer_focus_existing=False,
+        title_hints=("file explorer",),
+        prefer_focus_existing=True,
     ),
 )
 _register_app(
@@ -1774,15 +1806,56 @@ def _select_window_for_target(
     return None
 
 
-def _focus_hwnd(hwnd: int) -> None:
+def _focus_hwnd(hwnd: int) -> bool:
+    """Reliably bring `hwnd` to the foreground (even from a background/helper thread)."""
     if not IS_WIN or not hwnd:
-        return
-    u = _api().user32
+        return False
+    api = _api()
+    u = api.user32
+    k = api.kernel32
+    if not u.IsWindow(hwnd):
+        return False
     if u.IsIconic(hwnd):
         u.ShowWindow(hwnd, SW_RESTORE)
     else:
         u.ShowWindow(hwnd, SW_SHOW)
-    u.SetForegroundWindow(hwnd)
+
+    fg = int(u.GetForegroundWindow() or 0)
+    if fg == hwnd:
+        return True
+
+    cur_tid = int(k.GetCurrentThreadId())
+    fg_tid = int(u.GetWindowThreadProcessId(fg, None)) if fg else 0
+    tgt_tid = int(u.GetWindowThreadProcessId(hwnd, None))
+    attached_fg = False
+    attached_tgt = False
+    try:
+        if fg_tid and fg_tid != cur_tid:
+            attached_fg = bool(u.AttachThreadInput(cur_tid, fg_tid, True))
+        if tgt_tid and tgt_tid != cur_tid and tgt_tid != fg_tid:
+            attached_tgt = bool(u.AttachThreadInput(cur_tid, tgt_tid, True))
+        u.BringWindowToTop(hwnd)
+        ok = bool(u.SetForegroundWindow(hwnd))
+        if not ok or int(u.GetForegroundWindow() or 0) != hwnd:
+            # Windows 11 Foreground Lock bypass (standard Win32 pattern): one brief tagged VK_MENU
+            # pulse satisfies the foreground-lock gate so SetForegroundWindow always succeeds.
+            alt_down = INPUT()
+            alt_down.type = INPUT_KEYBOARD
+            alt_down.ki = KEYBDINPUT(0x12, 0, 0, 0, EVENT_TAG)
+            alt_up = INPUT()
+            alt_up.type = INPUT_KEYBOARD
+            alt_up.ki = KEYBDINPUT(0x12, 0, KEYEVENTF_KEYUP, 0, EVENT_TAG)
+            arr = (INPUT * 2)(alt_down, alt_up)
+            u.SendInput(2, arr, ctypes.sizeof(INPUT))
+            u.ShowWindow(hwnd, SW_RESTORE if u.IsIconic(hwnd) else SW_SHOW)
+            u.BringWindowToTop(hwnd)
+            ok = bool(u.SetForegroundWindow(hwnd))
+        return ok or int(u.GetForegroundWindow() or 0) == hwnd
+    finally:
+        if attached_tgt:
+            u.AttachThreadInput(cur_tid, tgt_tid, False)
+        if attached_fg:
+            u.AttachThreadInput(cur_tid, fg_tid, False)
 
 
 def _find_exe_in_system_or_path(exe: str) -> Path | None:
@@ -2060,10 +2133,12 @@ class WinInputDriver:
         self._move_screen(sx, sy)
         time.sleep(max(0.008, 0.012 * factor))
         inputs: list[Any] = []
-        if dy:
-            inputs.append(self._make_mouse(MOUSEEVENTF_WHEEL, data=int(dy) * WHEEL_DELTA))
-        if dx:
-            inputs.append(self._make_mouse(MOUSEEVENTF_HWHEEL, data=-int(dx) * WHEEL_DELTA))
+        v_delta = scroll_pixels_to_wheel_delta(dy, vertical=True)
+        h_delta = scroll_pixels_to_wheel_delta(dx, vertical=False)
+        if v_delta:
+            inputs.append(self._make_mouse(MOUSEEVENTF_WHEEL, data=v_delta))
+        if h_delta:
+            inputs.append(self._make_mouse(MOUSEEVENTF_HWHEEL, data=h_delta))
         if inputs:
             self._send(inputs)
 
@@ -2164,14 +2239,24 @@ class WinInputDriver:
                 self._held_keys.remove(key)
         return [key]
 
-    def _wait_for_app_window(self, spec: AppSpec, before_hwnds: set[int]) -> None:
-        for _ in range(10):
-            time.sleep(0.070)
+    def _wait_for_app_window(self, spec: AppSpec, before_hwnds: set[int]) -> int | None:
+        last_seen: list[int] = []
+        for _ in range(24):
+            time.sleep(0.075)
             now = _select_matching_windows(
                 _collect_window_candidates(), spec, self._exclude_pids, include_minimized=False
             )
-            if (not before_hwnds and now) or any(h not in before_hwnds for h in now):
-                break
+            if now:
+                last_seen = now
+            fresh = [h for h in now if h not in before_hwnds]
+            target = fresh[0] if fresh else (now[0] if (not before_hwnds and now) else None)
+            if target is not None:
+                _focus_hwnd(target)
+                return target
+        if last_seen:
+            _focus_hwnd(last_seen[0])
+            return last_seen[0]
+        return None
 
     def _do_open_app(self, raw_name: str) -> str:
         name = validate_app_name(raw_name)
@@ -3402,7 +3487,7 @@ def foreground_hwnd() -> int:
 def restore_foreground(hwnd: int) -> bool:
     if not IS_WIN or not hwnd:
         return False
-    return bool(_api().user32.SetForegroundWindow(hwnd))
+    return _focus_hwnd(int(hwnd))
 
 
 def is_window_visible(hwnd: int) -> bool:
@@ -5006,6 +5091,7 @@ __all__ = [
     "resize_window",
     "restore_foreground",
     "score_shortcut_match",
+    "scroll_pixels_to_wheel_delta",
     "select_best_shortcut",
     "show_window",
     "style_glass_window",

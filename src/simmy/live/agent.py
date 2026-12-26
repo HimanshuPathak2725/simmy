@@ -1604,14 +1604,29 @@ class LiveAgent:
                 out["app_state"] = "; ".join(ctx["controls"])[:400]
         return out
 
-    async def _run_validated_lines(self, lines: list[str], *, observe: bool = True) -> dict:
+    async def _call_live_act(self, lines: list[str], *, target_label: str = "") -> list[str]:
+        """Forward user task & target label to `session.live_act` so SafetyGate sees logged-in browser context."""
+        ctx_parts: list[str] = []
+        user_text = str(getattr(self, "user_text", "") or "").strip()
+        if user_text:
+            ctx_parts.append(user_text[:220])
+        ax_app = getattr(self.s, "ax_app", None)
+        if isinstance(ax_app, str) and ax_app.strip():
+            ctx_parts.append(f"Active window: {ax_app.strip()[:120]}")
+        task_ctx = " | ".join(ctx_parts) if ctx_parts else None
+        try:
+            return await self.s.live_act(lines, task=task_ctx, target_label=target_label)
+        except TypeError:
+            return await self.s.live_act(lines)
+
+    async def _run_validated_lines(self, lines: list[str], *, observe: bool = True, target_label: str = "") -> dict:
         if blocked := self._guide_mode_block():
             return blocked
         done: list[str] = []
         mode = self._session_mode()
         async with self.act_lock:
             for line in lines:
-                out = await self.s.live_act([line])
+                out = await self._call_live_act([line], target_label=target_label)
                 status = out[-1] if out else "no result"
                 done.append(status)
                 self.last_act_t = self.s.clock.now()
@@ -1655,7 +1670,7 @@ class LiveAgent:
             if el_n is not None:
                 if neg_block := self._check_negation_resolved("click_element", click_args, el_n=el_n):
                     return neg_block
-                return await self._run_validated_lines([f"press #{el_n}"], observe=_observe)
+                return await self._run_validated_lines([f"press #{el_n}"], observe=_observe, target_label=target)
         # Resolve `#N` against the latest element table even outside target_app or for right/double click.
         found: Found | None = None
         if target.startswith("#") and target[1:].isdigit():
@@ -1696,7 +1711,8 @@ class LiveAgent:
             return neg_block
         self._ref(found)
         line = f"double {found.x} {found.y}" if double_click else f"click {found.x} {found.y} {button}"
-        return await self._run_validated_lines([line], observe=_observe)
+        label = found.label or target
+        return await self._run_validated_lines([line], observe=_observe, target_label=label)
 
     async def tool_drag_and_drop(
         self,
@@ -3060,7 +3076,11 @@ class LiveAgent:
                         return {"ok": False, "done": done, "error": status}
                 else:
                     repeated = 1 if signature is not None else 0
-                out = await self.s.live_act([resolved])
+                ref_matches = REF.findall(line)
+                raw_target = " ".join(
+                    (m[0] or m[1] or (self.refs[m[2]].label if m[2] in self.refs else "")) for m in ref_matches
+                ).strip()
+                out = await self._call_live_act([resolved], target_label=raw_target)
                 status = out[-1] if out else "no result"
                 done.append(status)
                 self.last_act_t = self.s.clock.now()

@@ -1040,7 +1040,7 @@ class Session:
         await self.live_stop()
         await self.stop(False)
 
-    async def live_act(self, lines):
+    async def live_act(self, lines, *, task: str | None = None, target_label: str = ""):
         """Live tool `act`: the same path as MCP act (safety gate, modes).
 
         Takes the one acting turn before the first await. Otherwise a typed
@@ -1056,9 +1056,12 @@ class Session:
             if self.live is not None and scripted(self.live.backend.name) and not self.scripted_ok(self.mode):
                 return ["denied: " + DryRunOnly.MESSAGE]
             await self.fresh()
+            b = self.brain()
+            self._active_raw_brain = b
             try:
-                return await self.brain().raw(lines)
+                return await b.raw(lines, task=task, target_label=target_label)
             finally:
+                self._active_raw_brain = None
                 await self.label("Listening")
         finally:
             self.acting = False

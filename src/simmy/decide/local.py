@@ -18,7 +18,7 @@ from .base import Answer, Question
 RISKY = re.compile(
     r"\b(send|sent|submit|reply|forward|publish|post|tweet|delete|remove|erase|trash|empty\s+trash|"
     r"permanently|uninstall|format|rm\s+-rf|drop\s+table|buy|purchase|pay|payment|checkout|"
-    r"place\s+order|order\s+now|transfer|wire|password|passcode|credentials?)\b",
+    r"place\s+order|order\s+now|transfer|wire|password|passcode|credentials?|sign\s+out|log\s+out|logout|revoke)\b",
     re.I,
 )
 MILD = re.compile(r"\b(save|download|install|accept|allow|share|invite|reply|forward|close|quit)\b", re.I)

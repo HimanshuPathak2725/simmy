@@ -244,6 +244,10 @@ _IGNORED_WINDOW_CLASSES = frozenset(
         "Shell_SecondaryTrayWnd",
         "NotifyIconOverflowWindow",
         "TopLevelWindowForOverflowXamlIsland",
+        "SimmyGlassHostWindow",
+        "SimmyWebView2Host",
+        "SimmyTrayHostWindow",
+        "SimmyDesktopOverlayWindow",
     }
 )
 
@@ -252,6 +256,9 @@ _IGNORED_WINDOW_TITLES = frozenset(
         "program manager",
         "windows input experience",
         "microsoft text input application",
+        "simmy",
+        "simmy overlay",
+        "simmytray",
     }
 )
 

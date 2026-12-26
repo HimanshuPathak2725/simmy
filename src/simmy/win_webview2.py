@@ -440,6 +440,14 @@ IID_ICompositionGeometry = GUID.from_string("{e985217c-6a17-4207-abd8-5fd3dd612a
 IID_ICompositionGeometricClip = GUID.from_string("{c840b581-81c9-4444-a2c1-ccaece3a50e5}")
 IID_ICompositionClip = GUID.from_string("{1ccd2a52-cfc7-4ace-9983-146bb8eb6a3c}")
 IID_ICompositionBrush = GUID.from_string("{ab0d7608-30c0-40e9-b568-b60a6bd1fb46}")
+IID_ICompositionEffectBrush = GUID.from_string("{bf7f795e-83cc-44bf-a447-3e3c071789ec}")
+IID_IInspectable = GUID.from_string("{af86e2e0-b12d-4c6a-9c5a-d7aa65101e90}")
+IID_IGraphicsEffect = GUID.from_string("{cb51c0ce-8fe6-4636-b202-861faa07d8f3}")
+IID_IGraphicsEffectSource = GUID.from_string("{2d8f9ddc-4339-4eb9-9216-f9deb75658a2}")
+IID_IGraphicsEffectD2D1Interop = GUID.from_string("{2fc57384-a068-44d7-a331-30982fcf7177}")
+CLSID_D2D1GaussianBlur = GUID.from_string("{1feb6d69-2fe6-4ac9-8c58-1d7f93e7a6a5}")
+IID_IPropertyValueStatics = GUID.from_string("{629bdbc8-d932-4ff4-96b9-8d96c5c1e858}")
+IID_ICompositionEffectSourceParameterFactory = GUID.from_string("{b3d9f276-aba3-4724-acf3-d0397464db1c}")
 
 # DirectComposition fallback GUID (dcomp.h)
 IID_IDCompositionDevice = GUID.from_string("{c37ea93a-e7aa-450d-b16f-9746cb0407f3}")
@@ -512,6 +520,7 @@ VTABLE_SETTINGS_PUT_IS_ZOOM_CONTROL_ENABLED = 18
 
 # WinRT Windows.UI.Composition 0-based vtable slots (IInspectable = 0..5)
 VTABLE_COMPOSITOR_CREATE_CONTAINER_VISUAL = 9
+VTABLE_COMPOSITOR_CREATE_EFFECT_FACTORY = 11
 VTABLE_COMPOSITOR_CREATE_SPRITE_VISUAL = 22
 VTABLE_COMPOSITOR3_CREATE_HOST_BACKDROP_BRUSH = 6
 VTABLE_COMPOSITOR5_CREATE_ROUNDED_RECT_GEOMETRY = 20
@@ -519,6 +528,11 @@ VTABLE_COMPOSITOR6_CREATE_GEOMETRIC_CLIP = 6
 VTABLE_COMPOSITOR6_CREATE_GEOMETRIC_CLIP_WITH_GEOMETRY = 7
 VTABLE_COMPOSITOR_DESKTOP_INTEROP_CREATE_TARGET = 3
 VTABLE_COMPOSITION_TARGET_PUT_ROOT = 7
+VTABLE_EFFECT_FACTORY_CREATE_BRUSH = 6
+VTABLE_EFFECT_BRUSH_SET_SOURCE_PARAMETER = 7
+VTABLE_PROPERTY_VALUE_CREATE_UINT32 = 11
+VTABLE_PROPERTY_VALUE_CREATE_SINGLE = 14
+VTABLE_EFFECT_SRC_PARAM_FACTORY_CREATE = 6
 VTABLE_CONTAINER_VISUAL_GET_CHILDREN = 6
 VTABLE_VISUAL_COLLECTION_INSERT_AT_BOTTOM = 8
 VTABLE_VISUAL_COLLECTION_INSERT_AT_TOP = 9
@@ -1373,6 +1387,7 @@ class Win11BackdropCompositor:
         self.height = max(1, int(height))
         self.corner_radius = max(0.0, float(corner_radius))
         self.host_backdrop_active = False
+        self.gaussian_blur_active = False
 
         # COM pointers owned by this compositor (released on STA thread in close())
         self._dqc_ptr = 0
@@ -1381,6 +1396,9 @@ class Win11BackdropCompositor:
         self._root_visual_ptr = 0
         self._backdrop_visual_ptr = 0
         self._backdrop_brush_ptr = 0
+        self._blur_effect_factory_ptr = 0
+        self._blur_effect_brush_ptr = 0
+        self._blur_keepalive: list[Any] = []
         self._pill_geometry_ptr = 0
         self._pill_clip_ptr = 0
         self._webview_visual_ptr = 0
@@ -1422,6 +1440,363 @@ class Win11BackdropCompositor:
             )
         except Exception as exc:
             log.debug("DwmSetWindowAttribute(HOSTBACKDROPBRUSH) skipped: %s", exc)
+        # Unlock Win32 HostBackdrop sampling for WS_EX_NOREDIRECTIONBITMAP windows on Windows 11.
+        try:
+            user32 = _win_dll("user32", use_last_error=True)
+            set_wca = getattr(user32, "SetWindowCompositionAttribute", None)
+            if set_wca is not None:
+
+                class _AccentPolicy(ctypes.Structure):
+                    _fields_ = [
+                        ("AccentState", INT),
+                        ("AccentFlags", DWORD),
+                        ("GradientColor", DWORD),
+                        ("AnimationId", INT),
+                    ]
+
+                class _WcaData(ctypes.Structure):
+                    _fields_ = [
+                        ("Attribute", INT),
+                        ("Data", ctypes.c_void_p),
+                        ("SizeOfData", ctypes.c_size_t),
+                    ]
+
+                set_wca.argtypes = [HWND, ctypes.POINTER(_WcaData)]
+                set_wca.restype = BOOL
+                accent = _AccentPolicy(5, 0, 0, 0)  # ACCENT_ENABLE_HOSTBACKDROP = 5
+                wca = _WcaData(19, ctypes.addressof(accent), ctypes.sizeof(accent))  # WCA_ACCENT_POLICY = 19
+                set_wca(self.hwnd, ctypes.byref(wca))
+        except Exception as exc:
+            log.debug("SetWindowCompositionAttribute(ACCENT_ENABLE_HOSTBACKDROP) skipped: %s", exc)
+
+    def _try_wrap_gaussian_blur_brush(
+        self,
+        combase: Any,
+        comp_ptr: int,
+        host_backdrop_brush_ptr: int,
+        *,
+        blur_sigma: float = 24.0,
+    ) -> int:
+        """Wrap ``CreateHostBackdropBrush()`` in a GPU ``D2D1GaussianBlur`` CompositionEffectBrush.
+
+        Returns an owned ``ICompositionBrush`` pointer on success, or ``0`` to fall back to the
+        unblurred ``HostBackdropBrush`` (for example under mock COM in unit tests or older drivers).
+        """
+        try:
+            ro_get_fac = getattr(combase, "RoGetActivationFactory", None)
+            if ro_get_fac is None:
+                return 0
+            with contextlib.suppress(TypeError, AttributeError):
+                ro_get_fac.argtypes = [HSTRING, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p)]
+                ro_get_fac.restype = HRESULT
+
+            def _make_hstr(text: str) -> HSTRING:
+                hs = HSTRING(0)
+                if int(combase.WindowsCreateString(text, len(text), ctypes.byref(hs))) != S_OK or not hs.value:
+                    raise OSError(f"WindowsCreateString failed for {text!r}")
+                self._blur_keepalive.append(hs)
+                return hs
+
+            pv_stat = ctypes.c_void_p(0)
+            if (
+                int(
+                    ro_get_fac(
+                        _make_hstr("Windows.Foundation.PropertyValue"),
+                        ctypes.byref(IID_IPropertyValueStatics),
+                        ctypes.byref(pv_stat),
+                    )
+                )
+                != S_OK
+                or not pv_stat.value
+            ):
+                return 0
+            pv_ptr = int(pv_stat.value)
+
+            def _pv_single(val: float) -> int:
+                out = ctypes.c_void_p(0)
+                hr = int(
+                    _com_call(
+                        pv_ptr,
+                        VTABLE_PROPERTY_VALUE_CREATE_SINGLE,
+                        HRESULT,
+                        (ctypes.c_float, ctypes.POINTER(ctypes.c_void_p)),
+                        float(val),
+                        ctypes.byref(out),
+                    )
+                )
+                if hr != S_OK or not out.value:
+                    raise OSError(f"CreateSingle failed: {hr:#x}")
+                return int(out.value)
+
+            def _pv_uint32(val: int) -> int:
+                out = ctypes.c_void_p(0)
+                hr = int(
+                    _com_call(
+                        pv_ptr,
+                        VTABLE_PROPERTY_VALUE_CREATE_UINT32,
+                        HRESULT,
+                        (UINT32, ctypes.POINTER(ctypes.c_void_p)),
+                        int(val),
+                        ctypes.byref(out),
+                    )
+                )
+                if hr != S_OK or not out.value:
+                    raise OSError(f"CreateUInt32 failed: {hr:#x}")
+                return int(out.value)
+
+            esp_fac = ctypes.c_void_p(0)
+            if (
+                int(
+                    ro_get_fac(
+                        _make_hstr("Windows.UI.Composition.CompositionEffectSourceParameter"),
+                        ctypes.byref(IID_ICompositionEffectSourceParameterFactory),
+                        ctypes.byref(esp_fac),
+                    )
+                )
+                != S_OK
+                or not esp_fac.value
+            ):
+                _com_release(pv_ptr)
+                return 0
+            esp_fac_ptr = int(esp_fac.value)
+            src_param = ctypes.c_void_p(0)
+            hr = int(
+                _com_call(
+                    esp_fac_ptr,
+                    VTABLE_EFFECT_SRC_PARAM_FACTORY_CREATE,
+                    HRESULT,
+                    (HSTRING, ctypes.POINTER(ctypes.c_void_p)),
+                    _make_hstr("backdrop"),
+                    ctypes.byref(src_param),
+                )
+            )
+            if hr != S_OK or not src_param.value:
+                _com_release(esp_fac_ptr)
+                _com_release(pv_ptr)
+                return 0
+            src_ges = _com_query_interface(int(src_param.value), IID_IGraphicsEffectSource)
+            _com_release(int(src_param.value))
+            _com_release(esp_fac_ptr)
+            if not src_ges:
+                _com_release(pv_ptr)
+                return 0
+
+            # D2D1GaussianBlur properties: 0=StandardDeviation (float), 1=Optimization (Balanced=1), 2=BorderMode (Hard=1)
+            props = [_pv_single(blur_sigma), _pv_uint32(1), _pv_uint32(1)]
+            _com_release(pv_ptr)
+
+            qi_t = _CALLBACK_FACTORY(HRESULT, ctypes.c_void_p, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p))
+            ar_t = _CALLBACK_FACTORY(ULONG, ctypes.c_void_p)
+            rl_t = _CALLBACK_FACTORY(ULONG, ctypes.c_void_p)
+            gi_t = _CALLBACK_FACTORY(HRESULT, ctypes.c_void_p, ctypes.POINTER(ULONG), ctypes.POINTER(ctypes.c_void_p))
+            grcn_t = _CALLBACK_FACTORY(HRESULT, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
+            gtl_t = _CALLBACK_FACTORY(HRESULT, ctypes.c_void_p, ctypes.POINTER(INT))
+            gn_t = _CALLBACK_FACTORY(HRESULT, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
+            pn_t = _CALLBACK_FACTORY(HRESULT, ctypes.c_void_p, ctypes.c_void_p)
+            gei_t = _CALLBACK_FACTORY(HRESULT, ctypes.c_void_p, ctypes.POINTER(GUID))
+            gnpm_t = _CALLBACK_FACTORY(
+                HRESULT, ctypes.c_void_p, ctypes.c_wchar_p, ctypes.POINTER(UINT), ctypes.POINTER(INT)
+            )
+            gpc_t = _CALLBACK_FACTORY(HRESULT, ctypes.c_void_p, ctypes.POINTER(UINT))
+            gp_t = _CALLBACK_FACTORY(HRESULT, ctypes.c_void_p, UINT, ctypes.POINTER(ctypes.c_void_p))
+            gs_t = _CALLBACK_FACTORY(HRESULT, ctypes.c_void_p, UINT, ctypes.POINTER(ctypes.c_void_p))
+            gsc_t = _CALLBACK_FACTORY(HRESULT, ctypes.c_void_p, ctypes.POINTER(UINT))
+
+            class _EffVt(ctypes.Structure):
+                _fields_ = [
+                    ("QueryInterface", qi_t),
+                    ("AddRef", ar_t),
+                    ("Release", rl_t),
+                    ("GetIids", gi_t),
+                    ("GetRuntimeClassName", grcn_t),
+                    ("GetTrustLevel", gtl_t),
+                    ("get_Name", gn_t),
+                    ("put_Name", pn_t),
+                ]
+
+            class _IntVt(ctypes.Structure):
+                _fields_ = [
+                    ("QueryInterface", qi_t),
+                    ("AddRef", ar_t),
+                    ("Release", rl_t),
+                    ("GetEffectId", gei_t),
+                    ("GetNamedPropertyMapping", gnpm_t),
+                    ("GetPropertyCount", gpc_t),
+                    ("GetProperty", gp_t),
+                    ("GetSource", gs_t),
+                    ("GetSourceCount", gsc_t),
+                ]
+
+            class _BlurObj(ctypes.Structure):
+                _fields_ = [
+                    ("lpVtbl", ctypes.POINTER(_EffVt)),
+                    ("lpInteropVtbl", ctypes.POINTER(_IntVt)),
+                ]
+
+            obj = _BlurObj()
+            ref = [1]
+            name_hs = _make_hstr("SimmyAcrylicBlur")
+            cls_hs = _make_hstr("GaussianBlurEffect")
+            base_addr = ctypes.addressof(obj)
+            interop_addr = base_addr + ctypes.sizeof(ctypes.c_void_p)
+            eq_base = {
+                bytes(IID_IUnknown),
+                bytes(IID_IInspectable),
+                bytes(IID_IGraphicsEffect),
+                bytes(IID_IGraphicsEffectSource),
+            }
+            eq_interop = bytes(IID_IGraphicsEffectD2D1Interop)
+
+            def _do_qi(_this: int, riid: Any, ppv: Any) -> int:
+                raw = bytes(riid.contents)
+                if raw in eq_base:
+                    ppv[0] = base_addr
+                    ref[0] += 1
+                    return S_OK
+                if raw == eq_interop:
+                    ppv[0] = interop_addr
+                    ref[0] += 1
+                    return S_OK
+                ppv[0] = 0
+                return E_NOINTERFACE
+
+            def _do_ar(_t: int) -> int:
+                ref[0] += 1
+                return ref[0]
+
+            def _do_rl(_t: int) -> int:
+                ref[0] = max(0, ref[0] - 1)
+                return ref[0]
+
+            def _do_gi(_t: int, c: Any, a: Any) -> int:
+                c[0] = 0
+                a[0] = 0
+                return S_OK
+
+            def _do_grcn(_t: int, o: Any) -> int:
+                o[0] = cls_hs.value
+                return S_OK
+
+            def _do_gtl(_t: int, o: Any) -> int:
+                o[0] = 0
+                return S_OK
+
+            def _do_gn(_t: int, o: Any) -> int:
+                o[0] = name_hs.value
+                return S_OK
+
+            def _do_pn(_t: int, _v: int) -> int:
+                return S_OK
+
+            def _do_gei(_t: int, o: Any) -> int:
+                ctypes.memmove(o, ctypes.byref(CLSID_D2D1GaussianBlur), ctypes.sizeof(GUID))
+                return S_OK
+
+            def _do_gnpm(_t: int, _n: Any, idx: Any, mp: Any) -> int:
+                mp[0] = 1
+                idx[0] = 0
+                return S_OK
+
+            def _do_gpc(_t: int, o: Any) -> int:
+                o[0] = 3
+                return S_OK
+
+            def _do_gp(_t: int, idx: int, o: Any) -> int:
+                if 0 <= idx < 3:
+                    _com_addref(props[idx])
+                    o[0] = props[idx]
+                    return S_OK
+                return E_INVALIDARG
+
+            def _do_gs(_t: int, idx: int, o: Any) -> int:
+                if idx == 0:
+                    _com_addref(src_ges)
+                    o[0] = src_ges
+                    return S_OK
+                return E_INVALIDARG
+
+            def _do_gsc(_t: int, o: Any) -> int:
+                o[0] = 1
+                return S_OK
+
+            cbs = (
+                qi_t(_do_qi),
+                ar_t(_do_ar),
+                rl_t(_do_rl),
+                gi_t(_do_gi),
+                grcn_t(_do_grcn),
+                gtl_t(_do_gtl),
+                gn_t(_do_gn),
+                pn_t(_do_pn),
+                gei_t(_do_gei),
+                gnpm_t(_do_gnpm),
+                gpc_t(_do_gpc),
+                gp_t(_do_gp),
+                gs_t(_do_gs),
+                gsc_t(_do_gsc),
+            )
+            vt1 = _EffVt(cbs[0], cbs[1], cbs[2], cbs[3], cbs[4], cbs[5], cbs[6], cbs[7])
+            vt2 = _IntVt(cbs[0], cbs[1], cbs[2], cbs[8], cbs[9], cbs[10], cbs[11], cbs[12], cbs[13])
+            obj.lpVtbl = ctypes.pointer(vt1)
+            obj.lpInteropVtbl = ctypes.pointer(vt2)
+            self._blur_keepalive.append((obj, vt1, vt2, cbs, props, src_ges))
+
+            eff_fac = ctypes.c_void_p(0)
+            hr = int(
+                _com_call(
+                    comp_ptr,
+                    VTABLE_COMPOSITOR_CREATE_EFFECT_FACTORY,
+                    HRESULT,
+                    (ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)),
+                    ctypes.byref(obj),
+                    ctypes.byref(eff_fac),
+                )
+            )
+            if hr != S_OK or not eff_fac.value:
+                return 0
+            self._blur_effect_factory_ptr = int(eff_fac.value)
+
+            eff_brush = ctypes.c_void_p(0)
+            hr = int(
+                _com_call(
+                    self._blur_effect_factory_ptr,
+                    VTABLE_EFFECT_FACTORY_CREATE_BRUSH,
+                    HRESULT,
+                    (ctypes.POINTER(ctypes.c_void_p),),
+                    ctypes.byref(eff_brush),
+                )
+            )
+            if hr != S_OK or not eff_brush.value:
+                return 0
+            self._blur_effect_brush_ptr = int(eff_brush.value)
+
+            hb_comp_brush = _com_query_interface(host_backdrop_brush_ptr, IID_ICompositionBrush)
+            ieff_brush = _com_query_interface(self._blur_effect_brush_ptr, IID_ICompositionEffectBrush)
+            if not hb_comp_brush or not ieff_brush:
+                _com_release(hb_comp_brush)
+                _com_release(ieff_brush)
+                return 0
+            try:
+                hr = int(
+                    _com_call(
+                        ieff_brush,
+                        VTABLE_EFFECT_BRUSH_SET_SOURCE_PARAMETER,
+                        HRESULT,
+                        (HSTRING, ctypes.c_void_p),
+                        _make_hstr("backdrop"),
+                        hb_comp_brush,
+                    )
+                )
+            finally:
+                _com_release(hb_comp_brush)
+                _com_release(ieff_brush)
+            if hr != S_OK:
+                return 0
+
+            return _com_query_interface(self._blur_effect_brush_ptr, IID_ICompositionBrush) or 0
+        except Exception as exc:
+            log.debug("GaussianBlur Acrylic brush unavailable, using raw HostBackdropBrush: %s", exc)
+            return 0
 
     def _init_win11_host_backdrop(self) -> int:
         self._apply_dwm_host_backdrop()
@@ -1560,7 +1935,13 @@ class Win11BackdropCompositor:
                         )
                         if bhr == S_OK and brush_out.value:
                             self._backdrop_brush_ptr = int(brush_out.value)
-                            comp_brush_ptr = _com_query_interface(self._backdrop_brush_ptr, IID_ICompositionBrush)
+                            comp_brush_ptr = self._try_wrap_gaussian_blur_brush(
+                                combase, comp_ptr, self._backdrop_brush_ptr
+                            )
+                            if comp_brush_ptr:
+                                self.gaussian_blur_active = True
+                            else:
+                                comp_brush_ptr = _com_query_interface(self._backdrop_brush_ptr, IID_ICompositionBrush)
                             if comp_brush_ptr:
                                 try:
                                     _com_call(
@@ -1807,6 +2188,8 @@ class Win11BackdropCompositor:
             "_webview_visual_ptr",
             "_pill_clip_ptr",
             "_pill_geometry_ptr",
+            "_blur_effect_brush_ptr",
+            "_blur_effect_factory_ptr",
             "_backdrop_brush_ptr",
             "_backdrop_visual_ptr",
             "_root_visual_ptr",
@@ -1821,7 +2204,9 @@ class Win11BackdropCompositor:
                 setattr(self, attr, 0)
                 with contextlib.suppress(Exception):
                     _com_release(ptr)
+        self._blur_keepalive.clear()
         self.host_backdrop_active = False
+        self.gaussian_blur_active = False
         if self._ro_initialized:
             self._ro_initialized = False
             combase = self._combase
@@ -2821,13 +3206,30 @@ class WebView2GlassHost:
             user32.ShowWindow(self._hwnd, SW_HIDE)
 
     def _sta_resize(self, w: int, h: int) -> None:
+        dpi_scale = 1.0
         if self._hwnd and IS_WIN:
             user32 = _win_dll("user32", use_last_error=True)
             user32.SetWindowPos.argtypes = [HWND, HWND, INT, INT, INT, INT, UINT]
             user32.SetWindowPos.restype = BOOL
             user32.SetWindowPos(self._hwnd, 0, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)
+            with contextlib.suppress(Exception):
+                get_dpi = getattr(user32, "GetDpiForWindow", None)
+                if get_dpi is not None:
+                    get_dpi.argtypes = [HWND]
+                    get_dpi.restype = UINT
+                    dpi_val = int(get_dpi(self._hwnd) or 96)
+                    if dpi_val > 0:
+                        dpi_scale = dpi_val / 96.0
         if self._compositor is not None:
-            self._compositor.resize(w, h)
+            logical_w = w / max(0.5, dpi_scale)
+            logical_h = h / max(0.5, dpi_scale)
+            if logical_w <= 72 and logical_h <= 72:
+                rad = float(min(w, h)) / 2.0
+            elif logical_h <= 104:
+                rad = min(float(h) / 2.0, 26.0 * dpi_scale)
+            else:
+                rad = 20.0 * dpi_scale
+            self._compositor.resize(w, h, corner_radius=rad)
         if self._ctrl_ptr:
             _com_call(self._ctrl_ptr, VTABLE_CTRL_PUT_BOUNDS, HRESULT, (RECT,), RECT(0, 0, w, h))
             _com_call(self._ctrl_ptr, VTABLE_CTRL_NOTIFY_PARENT_WINDOW_POSITION_CHANGED, HRESULT, ())

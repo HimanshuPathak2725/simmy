@@ -1,5 +1,6 @@
 """Per-run bridge from the streaming planner to an acknowledging client."""
 
+import asyncio
 import base64
 import uuid
 
@@ -97,13 +98,20 @@ class WireGate(SafetyGate):
         s = self.s
         key = uuid.uuid4().hex
         await s.label("Waiting for you")
+        base_summary = describe_command(cmd)
+        target_hint = getattr(getattr(s, "_active_raw_brain", None), "_raw_target_label", "")
+        if target_hint and target_hint.lower() not in base_summary.lower():
+            base_summary = f"{base_summary} ({target_hint[:100]})"
+        ax_app = getattr(s, "ax_app", None)
+        if isinstance(ax_app, str) and ax_app.strip() and ax_app.strip().lower() not in base_summary.lower():
+            base_summary = f"{base_summary} — {ax_app.strip()[:80]}"
         approved = await s.request(
             key,
             "confirm.request",
             60,
             confirm_id=key,
             cmd_id=s.cmd_id,
-            summary=describe_command(cmd) + (" (held: " + ", ".join(sorted(self.held)) + ")" if self.held else ""),
+            summary=base_summary + (" (held: " + ", ".join(sorted(self.held)) + ")" if self.held else ""),
             countdown_s=60,
         )
         await s.label("Working")
@@ -317,7 +325,7 @@ class SessionBrain(Brain):
         await self.report_updates()
         return result
 
-    async def raw(self, lines):
+    async def raw(self, lines, *, task: str | None = None, target_label: str = ""):
         frame = self.ring.newest()
         if not frame or not lines:
             raise ValueError("need a frame and at least one command")
@@ -325,11 +333,20 @@ class SessionBrain(Brain):
         commands = [parse_line(line, width=frame.width, height=frame.height, elements=table) for line in lines]
         if any(not isinstance(c, Command) or "\n" in line or "\r" in line for c, line in zip(commands, lines)):
             raise ValueError("invalid command batch")
-        self.task = "Direct commands"
-        for i, cmd in enumerate(commands, 1):
-            t = self.clock.now()
-            await self._dispatch(cmd, ActionTiming(1, i, cmd.raw, frame.t, t, t, t, t), frame)
-            last = self.timings[-1].extra
-            if self.interrupted.is_set() or last["verdict"] == "deny" and not last.get("soft"):
-                break
+        self.task = (task or "").strip() or "Direct commands"
+        self._raw_target_label = (target_label or "").strip()
+        try:
+            for i, cmd in enumerate(commands, 1):
+                t = self.clock.now()
+                assessment = None
+                if self._raw_target_label:
+                    context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
+                    under = self._under(cmd) or self._raw_target_label
+                    assessment = asyncio.ensure_future(self.gate.assess(cmd, frame, context, under=under))
+                await self._dispatch(cmd, ActionTiming(1, i, cmd.raw, frame.t, t, t, t, t), frame, assessment)
+                last = self.timings[-1].extra
+                if self.interrupted.is_set() or last["verdict"] == "deny" and not last.get("soft"):
+                    break
+        finally:
+            self._raw_target_label = ""
         return self.confirmed

@@ -32,21 +32,21 @@
     --mood-rim: rgba(255, 255, 255, 0.26);
   }
 
-  /* Smoked Obsidian Liquid Glass (Default — Win11 HostBackdropBrush translucent) */
+  /* Smoked Graphite Liquid Glass (Default — Win11 GPU D2D1GaussianBlur Acrylic) */
   html[data-theme="dark"] {
     color-scheme: dark;
-    --shell-bg: rgba(15, 16, 22, 0.76);
+    --shell-bg: rgba(8, 11, 20, 0.70);
     --shell-surface-sheen: linear-gradient(
       180deg,
-      rgba(255, 255, 255, 0.11) 0%,
-      rgba(255, 255, 255, 0.03) 24%,
+      rgba(185, 164, 255, 0.08) 0%,
+      rgba(255, 255, 255, 0.045) 22%,
       rgba(255, 255, 255, 0) 58%,
-      rgba(255, 255, 255, 0.025) 100%
+      rgba(56, 189, 248, 0.03) 100%
     );
-    --shell-border: rgba(255, 255, 255, 0.14);
+    --shell-border: rgba(255, 255, 255, 0.15);
     --shell-shadow:
-      0 20px 50px rgba(0, 0, 0, 0.45),
-      0 4px 16px rgba(0, 0, 0, 0.28),
+      0 20px 50px rgba(0, 0, 0, 0.48),
+      0 4px 16px rgba(0, 0, 0, 0.30),
       inset 0 1px 0 rgba(255, 255, 255, 0.28),
       inset 0 -1px 0 rgba(255, 255, 255, 0.06);
     --rim-top: rgba(255, 255, 255, 0.28);
@@ -521,7 +521,7 @@
   }
 
   @keyframes dotStageIn {
-    from { opacity: 0; transform: scale(0.72); }
+    from { opacity: 0.96; transform: scale(0.92); }
     to   { opacity: 1; transform: scale(1); }
   }
 
@@ -1162,7 +1162,7 @@
   }
 
   @keyframes pillPop {
-    from { opacity: 0; transform: scale(0.86); }
+    from { opacity: 0.92; transform: scale(0.94); }
     to   { opacity: 1; transform: scale(1); }
   }
 
@@ -1279,7 +1279,7 @@
   }
 
   @keyframes fadeSlideDown {
-    from { opacity: 0; transform: translateY(-4px); }
+    from { opacity: 0.92; transform: translateY(-2px); }
     to   { opacity: 1; transform: translateY(0); }
   }
 
@@ -1387,7 +1387,7 @@
   }
 
   @keyframes panelReveal {
-    from { opacity: 0; transform: translateY(-6px); }
+    from { opacity: 0.94; transform: translateY(-3px); }
     to   { opacity: 1; transform: translateY(0); }
   }
 
@@ -1643,7 +1643,7 @@
   }
 
   @keyframes bubbleIn {
-    from { opacity: 0; transform: translateY(6px) scale(0.985); }
+    from { opacity: 0.94; transform: translateY(3px) scale(0.99); }
     to   { opacity: 1; transform: translateY(0) scale(1); }
   }
 
@@ -2094,7 +2094,7 @@
   }
 
   @keyframes tabFade {
-    from { opacity: 0; transform: translateY(4px); }
+    from { opacity: 0.94; transform: translateY(2px); }
     to   { opacity: 1; transform: translateY(0); }
   }
 
@@ -2753,7 +2753,7 @@
   }
 
   @keyframes fadeIn {
-    from { opacity: 0; }
+    from { opacity: 0.92; }
     to   { opacity: 1; }
   }
 
@@ -2775,7 +2775,7 @@
   }
 
   @keyframes modalPop {
-    from { opacity: 0; transform: scale(0.94) translateY(8px); }
+    from { opacity: 0.95; transform: scale(0.97) translateY(4px); }
     to   { opacity: 1; transform: scale(1) translateY(0); }
   }
 
