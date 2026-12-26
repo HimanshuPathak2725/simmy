@@ -30,7 +30,7 @@ dependencies = [
   "certifi==2026.11.20",
   "h11==0.16.0",
   "httpcore==1.0.9",
-  "idna==3.20",
+  "idna==3.22",
   "typing-extensions==4.16.0",
   "websockets==17.4",
   "mss==10.2.0",
@@ -51,7 +51,7 @@ server = [
 ]
 # MCP SDK and its pinned transitive dependencies (1.30.0 fixes prior GHSA advisories).
 mcp = [
-  "mcp==1.30.0",
+  "mcp==2.3.0",
   "annotated-types==0.8.0",
   "attrs==26.1.0",
   "cffi==2.1.1",
