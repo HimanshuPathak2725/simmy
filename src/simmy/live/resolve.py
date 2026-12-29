@@ -23,7 +23,7 @@ from ..elements import ElementStore, ElementTable
 from ..providers.base import Message
 from ..types import Frame
 
-TEXT_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "field", "combobox"}
+TEXT_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "field", "edit", "document", "combobox"}
 BUTTON_ROLES = {
     "AXButton",
     "AXMenuButton",
@@ -34,11 +34,17 @@ BUTTON_ROLES = {
     "AXTab",
     "AXMenuItem",
     "button",
+    "splitbutton",
     "link",
     "checkbox",
     "radio",
+    "radiobutton",
     "tab",
+    "tabitem",
     "menuitem",
+    "listitem",
+    "treeitem",
+    "dataitem",
 }
 ROLE_WORDS: dict[str, set[str]] = {
     "field": TEXT_ROLES,
@@ -50,7 +56,7 @@ ROLE_WORDS: dict[str, set[str]] = {
     "button": BUTTON_ROLES,
     "link": {"AXLink", "link"},
     "checkbox": {"AXCheckBox", "checkbox"},
-    "tab": {"AXTab", "AXRadioButton", "tab", "radio"},
+    "tab": {"AXTab", "AXRadioButton", "tab", "tabitem", "radio", "radiobutton"},
     "menu": {"AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXMenuBarItem", "menuitem"},
 }
 ORDINALS = {
@@ -159,7 +165,9 @@ def score_candidate(target_words: list[str], roles: set[str] | None, c: dict) ->
         s = 0.6 if roles else 0.0
     else:
         hit = sum(
-            1 for w in target_words if w in cw or any(x.startswith(w) or w.startswith(x) for x in cw if len(x) > 2)
+            1
+            for w in target_words
+            if w in cw or (len(w) > 2 and any(x.startswith(w) or w.startswith(x) for x in cw if len(x) > 2))
         )
         s = hit / len(target_words)
     role = c.get("role", "")
@@ -258,7 +266,7 @@ class ProviderGrounder:
         ]
         text = ""
         self.calls += 1
-        async for chunk in self.provider.stream(msgs, images=[frame], max_tokens=200):
+        async for chunk in self.provider.stream(msgs, images=[frame], max_tokens=512):
             text += chunk
         t = getattr(self.provider, "timing", None)
         self.input_tokens += getattr(t, "input_tokens", 0) or 0

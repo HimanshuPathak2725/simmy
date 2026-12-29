@@ -15,9 +15,9 @@ Copyright: Copyright (c) 2026 Himanshu Pathak
 CopyrightUrl: https://github.com/HimanshuPathak2725/simmy/blob/main/LICENSE
 ShortDescription: Open-source, strictly free-tier, real-time Windows 11 desktop AI assistant powered by Google Gemini Live.
 Description: |-
-  Simmy is a lightweight, monochrome floating command bar and Windows 11 system tray desktop AI assistant powered by Google Gemini 3.8 Live.
+  Simmy is a lightweight Windows 11 desktop AI assistant powered by Google Gemini 3.8 Live, featuring a Living Orb and Minimal Glass Pill UI rendered with Microsoft-signed WebView2 Composition (WebView2Loader.dll) over GPU Acrylic.
 
-  It runs strictly on a bundled PSF-signed Python 3.13 runtime with Microsoft-signed Edge app mode — zero admin elevation (per-user install), zero unsigned custom executables, and zero local AI weights or GPU requirements. Simmy provides real-time voice and screen vision, native Windows UI Automation, window tiling, secret-scrubbed clipboard tools, local file discovery, deterministic local safety checks, and an instant Esc x2 kill switch.
+  It runs strictly on a bundled PSF-signed Python 3.13 runtime with Microsoft-signed WebView2Loader.dll — zero admin elevation (per-user install), zero unsigned custom executables, and zero local AI weights or GPU requirements. Simmy provides real-time voice and screen vision, a 144 FPS DirectComposition Ghost Cursor, 4-rung Computer-Use Automation (CUA) over native Windows UI Automation, Windows DPAPI Credential Manager storage for API keys, 0-token slash commands, undo, and reusable skills, window tiling, secret-scrubbed clipboard tools, local file discovery, deterministic local safety checks, and an instant Esc x2 kill switch.
 Moniker: simmy
 Tags:
 - ai
@@ -27,7 +27,7 @@ Tags:
 - voice
 - windows
 ReleaseNotes: |-
-  Simmy __VERSION__ for Windows 11 x64 — 100% PSF-signed Python runtime, zero UAC per-user MSI installer, real-time Google Gemini 3.8 Live voice and screen vision, Dual-Brain deep reasoning, live web research, persistent local memory, and a monochrome Liquid-Glass floating UI.
+  Simmy __VERSION__ for Windows 11 x64 — 100% PSF-signed Python 3.13 runtime + Microsoft-signed WebView2 Composition (WebView2Loader.dll) over GPU Acrylic, zero-UAC per-user MSI installer, Living Orb & Minimal Glass Pill UI, 144 FPS DirectComposition Ghost Cursor, 4-rung CUA, DPAPI Credential Manager key storage, 0-token slash commands/undo/skills, real-time Google Gemini 3.8 Live voice and screen vision, Dual-Brain reasoning, live web research, and persistent local memory.
 ReleaseNotesUrl: https://github.com/HimanshuPathak2725/simmy/releases/tag/v__VERSION__
 Documentations:
 - DocumentLabel: Architecture Guide

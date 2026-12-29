@@ -10,6 +10,7 @@ on:
       - "install.ps1"
       - "uninstall.ps1"
       - "bucket/simmy.json"
+      - "pyproject.toml"
       - "assets/simmy-icon-256.png"
       - "assets/simmy.ico"
       - ".github/workflows/pages.yml"
@@ -44,6 +45,118 @@ jobs:
           cp assets/simmy.ico _site/simmy.ico
           cp bucket/simmy.json _site/simmy.json
           touch _site/.nojekyll
+      - name: Generate latest release metadata (release.json)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          rel_file="$(mktemp)"
+          sums_file="$(mktemp)"
+          trap 'rm -f "$rel_file" "$sums_file"' EXIT
+
+          if gh api "repos/${GITHUB_REPOSITORY}/releases/latest" > "$rel_file" 2>/dev/null && [ -s "$rel_file" ]; then
+            sums_id="$(jq -r '(.assets // []) | map(select((.name // "") | ascii_upcase | contains("SHA256SUMS"))) | .[0].id // empty' "$rel_file" 2>/dev/null || true)"
+            if [ -n "$sums_id" ]; then
+              if ! gh api -H "Accept: application/octet-stream" "repos/${GITHUB_REPOSITORY}/releases/assets/${sums_id}" > "$sums_file" 2>/dev/null; then
+                : > "$sums_file"
+              fi
+            fi
+          else
+            : > "$rel_file"
+          fi
+
+          python3 - "$rel_file" "$sums_file" "_site/release.json" <<'PY'
+          import json
+          import os
+          import pathlib
+          import re
+          import sys
+          import tomllib
+
+          rel_path, sums_path, out_path = map(pathlib.Path, sys.argv[1:4])
+          repo = os.environ.get("GITHUB_REPOSITORY") or "HimanshuPathak2725/simmy"
+          pyproj = tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf-8"))
+          fallback_tag = f"v{pyproj['project']['version']}"
+
+          rel = {}
+          raw_rel = rel_path.read_text(encoding="utf-8", errors="ignore").strip()
+          if raw_rel:
+              try:
+                  parsed = json.loads(raw_rel)
+                  if isinstance(parsed, dict) and parsed.get("tag_name"):
+                      rel = parsed
+              except json.JSONDecodeError:
+                  rel = {}
+
+          sums_text = sums_path.read_text(encoding="utf-8", errors="ignore")
+          if not sums_text.strip() and isinstance(rel.get("body"), str):
+              sums_text = rel["body"]
+
+          def find_sha(pattern: str) -> str:
+              match = re.search(pattern, sums_text, re.IGNORECASE)
+              return match.group(1).lower() if match else ""
+
+          tag = str(rel.get("tag_name") or fallback_tag)
+          html_url = str(rel.get("html_url") or f"https://github.com/{repo}/releases/latest")
+          published_at = str(rel.get("published_at") or "")
+          assets = rel.get("assets") if isinstance(rel.get("assets"), list) else []
+
+          def pick_asset(primary_re: str, exact_name: str):
+              for asset in assets:
+                  if re.search(primary_re, str(asset.get("name", "")), re.IGNORECASE):
+                      return asset
+              for asset in assets:
+                  if str(asset.get("name", "")).lower() == exact_name.lower():
+                      return asset
+              return None
+
+          msi = pick_asset(r"^Simmy-\d.*x64\.msi$", "Simmy-x64.msi")
+          zip_asset = pick_asset(r"^Simmy-\d.*x64-portable\.zip$", "Simmy-x64-portable.zip")
+          sums_asset = pick_asset(r"SHA256SUMS", "SHA256SUMS.txt")
+
+          msi_sha = find_sha(r"([0-9a-f]{64})\s+\*?Simmy-[^\s]*x64\.msi")
+          zip_sha = find_sha(r"([0-9a-f]{64})\s+\*?Simmy-[^\s]*x64-portable\.zip")
+
+          payload = {
+              "tag_name": tag,
+              "html_url": html_url,
+              "published_at": published_at,
+              "msi": {
+                  "name": str(msi.get("name")) if msi else "Simmy-x64.msi",
+                  "size": int(msi.get("size") or 0) if msi else 0,
+                  "browser_download_url": (
+                      str(msi.get("browser_download_url"))
+                      if msi
+                      else f"https://github.com/{repo}/releases/latest/download/Simmy-x64.msi"
+                  ),
+                  "sha256": msi_sha,
+              },
+              "zip": {
+                  "name": str(zip_asset.get("name")) if zip_asset else "Simmy-x64-portable.zip",
+                  "size": int(zip_asset.get("size") or 0) if zip_asset else 0,
+                  "browser_download_url": (
+                      str(zip_asset.get("browser_download_url"))
+                      if zip_asset
+                      else f"https://github.com/{repo}/releases/latest/download/Simmy-x64-portable.zip"
+                  ),
+                  "sha256": zip_sha,
+              },
+              "checksums": {
+                  "name": str(sums_asset.get("name")) if sums_asset else "SHA256SUMS.txt",
+                  "browser_download_url": (
+                      str(sums_asset.get("browser_download_url"))
+                      if sums_asset
+                      else f"https://github.com/{repo}/releases/latest/download/SHA256SUMS.txt"
+                  ),
+              },
+          }
+          out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+          print(
+              f"Wrote {out_path} for {tag} "
+              f"(msi_size={payload['msi']['size']}, zip_size={payload['zip']['size']}, "
+              f"msi_sha={bool(msi_sha)}, zip_sha={bool(zip_sha)})"
+          )
+          PY
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf  # v5.0.1
         with:
           path: _site

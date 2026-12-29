@@ -88,6 +88,7 @@ class GeminiProvider:
         url = f"{self.base_url}/models/{self.model}:streamGenerateContent?alt=sse"
         headers = {"x-goog-api-key": self._key, "content-type": "application/json"}
         retried_429 = False
+        retried_503 = False
         while True:
             self.timing = StreamTiming()
             payload = build_payload(messages, images, max_tokens, self.thinking)
@@ -143,6 +144,16 @@ class GeminiProvider:
                 # Some models reject a thinking setting with HTTP 400; drop it once and retry.
                 if self.thinking and not yielded and "HTTP 400" in str(exc):
                     self.thinking = None
+                    continue
+                # Retry once on transient Gemini 503/504 overload before failing.
+                err_s = str(exc)
+                if (
+                    not yielded
+                    and not retried_503
+                    and ("HTTP 503" in err_s or "HTTP 504" in err_s or "UNAVAILABLE" in err_s)
+                ):
+                    retried_503 = True
+                    await asyncio.sleep(0.8)
                     continue
                 raise
             self.timing.mark_done()

@@ -19,7 +19,7 @@ What makes an update trusted:
    match the manifest before the file is kept.
 4. Every request and every redirect goes over HTTPS to a GitHub host only.
 
-Shared by the Mac app and later the Windows and Linux clients.
+Shared by the Windows desktop host and CLI update checks.
 """
 
 from __future__ import annotations
@@ -40,8 +40,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import urljoin, urlsplit
 
-# The public repo the releases come from. scripts/export_public.py rewrites
-# it to the repo named by --repo-url.
+# The public GitHub repository releases are fetched from.
 FEED_REPO = "HimanshuPathak2725/simmy"
 USER_AGENT = "Simmy-update-check"
 TIMEOUT = 10.0  # seconds per connect and per read
@@ -58,9 +57,9 @@ GITHUB_HOSTS = frozenset(
 PLATFORMS = ("macos-arm64", "windows-x64", "linux-x86_64")
 KEYS_FILE = Path(__file__).with_name("update_keys.json")
 
-# End to end tests only (app/scripts/e2e_update.sh): a fake GitHub on this
-# machine. Honoured only for a loopback address, and only then is a test key
-# file read; the real feed always uses the keys shipped in this build.
+# Test-only override: a fake GitHub server on loopback. Honoured only for a
+# loopback address, and only then is a test key file read; production always
+# uses the keys shipped in this build.
 TEST_FEED_ENV = "SIMMY_UPDATE_TEST_FEED"
 TEST_KEYS_ENV = "SIMMY_UPDATE_TEST_KEYS"
 

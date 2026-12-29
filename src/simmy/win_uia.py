@@ -2375,9 +2375,12 @@ def _uia_scan_hwnds_in_worker(
                     ctypes.c_int32,
                     ctypes.POINTER(ctypes.c_void_p),
                 )
-                n_items = min(int(length.value), max_raw - len(results))
+                # Scan past browser/Electron chrome wrappers (up to 3,500 raw nodes) and cap on accepted elements.
+                raw_limit = min(int(length.value), max(max_raw, 3500))
                 dialog_rects: list[tuple[int, int, int, int]] = []
-                for idx in range(n_items):
+                for idx in range(raw_limit):
+                    if len(results) >= max_raw:
+                        break
                     el_p = ctypes.c_void_p()
                     try:
                         if int(get_el(ctypes.c_void_p(arr), idx, ctypes.byref(el_p))) < 0 or not el_p.value:
@@ -3016,8 +3019,11 @@ def _find_and_scroll_in_worker(
 
         value_reads = 0
         val_cap = max(0, int(max_value_reads))
-        n_items = min(int(length.value), max_raw)
+        # Scan up to 4,000 raw nodes so Chrome webpage links and VS Code editor/tree items are reached.
+        n_items = min(int(length.value), max(max_raw, 4000))
         for idx in range(n_items):
+            if len(items) >= max_raw:
+                break
             el_p = ctypes.c_void_p()
             if int(get_el(ctypes.c_void_p(arr), idx, ctypes.byref(el_p))) < 0 or not el_p.value:
                 continue

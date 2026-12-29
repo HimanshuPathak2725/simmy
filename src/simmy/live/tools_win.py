@@ -1718,6 +1718,8 @@ _DEEP_REASON_SYSTEM_PROMPT = (
 )
 
 _DEEP_REASON_RATE_LIMIT_ERROR = "Google Gemini Free Tier rate limit reached (HTTP 429). Wait and retry."
+_DEEP_REASON_503_COOLDOWN_S = 180.0
+_MODEL_503_COOLDOWN_UNTIL: dict[str, float] = {}
 
 
 async def deep_reason_gemini(
@@ -1747,6 +1749,13 @@ async def deep_reason_gemini(
     if not model_list:
         return {"ok": False, "error": "deep_reason requires at least one Gemini model"}
 
+    # Skip models that recently returned 503/504 in live production calls (keep mock-transport tests deterministic).
+    if transport is None and len(model_list) > 1:
+        now_m = time.monotonic()
+        healthy = [m for m in model_list if _MODEL_503_COOLDOWN_UNTIL.get(m, 0.0) <= now_m]
+        if healthy:
+            model_list = healthy + [m for m in model_list if m not in healthy]
+
     parts: list[dict[str, Any]] = []
     if image_jpeg:
         parts.append(
@@ -1768,7 +1777,7 @@ async def deep_reason_gemini(
     }
     headers = {"x-goog-api-key": api_key, "content-type": "application/json"}
 
-    client_kwargs: dict[str, Any] = {"timeout": 15.0}
+    client_kwargs: dict[str, Any] = {"timeout": 7.5}
     if transport is not None:
         client_kwargs["transport"] = transport
 
@@ -1779,7 +1788,9 @@ async def deep_reason_gemini(
             try:
                 resp = await client.post(url, headers=headers, json=payload)
             except httpx.TimeoutException:
-                last_error = f"{model} timed out after 15s"
+                if transport is None:
+                    _MODEL_503_COOLDOWN_UNTIL[model] = time.monotonic() + _DEEP_REASON_503_COOLDOWN_S
+                last_error = f"{model} timed out after 7.5s"
                 continue
             except Exception as exc:
                 last_error = redact(f"{model} request failed: {exc}", (api_key,))
@@ -1805,6 +1816,8 @@ async def deep_reason_gemini(
                 }
 
             if resp.status_code in (503, 504):
+                if transport is None:
+                    _MODEL_503_COOLDOWN_UNTIL[model] = time.monotonic() + _DEEP_REASON_503_COOLDOWN_S
                 last_error = f"{model} returned HTTP {resp.status_code}"
                 continue
 

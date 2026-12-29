@@ -1719,6 +1719,22 @@ class DirectCompositionTree:
             self.release_all()
             return False
 
+        # Keep cursor hidden offscreen until `move_cursor()` / `show_action_bot()` makes it visible
+        # so no stray 24x24 orb sits frozen at (0, 0) on startup or after `clear()`.
+        self._call(
+            self.cursor_visual,
+            VTABLE_DCOMP_VISUAL_SET_OFFSET_X_FLOAT,
+            ctypes.c_int32,
+            (ctypes.c_float,),
+            float(-10000.0),
+        )
+        self._call(
+            self.cursor_visual,
+            VTABLE_DCOMP_VISUAL_SET_OFFSET_Y_FLOAT,
+            ctypes.c_int32,
+            (ctypes.c_float,),
+            float(-10000.0),
+        )
         self.surface_width = w
         self.surface_height = h
         self.cursor_size = csz
@@ -2597,6 +2613,8 @@ class DirectCompositionOverlay:
             if self._backend_name == "dcomp" and self._tree is not None:
                 self._pending_trim_clear = False
                 self._annotations_dirty = False
+                with contextlib.suppress(Exception):
+                    self._tree.set_cursor_offset(-10000.0, -10000.0)
                 ok = self._tree.trim_annotations([])
                 if not ok and self._tree.device_lost:
                     self._handle_device_lost_locked()

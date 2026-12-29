@@ -489,8 +489,10 @@ class LiveAgent:
         self._last_tool_count: int = 0
         self._last_tool_changes: int | None = None
         self._conversation_turns: list[dict[str, str]] = []
+        self.input_audio_rate: int = 24000
         self.agent_text = ""
         self.user_text = ""
+        self._user_turn_finalized = False
         self.closed = False
 
     @property
@@ -759,9 +761,10 @@ class LiveAgent:
         now = self.s.clock.now()
         self.last_voice_t = now
         self.user_text = msg
+        self._user_turn_finalized = True
         self._record_turn("user", msg)
-        self.trace.append({"t": round(now, 3), "user": msg[-200:]})
-        await self.s.emit("live.transcript", role="user", text=msg[-400:], final=True)
+        self.trace.append({"t": round(now, 3), "user": msg[:240]})
+        await self.s.emit("live.transcript", role="user", text=msg[:1200], final=True)
         frame = self.s.ring.newest()
         ctx = await self._collect_screen_context(limit=18)
         summary = ctx.get("summary") or ""
@@ -805,11 +808,12 @@ class LiveAgent:
             pcm = await self.audio_q.get()
             if pcm is None or self.closed:
                 return
-            self.metrics.audio_s += len(pcm) / 2 / 24000
+            rate = int(getattr(self, "input_audio_rate", 24000) or 24000)
+            self.metrics.audio_s += len(pcm) / 2 / rate
             if voiced(pcm):
                 self.last_voice_t = self.s.clock.now()
             try:
-                await self.backend.send_audio(pcm, 24000)
+                await self.backend.send_audio(pcm, rate)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -938,9 +942,35 @@ class LiveAgent:
                     await self.s.live_stop(disconnected=True)
                 return
 
+    @staticmethod
+    def _join_transcript_chunk(current: str, chunk: str) -> str:
+        """Append a streaming transcript chunk without gluing sentences across turn boundaries."""
+        if not chunk:
+            return current
+        if not current:
+            return chunk
+        # Only insert a space at clear sentence boundaries (`.!?` + Uppercase), preserving decimals/URLs/times.
+        if current[-1] in ".!?" and chunk[0].isupper():
+            return f"{current} {chunk}"
+        return current + chunk
+
+    async def _finalize_user_turn(self) -> None:
+        """Finalize and persist the accumulated spoken user turn once per utterance."""
+        if self._user_turn_finalized:
+            return
+        clean = " ".join((self.user_text or "").split())
+        if not clean:
+            return
+        self._user_turn_finalized = True
+        self._current_goal = clean[-240:]
+        self._record_turn("user", clean)
+        self.trace.append({"t": round(self.s.clock.now(), 3), "user": clean[:240]})
+        await self.s.emit("live.transcript", role="user", text=clean[:1200], final=True)
+
     async def _on_event(self, ev: LiveEvent) -> None:
         s = self.s
         if ev.kind == "tool_call":
+            await self._finalize_user_turn()
             self._active_turn = True
             self._active_turn_at = s.clock.now()
             self._vad_only_turn = False
@@ -966,25 +996,41 @@ class LiveAgent:
                     self._cancelled_calls.add(cid_str)
                     task.cancel()
         elif ev.kind == "transcript_in":
-            self.user_text = (self.user_text + ev.text) if not ev.final else ev.text
+            if self._user_turn_finalized and (ev.text or "").strip():
+                self.user_text = ""
+                self._user_turn_finalized = False
+                self._reset_tool_repeat()
+            piece = ev.text or ""
+            if piece:
+                if ev.final and self.user_text and piece.strip().startswith(self.user_text.strip()):
+                    self.user_text = piece
+                else:
+                    self.user_text = self._join_transcript_chunk(self.user_text, piece)
             self._active_turn = True
             self._active_turn_at = s.clock.now()
             self._vad_only_turn = False
             self.last_voice_t = s.clock.now()
             if self.user_text.strip():
-                self._current_goal = self.user_text[-240:]
+                self._current_goal = self.user_text.strip()[-240:]
                 self.negation_lock.update_from_turn(self.user_text, from_user=True)
                 self._idle_nudger.reset()
-                if ev.final:
-                    self._record_turn("user", self.user_text)
-            self.trace.append({"t": round(s.clock.now(), 3), "user": self.user_text[-200:]})
-            await s.emit("live.transcript", role="user", text=self.user_text[-400:], final=ev.final)
+            if ev.final:
+                await self._finalize_user_turn()
+            elif self.user_text.strip():
+                self.trace.append({"t": round(s.clock.now(), 3), "user": self.user_text.strip()[:240]})
+                await s.emit("live.transcript", role="user", text=self.user_text.strip()[:1200], final=False)
         elif ev.kind == "transcript_out":
+            await self._finalize_user_turn()
             self._idle_nudger.touch()
             if self._active_turn:
                 self._active_turn_at = s.clock.now()
-            self.agent_text += ev.text
-            await s.emit("live.transcript", role="agent", text=self.agent_text[-400:], final=False)
+            piece = ev.text or ""
+            if piece:
+                if ev.final and self.agent_text and piece.strip().startswith(self.agent_text.strip()):
+                    self.agent_text = piece
+                else:
+                    self.agent_text = self._join_transcript_chunk(self.agent_text, piece)
+            await s.emit("live.transcript", role="agent", text=self.agent_text.strip()[:2400], final=False)
         elif ev.kind == "audio_out":
             self._idle_nudger.touch()
             if self._active_turn:
@@ -1001,6 +1047,7 @@ class LiveAgent:
                     self._vad_only_turn = True
                 self.last_voice_t = s.clock.now()
                 self.user_text = ""
+                self._user_turn_finalized = False
                 self._reset_tool_repeat()
                 frame = s.ring.newest()
                 if frame is not None:
@@ -1013,12 +1060,24 @@ class LiveAgent:
         elif ev.kind == "interrupted":
             self.metrics.interrupts += 1
             self._active_turn = False
+            self.rollover.set_user_speaking(False)
+            # Flush and reset interrupted agent output so the next turn never glues onto it.
+            partial = self.agent_text.strip()
+            self.agent_text = ""
+            if partial:
+                self._record_turn("assistant", partial)
+                await s.emit("live.transcript", role="agent", text=partial[:2400], final=True)
             await s.emit("live.activity", who="agent", active=False, interrupted=True)
         elif ev.kind == "turn_complete":
-            if self.agent_text.strip():
-                self._record_turn("assistant", self.agent_text)
-                self.trace.append({"t": round(s.clock.now(), 3), "agent": self.agent_text[-200:]})
-                await s.emit("live.transcript", role="agent", text=self.agent_text[-400:], final=True)
+            await self._finalize_user_turn()
+            self.rollover.set_user_speaking(False)
+            clean_agent = self.agent_text.strip()
+            if clean_agent:
+                self._record_turn("assistant", clean_agent)
+                self.trace.append({"t": round(s.clock.now(), 3), "agent": clean_agent[:240]})
+                await s.emit("live.transcript", role="agent", text=clean_agent[:2400], final=True)
+            else:
+                await s.emit("live.activity", who="agent", active=False)
             self.agent_text = ""
             if self._tool_in_flight <= 0 and not self.tasks:
                 self._active_turn = False
@@ -1045,9 +1104,15 @@ class LiveAgent:
         if not self.rollover.can_rollover_now(turn_complete=True):
             return False
         active_window = str(getattr(self.s, "ax_app", None) or getattr(self.s, "target_app", None) or "")
+        recent_context = list(self._recent_steps[-6:])
+        for turn in self._conversation_turns[-4:]:
+            r_tag = "User" if turn.get("role") == "user" else "Simmy"
+            t_txt = str(turn.get("text") or "").strip()
+            if t_txt:
+                recent_context.append(f"{r_tag}: {t_txt[:80]}")
         summary = self.rollover.build_handover_summary(
             self._current_goal,
-            list(self._recent_steps[-8:]),
+            recent_context,
             active_window=active_window,
         )
         if getattr(self, "_vfs_store", None) is not None:
@@ -1571,7 +1636,7 @@ class LiveAgent:
                 return int(n)
         # If the user asked for a text field and the target app has exactly one field, pick it cleanly.
         if any(w in low for w in ("field", "box", "input", "editor", "name", "search")):
-            fields = [int(n) for n, el in table.elements.items() if el.get("role") == "field"]
+            fields = [int(n) for n, el in table.elements.items() if el.get("role") in ("field", "edit")]
             if len(fields) == 1:
                 return fields[0]
         return None
@@ -1934,6 +1999,12 @@ class LiveAgent:
             return {"ok": False, "blocked": True, "reason": neg_reason, "error": neg_reason}
 
         mod = "ctrl" if (getattr(self.s, "platform", None) == "windows" or sys.platform == "win32") else "cmd"
+        ax_low = str(getattr(self.s, "ax_app", "") or "").lower()
+        is_terminal_ctx = any(
+            tok in ax_low or tok in tgt.lower()
+            for tok in ("terminal", "powershell", "cmd.exe", "command prompt", "bash", "wsl", "ubuntu", "codex")
+        )
+        effective_clear = bool(clear) and not is_terminal_ctx
         lines: list[str] = []
         el_n = self._find_uia_element_number(tgt)
         if el_n is not None:
@@ -1947,7 +2018,7 @@ class LiveAgent:
                 }
             if neg_block := self._check_negation_resolved("fill_field", fill_args, target_el=el_dict):
                 return neg_block
-            if clear:
+            if effective_clear:
                 lines.append(f"focus #{el_n}")
                 lines.append(f"press {mod}+a")
                 lines.append("press backspace")
@@ -1997,7 +2068,7 @@ class LiveAgent:
                 return neg_block
             self._ref(found)
             lines.append(f"click {found.x} {found.y}")
-            if clear:
+            if effective_clear:
                 lines.append(f"press {mod}+a")
                 lines.append("press backspace")
             if text:
@@ -2006,7 +2077,7 @@ class LiveAgent:
             lines.append("press return")
         res = await self._run_validated_lines(lines)
         res["target"] = tgt
-        res["cleared"] = bool(clear)
+        res["cleared"] = bool(effective_clear)
         res["submitted"] = bool(submit)
         return res
 

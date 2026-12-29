@@ -805,14 +805,15 @@ def get_virtual_screen() -> tuple[int, int, int, int]:
 
 
 def get_primary_display() -> dict[str, Any]:
-    """Return primary display geometry in physical pixels."""
+    """Return primary display geometry in physical pixels plus real DPI scale."""
     init_dpi()
     left, top, w, h = 0, 0, 1920, 1080
+    scale = 1.0
     used_mss = False
     try:
         import mss  # type: ignore[import-untyped]
 
-        with mss.mss() as sct:
+        with mss.MSS() as sct:
             mon = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
             left = int(mon.get("left", 0))
             top = int(mon.get("top", 0))
@@ -822,17 +823,38 @@ def get_primary_display() -> dict[str, Any]:
     except Exception:
         used_mss = False
 
-    if not used_mss and IS_WIN:
-        u = _api().user32
-        w = max(1, int(u.GetSystemMetrics(SM_CXSCREEN)))
-        h = max(1, int(u.GetSystemMetrics(SM_CYSCREEN)))
-        left, top = 0, 0
+    if IS_WIN:
+        api = _api()
+        u = api.user32
+        if not used_mss:
+            w = max(1, int(u.GetSystemMetrics(SM_CXSCREEN)))
+            h = max(1, int(u.GetSystemMetrics(SM_CYSCREEN)))
+            left, top = 0, 0
+        try:
+            if api.shcore is not None and hasattr(api.shcore, "GetDpiForMonitor"):
+                hmon = u.MonitorFromPoint(wintypes.POINT(left + 1, top + 1), 1)  # MONITOR_DEFAULTTOPRIMARY = 1
+                if hmon:
+                    dx_dpi = wintypes.UINT(96)
+                    dy_dpi = wintypes.UINT(96)
+                    if api.shcore.GetDpiForMonitor(hmon, 0, ctypes.byref(dx_dpi), ctypes.byref(dy_dpi)) == 0:
+                        if dx_dpi.value >= 96:
+                            scale = round(float(dx_dpi.value) / 96.0, 4)
+            elif hasattr(u, "GetDpiForSystem"):
+                sys_dpi = int(u.GetDpiForSystem() or 96)
+                if sys_dpi >= 96:
+                    scale = round(float(sys_dpi) / 96.0, 4)
+        except Exception:
+            pass
 
     return {
         "id": 1,
+        "x": left,
+        "y": top,
+        "width": w,
+        "height": h,
         "width_pt": w,
         "height_pt": h,
-        "scale": 1.0,
+        "scale": scale,
         "origin": [left, top],
     }
 
@@ -1367,7 +1389,7 @@ _register_app(
         process_stems=("windowsterminal", "wt"),
         title_hints=("windows terminal",),
         known_subpaths=("Microsoft\\WindowsApps\\wt.exe",),
-        prefer_focus_existing=False,
+        prefer_focus_existing=True,
     ),
 )
 _register_app(
@@ -1837,16 +1859,13 @@ def _focus_hwnd(hwnd: int) -> bool:
         u.BringWindowToTop(hwnd)
         ok = bool(u.SetForegroundWindow(hwnd))
         if not ok or int(u.GetForegroundWindow() or 0) != hwnd:
-            # Windows 11 Foreground Lock bypass (standard Win32 pattern): one brief tagged VK_MENU
-            # pulse satisfies the foreground-lock gate so SetForegroundWindow always succeeds.
-            alt_down = INPUT()
-            alt_down.type = INPUT_KEYBOARD
-            alt_down.ki = KEYBDINPUT(0x12, 0, 0, 0, EVENT_TAG)
-            alt_up = INPUT()
-            alt_up.type = INPUT_KEYBOARD
-            alt_up.ki = KEYBDINPUT(0x12, 0, KEYEVENTF_KEYUP, 0, EVENT_TAG)
-            arr = (INPUT * 2)(alt_down, alt_up)
-            u.SendInput(2, arr, ctypes.sizeof(INPUT))
+            # Windows 11 Foreground Lock bypass: send an unassigned VK (0xFF) key-up pulse instead
+            # of bare VK_MENU (Alt), which avoids accidentally activating VS Code/Chrome/Explorer menu bars.
+            nop_up = INPUT()
+            nop_up.type = INPUT_KEYBOARD
+            nop_up.ki = KEYBDINPUT(0xFF, 0, KEYEVENTF_KEYUP, 0, EVENT_TAG)
+            arr = (INPUT * 1)(nop_up)
+            u.SendInput(1, arr, ctypes.sizeof(INPUT))
             u.ShowWindow(hwnd, SW_RESTORE if u.IsIconic(hwnd) else SW_SHOW)
             u.BringWindowToTop(hwnd)
             ok = bool(u.SetForegroundWindow(hwnd))
@@ -2003,6 +2022,9 @@ class WinInputDriver:
                 err or 1,
                 f"SendInput failed ({sent}/{len(inputs)} events); target window may be elevated (UIPI)",
             )
+        from .win_audio import record_own_send_input
+
+        record_own_send_input()
 
     def _move_screen(self, sx: float, sy: float) -> None:
         vleft, vtop, vw, vh = get_virtual_screen()
@@ -2071,12 +2093,17 @@ class WinInputDriver:
         up_flag = BUTTON_UP_FLAGS.get(button)
         if down_flag is None or up_flag is None:
             raise ValueError(f"unknown mouse button {button!r}")
-        self._move_screen(sx, sy)
+        vleft, vtop, vw, vh = get_virtual_screen()
+        nx, ny = normalize_absolute(sx, sy, vleft, vtop, vw, vh)
+        abs_move = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK
+        self._send([self._make_mouse(abs_move, nx, ny)])
         time.sleep(max(0.010, 0.018 * factor))
         for i in range(max(1, count)):
-            self._send([self._make_mouse(down_flag)])
+            # Pin exact absolute coordinates on both down & up so micro-drift during click-down
+            # never turns a link click into a text-highlight drag.
+            self._send([self._make_mouse(abs_move | down_flag, nx, ny)])
             time.sleep(max(0.012, 0.018 * factor))
-            self._send([self._make_mouse(up_flag)])
+            self._send([self._make_mouse(abs_move | up_flag, nx, ny)])
             if i + 1 < count:
                 time.sleep(max(0.030, 0.045 * factor))
 
@@ -2147,30 +2174,35 @@ class WinInputDriver:
             return
         batch: list[Any] = []
 
-        def _flush() -> None:
+        def _flush(pause_s: float = 0.005) -> None:
             if batch:
                 self._send(batch)
                 batch.clear()
-                time.sleep(0.004)
+                if pause_s > 0:
+                    time.sleep(pause_s)
 
         for ch in text:
             if ch == "\n":
-                batch.append(self._vk_input(0x0D, up=False))
-                batch.append(self._vk_input(0x0D, up=True))
+                # Flush typed text and pause briefly before Enter so ConPTY/Terminal/TUI CLIs
+                # never drop or transpose trailing Enter.
+                _flush(0.025)
+                self._send([self._vk_input(0x0D, up=False), self._vk_input(0x0D, up=True)])
+                time.sleep(0.012)
             elif ch == "\r":
                 continue
             elif ch == "\t":
-                batch.append(self._vk_input(0x09, up=False))
-                batch.append(self._vk_input(0x09, up=True))
+                _flush(0.008)
+                self._send([self._vk_input(0x09, up=False), self._vk_input(0x09, up=True)])
+                time.sleep(0.006)
             else:
                 encoded = ch.encode("utf-16-le")
                 for i in range(0, len(encoded), 2):
                     code_unit = encoded[i] | (encoded[i + 1] << 8)
                     batch.append(self._make_key(vk=0, scan=code_unit, flags=KEYEVENTF_UNICODE))
                     batch.append(self._make_key(vk=0, scan=code_unit, flags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
-            if len(batch) >= 64:
+            if len(batch) >= 16:
                 _flush()
-        _flush()
+        _flush(0.0)
 
     def _do_press(self, keys: list[str], factor: float) -> None:
         if not keys:
@@ -3421,9 +3453,14 @@ _ACTIVE_DRAG_LOCK = threading.Lock()
 _ACTIVE_DRAG_GEN = 0
 
 
-def begin_window_drag(hwnd: int) -> bool:
-    """Native 120 FPS Win32 GetCursorPos window drag — works reliably on frameless Edge --app windows
-    with zero DPI drift and zero Chromium HTCAPTION quirks."""
+def begin_window_drag(
+    hwnd: int,
+    *,
+    frameless: bool = False,
+    on_done: Callable[[int, int], None] | None = None,
+) -> bool:
+    """Native 120 FPS Win32 GetCursorPos window drag — works reliably on frameless WebView2
+    and Edge --app windows with zero DPI drift and zero Chromium HTCAPTION quirks."""
     global _ACTIVE_DRAG_GEN
     if not IS_WIN or not hwnd:
         return False
@@ -3449,29 +3486,37 @@ def begin_window_drag(hwnd: int) -> bool:
     wx0, wy0 = int(start_rect.left), int(start_rect.top)
     win_w = max(1, int(start_rect.right - start_rect.left))
     vl, vt, vw, vh = get_virtual_screen()
+    min_y = vt if frameless else (vt - 80)
 
     def _drag_loop() -> None:
         last_x, last_y = wx0, wy0
         pt = wintypes.POINT()
         deadline = time.monotonic() + 30.0
-        while time.monotonic() < deadline:
-            if _ACTIVE_DRAG_GEN != my_gen:
-                return
-            if not (u.GetAsyncKeyState(0x01) & 0x8000):
-                break
-            if not u.IsWindow(hwnd):
-                return
-            if u.GetCursorPos(ctypes.byref(pt)):
-                nx = wx0 + (int(pt.x) - sx)
-                ny = wy0 + (int(pt.y) - sy)
-                nx = max(vl - win_w + 80, min(vl + vw - 80, nx))
-                ny = max(vt - 80, min(vt + vh - 60, ny))
-                if nx != last_x or ny != last_y:
-                    u.SetWindowPos(hwnd, None, nx, ny, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
-                    last_x, last_y = nx, ny
-                    with _SAVED_POS_LOCK:
-                        _SAVED_WIN_POS[hwnd] = (nx, ny)
-            time.sleep(0.008)  # ~120 FPS
+        try:
+            while time.monotonic() < deadline:
+                if _ACTIVE_DRAG_GEN != my_gen:
+                    return
+                if not (u.GetAsyncKeyState(0x01) & 0x8000):
+                    break
+                if not u.IsWindow(hwnd):
+                    return
+                if u.GetCursorPos(ctypes.byref(pt)):
+                    nx = wx0 + (int(pt.x) - sx)
+                    ny = wy0 + (int(pt.y) - sy)
+                    nx = max(vl - win_w + 80, min(vl + vw - 80, nx))
+                    ny = max(min_y, min(vt + vh - 60, ny))
+                    if nx != last_x or ny != last_y:
+                        u.SetWindowPos(hwnd, None, nx, ny, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
+                        last_x, last_y = nx, ny
+                        with _SAVED_POS_LOCK:
+                            _SAVED_WIN_POS[hwnd] = (nx, ny)
+                time.sleep(0.008)  # ~120 FPS
+        finally:
+            if on_done is not None and (last_x != wx0 or last_y != wy0):
+                try:
+                    on_done(last_x, last_y)
+                except Exception:
+                    pass
 
     t = threading.Thread(target=_drag_loop, name="simmy-win-drag", daemon=True)
     t.start()
@@ -4013,7 +4058,7 @@ class WinTrayHost:
                     return 0
                 if msg == self._WM_TRAY_ICON:
                     mouse_msg = int(lparam) & 0xFFFF
-                    if mouse_msg in (WM_LBUTTONUP, WM_LBUTTONDBLCLK):
+                    if mouse_msg == WM_LBUTTONUP:
                         self._emit("toggle", prev_foreground=foreground_hwnd())
                     elif mouse_msg == WM_RBUTTONUP:
                         self._show_menu(hwnd)

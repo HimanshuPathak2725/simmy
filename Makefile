@@ -5,7 +5,7 @@ TOOLS_BIN := .tools/bin
 TPY := .tools/venv/bin
 PYTEST_ARGS := -p no:cacheprovider --basetemp .scratch/pytest-tmp
 
-.PHONY: help venv brain doctor demo test test-protocol clean ci tools fmt \
+.PHONY: help venv brain doctor demo test test-protocol bench smoke clean ci tools fmt \
         ci-lint ci-types ci-schema ci-python ci-security ci-secrets ci-deps ci-workflows ci-leaks
 
 help:
@@ -14,9 +14,11 @@ help:
 	@echo "make demo        safe offline dry-run with fake:demo (no key needed)"
 	@echo "make brain       run loopback brain on ws://127.0.0.1:8765"
 	@echo "make test        run the full offline Python test suite"
+	@echo "make bench       run the offline 30-task Windows evaluation harness"
+	@echo "make smoke       run cross-platform Windows OS/COM smoke probes"
 	@echo "make ci          run the full merge gate: lint, schema, tests, security"
 	@echo "make fmt         format Python with ruff and apply safe lint fixes"
-	@echo "make clean       remove .venv and build artifacts"
+	@echo "make clean       remove .venv, caches, and build artifacts"
 
 venv:
 	@if [ ! -x $(PY) ]; then if command -v uv >/dev/null 2>&1; then uv venv --quiet --python ">=3.11" .venv; else python3 -m venv .venv; fi; fi
@@ -37,8 +39,14 @@ test: venv
 test-protocol: venv
 	$(PY) -m pytest $(PYTEST_ARGS) tests/test_protocol_spec.py
 
+bench: venv
+	$(PY) -m bench.win_eval --mode offline
+
+smoke: venv
+	$(PY) -I -B scripts/ci/windows_smoke.py --allow-non-windows
+
 clean:
-	rm -rf .venv .scratch build dist packaging/windows/out
+	rm -rf .venv .scratch build dist packaging/windows/out src/*.egg-info src/openskydive .pytest_cache .ruff_cache brain/
 
 # ---------------------------------------------------------------- CI gate
 ci: ci-lint ci-schema ci-python ci-security

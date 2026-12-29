@@ -829,6 +829,10 @@ def find_webview2_loader(
     base = Path(repo_root) if repo_root is not None else Path(__file__).resolve().parent.parent.parent
     candidates.append(base / "packaging" / "windows" / "out" / "stage" / "brain" / "webview2" / "WebView2Loader.dll")
     candidates.append(base / "brain" / "webview2" / "WebView2Loader.dll")
+    if install_root is None and repo_root is None:
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        if local_app:
+            candidates.append(Path(local_app) / "Programs" / "Simmy" / "brain" / "webview2" / "WebView2Loader.dll")
 
     seen: set[Path] = set()
     for path in candidates:
@@ -2924,6 +2928,11 @@ class WebView2GlassHost:
             return
         self._post_to_sta(lambda: self._sta_set_position(px, py))
 
+    def set_theme(self, dark: bool) -> None:
+        """Update Win11 immersive dark-mode attribute on the STA thread without disturbing glass styles."""
+        flag = bool(dark)
+        self._post_to_sta(lambda: self._sta_set_theme(flag))
+
     def suspend_idle(self) -> dict[str, Any]:
         """Suspend idle WebView2 (hides BEFORE ``TrySuspend``, lowers memory target level)."""
         with self._lock:
@@ -2943,12 +2952,16 @@ class WebView2GlassHost:
 
             def _do() -> None:
                 try:
-                    box.update(suspend_webview_idle(ctrl, wv, pin_table=self._pins))
+                    with self._lock:
+                        c_ptr = self._ctrl_ptr
+                        w_ptr = self._webview_ptr
+                    if c_ptr and w_ptr:
+                        box.update(suspend_webview_idle(c_ptr, w_ptr, pin_table=self._pins))
                 finally:
                     done.set()
 
             self._post_to_sta(_do)
-            done.wait(timeout=3.0)
+            done.wait(timeout=1.0)
             return box
         return suspend_webview_idle(ctrl, wv, pin_table=self._pins)
 
@@ -2971,12 +2984,16 @@ class WebView2GlassHost:
 
             def _do() -> None:
                 try:
-                    box.update(resume_webview_from_idle(ctrl, wv))
+                    with self._lock:
+                        c_ptr = self._ctrl_ptr
+                        w_ptr = self._webview_ptr
+                    if c_ptr and w_ptr:
+                        box.update(resume_webview_from_idle(c_ptr, w_ptr))
                 finally:
                     done.set()
 
             self._post_to_sta(_do)
-            done.wait(timeout=3.0)
+            done.wait(timeout=1.0)
             return box
         return resume_webview_from_idle(ctrl, wv)
 
@@ -3184,13 +3201,33 @@ class WebView2GlassHost:
             return
         _com_call(self._webview_ptr, VTABLE_WV2_POST_WEB_MESSAGE_AS_JSON, HRESULT, (ctypes.c_wchar_p,), text)
 
+    def _sta_set_theme(self, dark: bool) -> None:
+        if not self._hwnd or not IS_WIN:
+            return
+        with contextlib.suppress(Exception):
+            dwmapi = _win_dll("dwmapi", use_last_error=True)
+            dwmapi.DwmSetWindowAttribute.argtypes = [HWND, DWORD, ctypes.c_void_p, DWORD]
+            dwmapi.DwmSetWindowAttribute.restype = HRESULT
+            val = BOOL(1 if dark else 0)
+            dwmapi.DwmSetWindowAttribute(
+                self._hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ctypes.byref(val), ctypes.sizeof(val)
+            )
+
     def _sta_show(self, *, activate: bool = False) -> None:
         if self._hwnd and IS_WIN:
             user32 = _win_dll("user32", use_last_error=True)
             with contextlib.suppress(TypeError, AttributeError):
                 user32.ShowWindow.argtypes = [HWND, INT]
                 user32.ShowWindow.restype = BOOL
-            user32.ShowWindow(self._hwnd, SW_SHOW if activate else SW_SHOWNOACTIVATE)
+                user32.IsIconic.argtypes = [HWND]
+                user32.IsIconic.restype = BOOL
+            is_iconic = False
+            with contextlib.suppress(Exception):
+                is_iconic = bool(user32.IsIconic(self._hwnd))
+            if is_iconic:
+                user32.ShowWindow(self._hwnd, 9)  # SW_RESTORE
+            else:
+                user32.ShowWindow(self._hwnd, SW_SHOW if activate else SW_SHOWNOACTIVATE)
             if activate:
                 handle_request_focus(self._hwnd, user32=user32, post_deferred_focus=True)
         if self._ctrl_ptr:
@@ -3220,7 +3257,20 @@ class WebView2GlassHost:
             user32 = _win_dll("user32", use_last_error=True)
             user32.SetWindowPos.argtypes = [HWND, HWND, INT, INT, INT, INT, UINT]
             user32.SetWindowPos.restype = BOOL
-            user32.SetWindowPos(self._hwnd, 0, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)
+            user32.GetWindowRect.argtypes = [HWND, ctypes.POINTER(RECT)]
+            user32.GetWindowRect.restype = BOOL
+            rc = RECT()
+            moved = False
+            if user32.GetWindowRect(self._hwnd, ctypes.byref(rc)):
+                wa = self._query_monitor_work_area(self._hwnd)
+                cx, cy = clamp_window_position(int(rc.left), int(rc.top), w, h, wa)
+                if cx != int(rc.left) or cy != int(rc.top):
+                    user32.SetWindowPos(self._hwnd, 0, cx, cy, w, h, SWP_NOZORDER | SWP_NOACTIVATE)
+                    with self._lock:
+                        self.position = (cx, cy)
+                    moved = True
+            if not moved:
+                user32.SetWindowPos(self._hwnd, 0, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)
             with contextlib.suppress(Exception):
                 get_dpi = getattr(user32, "GetDpiForWindow", None)
                 if get_dpi is not None:
@@ -3399,16 +3449,33 @@ class WebView2GlassHost:
                     return 0
                 if msg == WM_DPICHANGED and lparam:
                     suggested = ctypes.cast(lparam, ctypes.POINTER(RECT)).contents
+                    new_dpi = int(wparam & 0xFFFF) or 96
+                    dpi_sc = max(1.0, float(new_dpi) / 96.0)
+
+                    def _dpi_resize_visuals(vw: int, vh: int) -> None:
+                        if self._compositor is None:
+                            return
+                        lw = vw / dpi_sc
+                        lh = vh / dpi_sc
+                        is_orb = lw <= 72 and lh <= 72
+                        rad = (
+                            float(min(vw, vh)) / 2.0
+                            if is_orb
+                            else (min(float(vh) / 2.0, 29.0 * dpi_sc) if lh <= 104 else 20.0 * dpi_sc)
+                        )
+                        self._compositor.resize(vw, vh, corner_radius=rad, show_backdrop=not is_orb)
+
                     w, h = handle_wm_dpichanged(
                         hwnd,
                         suggested,
                         controller_ptr=self._ctrl_ptr,
                         set_window_pos=user32.SetWindowPos,
-                        on_resize_visuals=(self._compositor.resize if self._compositor is not None else None),
+                        on_resize_visuals=_dpi_resize_visuals,
                     )
                     with self._lock:
                         self.width = w
                         self.height = h
+                        self.position = (int(suggested.left), int(suggested.top))
                     return 0
                 if msg == WM_EXITSIZEMOVE:
                     rc = RECT()
@@ -3433,12 +3500,20 @@ class WebView2GlassHost:
                         def_window_proc=user32.DefWindowProcW,
                     )
                 if msg == WM_LBUTTONDOWN:
+                    with contextlib.suppress(Exception):
+                        user32.SetCapture(hwnd)
                     click_pt = (
                         ctypes.c_int16(lparam & 0xFFFF).value,
                         ctypes.c_int16((lparam >> 16) & 0xFFFF).value,
                     )
-                    if _is_in_focus_zone(hwnd, click_pt):
+                    fg_now = 0
+                    with contextlib.suppress(Exception):
+                        fg_now = int(user32.GetForegroundWindow() or 0)
+                    if fg_now != hwnd and _is_in_focus_zone(hwnd, click_pt):
                         handle_request_focus(hwnd, user32=user32, post_deferred_focus=True)
+                elif msg == WM_LBUTTONUP:
+                    with contextlib.suppress(Exception):
+                        user32.ReleaseCapture()
                 if msg in _WIN32_TO_WV2_MOUSE_EVENT and self._comp_ctrl_ptr:
                     ev_kind = _WIN32_TO_WV2_MOUSE_EVENT[msg]
                     vkeys = int(wparam) & 0xFFFF

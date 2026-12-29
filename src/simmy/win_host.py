@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import collections
 import contextlib
 import copy
 import inspect
@@ -983,11 +984,14 @@ def _display_tuple(disp: Any) -> tuple[int, int, int, int, float]:
     if disp is None:
         return (0, 0, 1920, 1080, 1.0)
     if isinstance(disp, dict):
+        origin = disp.get("origin")
+        ox = int(origin[0]) if isinstance(origin, (list, tuple)) and len(origin) >= 2 else 0
+        oy = int(origin[1]) if isinstance(origin, (list, tuple)) and len(origin) >= 2 else 0
         return (
-            int(disp.get("x", 0)),
-            int(disp.get("y", 0)),
-            int(disp.get("width", disp.get("w", 1920))),
-            int(disp.get("height", disp.get("h", 1080))),
+            int(disp.get("x", ox)),
+            int(disp.get("y", oy)),
+            int(disp.get("width", disp.get("w", disp.get("width_pt", 1920)))),
+            int(disp.get("height", disp.get("h", disp.get("height_pt", 1080)))),
             float(disp.get("scale", 1.0)),
         )
     if isinstance(disp, (tuple, list)) and len(disp) >= 4:
@@ -996,8 +1000,8 @@ def _display_tuple(disp: Any) -> tuple[int, int, int, int, float]:
     return (
         int(getattr(disp, "x", 0)),
         int(getattr(disp, "y", 0)),
-        int(getattr(disp, "width", getattr(disp, "w", 1920))),
-        int(getattr(disp, "height", getattr(disp, "h", 1080))),
+        int(getattr(disp, "width", getattr(disp, "w", getattr(disp, "width_pt", 1920)))),
+        int(getattr(disp, "height", getattr(disp, "h", getattr(disp, "height_pt", 1080)))),
         float(getattr(disp, "scale", 1.0)),
     )
 
@@ -1138,6 +1142,15 @@ class SimmyHost:
         self._barge_in_streak = 0
         self._last_mic_ui_push = 0.0
         self._user_speech_started_at = 0.0
+        self._last_mic_voiced_at = 0.0
+        self._mic_sample_rate: int = 24000
+        self._mic_noise_floor: float = 0.0025
+        self._mic_pre_roll: collections.deque[bytes] = collections.deque(maxlen=12)
+        self._soft_ducked_at: float = 0.0
+        self._drop_audio_until: float = 0.0
+        self._speaker_open_failed_at: float = 0.0
+        self._last_own_input_at = 0.0
+        self._last_takeover_at = 0.0
         self._mic_queue: queue.SimpleQueue[bytes] = queue.SimpleQueue()
         self.backchannel_filter: BackchannelFilter = BackchannelFilter()
 
@@ -1358,6 +1371,10 @@ class SimmyHost:
             if isinstance(cw, (int, float)) and 0 <= int(cw) <= 40:
                 self._chrome_w = int(cw)
             self._resize_ui_window(w, h)
+        elif kind == "set_panel":
+            p = str(msg.get("panel") or "").strip().lower()
+            if p in VALID_PANELS:
+                self.panel = p
         elif kind == "drag_start":
             self._begin_ui_drag()
         elif kind == "move_by":
@@ -1367,7 +1384,9 @@ class SimmyHost:
                 with contextlib.suppress(Exception):
                     self.native.move_window_by(self.ui_hwnd, dx, dy)
         elif kind == "minimize":
-            if self.ui_hwnd and self.native is not None and hasattr(self.native, "minimize_window"):
+            if self.ui_host is not None:
+                await self._hide_ui_window()
+            elif self.ui_hwnd and self.native is not None and hasattr(self.native, "minimize_window"):
                 with contextlib.suppress(Exception):
                     self.native.minimize_window(self.ui_hwnd)
         elif kind == "toggle_maximize":
@@ -1784,8 +1803,9 @@ class SimmyHost:
         self.negation_lock.update_from_turn(text, from_user=True)
         if self.brain_ws is not None:
             await self._capture_and_send_frame()
-        jpeg_bytes: bytes | None = self._last_frame_jpeg or None
-        if jpeg_bytes is None:
+            jpeg_bytes: bytes | None = self._last_frame_jpeg or None
+        else:
+            jpeg_bytes = None
             cap = self._ensure_capture()
             if cap is not None:
                 with contextlib.suppress(Exception):
@@ -1793,6 +1813,18 @@ class SimmyHost:
                     jpeg_bytes = self._extract_jpeg_bytes(grabbed) or None
                     if jpeg_bytes:
                         self._last_frame_jpeg = jpeg_bytes
+                    if isinstance(grabbed, tuple):
+                        if len(grabbed) >= 3:
+                            self._last_frame_size = (max(1, int(grabbed[1])), max(1, int(grabbed[2])))
+                        if len(grabbed) >= 4 and isinstance(grabbed[3], tuple) and len(grabbed[3]) == 4:
+                            self._last_display_rect = (
+                                int(grabbed[3][0]),
+                                int(grabbed[3][1]),
+                                max(1, int(grabbed[3][2])),
+                                max(1, int(grabbed[3][3])),
+                            )
+            if jpeg_bytes is None:
+                jpeg_bytes = self._last_frame_jpeg or None
 
         uia_summary, uia_elements = await self._capture_uia_summary()
         vfs_block = ""
@@ -1827,10 +1859,14 @@ class SimmyHost:
             del self._track_a_history[:-12]
 
         any_mutated = False
+        replied_via_tool = False
         if getattr(result, "ok", False):
             tool_calls = getattr(result, "tool_calls", None) or []
             for tc in tool_calls:
                 if isinstance(tc, dict):
+                    tc_name = str(tc.get("name") or "").strip().lower()
+                    if tc_name in ("done", "say"):
+                        replied_via_tool = True
                     ok_tc, _err_tc, mutated = await self._execute_track_a_tool_call(tc, uia_elements=uia_elements)
                     any_mutated = any_mutated or mutated
                     if not ok_tc:
@@ -1838,11 +1874,18 @@ class SimmyHost:
             if any_mutated and self.brain_ws is not None and not self.paused:
                 await self._capture_and_send_frame()
             reply_text = str(getattr(result, "text", "") or "").strip()
-            if reply_text:
+            if reply_text and not replied_via_tool:
                 self.append_chat_history("assistant", reply_text)
                 await self.broadcast_ui({"type": "transcript", "role": "agent", "text": reply_text, "final": True})
         elif getattr(result, "blocked_reason", ""):
             await self.emit_log(f"Track A blocked: {result.blocked_reason}")
+        else:
+            err_msg = str(getattr(result, "error", "") or "Gemini request failed.")
+            await self.emit_log(f"Track A error: {err_msg}")
+            rl = detect_rate_limit_cooldown("rate_limit" if "429" in err_msg else "track_a", err_msg)
+            if rl:
+                await self.broadcast_ui({"type": "cooldown", "seconds": rl[0], "reason": rl[1]})
+            await self.broadcast_ui({"type": "toast", "ok": False, "message": err_msg[:180]})
         return result
 
     async def _handle_toggle_mic(self) -> None:
@@ -3203,12 +3246,15 @@ class SimmyHost:
     def _start_mic_device(self) -> bool:
         if self.mic is not None or self.full_duplex_audio is not None:
             return True
-        # Drain any stale buffered chunks
+        # Drain any stale buffered chunks & reset adaptive voice gate state
         while True:
             try:
                 self._mic_queue.get_nowait()
             except queue.Empty:
                 break
+        self._last_mic_voiced_at = 0.0
+        self._mic_noise_floor = 0.0025
+        self._mic_pre_roll.clear()
         if sys.platform == "win32" and (
             self.native is None or getattr(self.native, "__name__", "").endswith("win_native")
         ):
@@ -3219,10 +3265,14 @@ class SimmyHost:
                     input_device_id=self.settings.get("mic_device_id") or None,
                     output_device_id=self.settings.get("speaker_device_id") or None,
                 )
-                if engine.start() and getattr(engine, "backend_name", "none") != "none":
+                if engine.start(wait_ready_s=4.5) and getattr(engine, "backend_name", "none") != "none":
                     self.full_duplex_audio = engine
                     self.mic = engine
+                    self._mic_sample_rate = int(getattr(engine, "sample_rate", 16000) or 16000)
+                    self._sync_live_input_audio_rate()
                     return True
+                if getattr(engine, "last_error", ""):
+                    log.debug("FullDuplexAudioEngine did not start (%s); trying MicRecorder", engine.last_error)
                 with contextlib.suppress(Exception):
                     engine.stop()
             except Exception as exc:
@@ -3233,12 +3283,16 @@ class SimmyHost:
             rec = self.native.MicRecorder(on_chunk=self._on_mic_chunk)
             rec.start()
             self.mic = rec
+            self._mic_sample_rate = 24000
+            self._sync_live_input_audio_rate()
             return True
         except Exception as exc:
             log.warning("MicRecorder failed: %s", exc)
             return False
 
     def _stop_mic_device(self) -> None:
+        self._last_mic_voiced_at = 0.0
+        self._mic_pre_roll.clear()
         if self.full_duplex_audio is not None:
             with contextlib.suppress(Exception):
                 self.full_duplex_audio.stop()
@@ -3251,8 +3305,28 @@ class SimmyHost:
             self.mic.stop()
         self.mic = None
 
+    def _sync_live_input_audio_rate(self) -> None:
+        """Keep in-process LiveAgent's input sample rate aligned with the active Windows mic."""
+        if self._brain_transport_mode != "in_process":
+            return
+        sessions = getattr(self.hub, "sessions", None)
+        if not isinstance(sessions, dict):
+            return
+        for sess in list(sessions.values()):
+            live_agent = getattr(sess, "live", None)
+            if live_agent is not None:
+                live_agent.input_audio_rate = int(self._mic_sample_rate or 24000)
+
+    def _restore_tts_volume(self) -> None:
+        self._soft_ducked_at = 0.0
+        if self.audio_engine is not None and hasattr(self.audio_engine, "set_tts_volume"):
+            with contextlib.suppress(Exception):
+                self.audio_engine.set_tts_volume(1.0)
+
     def _ensure_speaker(self) -> None:
         if self.speaker is not None:
+            return
+        if self._speaker_open_failed_at > 0.0 and (time.monotonic() - self._speaker_open_failed_at) < 10.0:
             return
         if self.native is None or not hasattr(self.native, "SpeakerPlayer"):
             return
@@ -3260,7 +3334,9 @@ class SimmyHost:
             sp = self.native.SpeakerPlayer()
             sp.start()
             self.speaker = sp
+            self._speaker_open_failed_at = 0.0
         except Exception as exc:
+            self._speaker_open_failed_at = time.monotonic()
             log.warning("SpeakerPlayer unavailable: %s", exc)
             self.speaker = None
 
@@ -3268,9 +3344,7 @@ class SimmyHost:
         if self.speaker is not None:
             with contextlib.suppress(Exception):
                 self.speaker.flush()
-        if self.audio_engine is not None and hasattr(self.audio_engine, "set_tts_volume"):
-            with contextlib.suppress(Exception):
-                self.audio_engine.set_tts_volume(1.0)
+        self._restore_tts_volume()
         if self.backchannel_filter is not None and hasattr(self.backchannel_filter, "reset"):
             with contextlib.suppress(Exception):
                 self.backchannel_filter.reset()
@@ -3327,16 +3401,43 @@ class SimmyHost:
         """Pump Echo-Guarded mic audio + on-demand screen frames to the local brain."""
         while not self.stop_event.is_set():
             try:
+                if self.mic is not None and not (self.brain_ws is not None and self.live_on and self.mic_on):
+                    self._drain_mic_chunks()
+
                 if self.brain_ws is not None and self.live_on and self.mic_on and self.mic is not None:
                     chunks = self._drain_mic_chunks()
                     aec_backend = str(getattr(self.audio_engine, "backend_name", "") or "").lower()
                     hw_aec_active = aec_backend in ("aec_dmo", "aec")
                     echo_guarded = self._is_echo_guarded()
+                    now_mic = time.monotonic()
+
+                    # Watchdog: never let TTS stay soft-ducked at 15% after agent stops speaking or >1.5s.
+                    agent_speaking = self._is_speaker_playing() or echo_guarded
+                    if self._soft_ducked_at > 0.0 and (not agent_speaking or (now_mic - self._soft_ducked_at) >= 1.5):
+                        self._restore_tts_volume()
+
+                    async def _send_with_adaptive_gate(chunk_bytes: bytes, rms_val: float, now_ts: float) -> None:
+                        gate_thresh = max(0.003, min(0.014, self._mic_noise_floor * 2.5))
+                        was_open = self._last_mic_voiced_at > 0.0 and (now_ts - self._last_mic_voiced_at) <= 1.6
+                        if rms_val >= gate_thresh:
+                            if not was_open and self._mic_pre_roll:
+                                for pre_chunk in list(self._mic_pre_roll):
+                                    await self._send_audio_chunk(pre_chunk)
+                                self._mic_pre_roll.clear()
+                            self._last_mic_voiced_at = now_ts
+                            await self._send_audio_chunk(chunk_bytes)
+                        else:
+                            # Slowly adapt ambient noise floor on quiet frames
+                            self._mic_noise_floor = max(
+                                0.0015, min(0.012, self._mic_noise_floor * 0.98 + rms_val * 0.02)
+                            )
+                            if was_open:
+                                await self._send_audio_chunk(chunk_bytes)
+                            else:
+                                self._mic_pre_roll.append(chunk_bytes)
+
                     if hw_aec_active:
-                        # Hardware AEC already cancels speaker echo; forward normal speech so
-                        # BackchannelFilter (VAD soft-duck -> classify_utterance) operates cleanly.
                         self._barge_in_streak = 0
-                        agent_speaking = self._is_speaker_playing() or echo_guarded
                         new_level = 0.0
                         for chunk in chunks:
                             rms = self._pcm_rms(chunk)
@@ -3353,8 +3454,11 @@ class SimmyHost:
                                 ):
                                     with contextlib.suppress(Exception):
                                         self.audio_engine.set_tts_volume(self.backchannel_filter.soft_duck_volume)
-                            await self._send_audio_chunk(chunk)
+                                        self._soft_ducked_at = now_mic
+                            await _send_with_adaptive_gate(chunk, rms, now_mic)
                     elif echo_guarded:
+                        # Non-AEC fallback: do NOT run BackchannelFilter soft-ducking on uncancelled
+                        # speaker echo (would permanently duck TTS to 15%). Require loud near-field barge-in.
                         sp_lvl = self._speaker_output_level()
                         thresh = max(0.16, sp_lvl * 1.9 + 0.05)
                         barged_in = False
@@ -3362,27 +3466,17 @@ class SimmyHost:
                         for chunk in chunks:
                             if barged_in:
                                 last_rms = self._pcm_rms(chunk)
+                                self._last_mic_voiced_at = now_mic
                                 await self._send_audio_chunk(chunk)
                                 continue
                             rms = self._pcm_rms(chunk)
-                            if self.backchannel_filter is not None:
-                                vad_act = self.backchannel_filter.on_vad_frame(
-                                    rms,
-                                    agent_speaking=self._is_speaker_playing(),
-                                )
-                                if (
-                                    vad_act == BargeInAction.SOFT_DUCK.value
-                                    and self.audio_engine is not None
-                                    and hasattr(self.audio_engine, "set_tts_volume")
-                                ):
-                                    with contextlib.suppress(Exception):
-                                        self.audio_engine.set_tts_volume(self.backchannel_filter.soft_duck_volume)
                             if rms >= thresh:
                                 self._barge_in_streak += 1
                                 if self._barge_in_streak >= 2:
-                                    # 2 consecutive loud near-field chunks -> instant barge-in!
                                     self._flush_speaker()
                                     self._barge_in_streak = 0
+                                    self._last_mic_voiced_at = now_mic
+                                    self._drop_audio_until = now_mic + 0.6
                                     barged_in = True
                                     last_rms = rms
                                     await self._send_audio_chunk(chunk)
@@ -3393,8 +3487,9 @@ class SimmyHost:
                         self._barge_in_streak = 0
                         new_level = 0.0
                         for chunk in chunks:
-                            new_level = self._pcm_rms(chunk)
-                            await self._send_audio_chunk(chunk)
+                            rms = self._pcm_rms(chunk)
+                            new_level = rms
+                            await _send_with_adaptive_gate(chunk, rms, now_mic)
 
                     now = time.monotonic()
                     if abs(new_level - self.mic_level) > 0.015 or (now - self._last_mic_ui_push) >= 0.08:
@@ -3419,9 +3514,16 @@ class SimmyHost:
     async def _send_audio_chunk(self, pcm: bytes) -> None:
         if self.brain_ws is None or not pcm:
             return
+        payload_pcm = pcm
+        if self._brain_transport_mode == "in_process":
+            self._sync_live_input_audio_rate()
+        elif self._mic_sample_rate != 24000:
+            from .live.base import resample_pcm16
+
+            payload_pcm = resample_pcm16(pcm, self._mic_sample_rate, 24000)
         self._audio_seq += 1
         header = HEADER.pack(2, time.monotonic() - self._epoch, self._audio_seq)
-        await self.brain_ws.send(header + pcm)
+        await self.brain_ws.send(header + payload_pcm)
 
     # -------------------------------------------------------- Screen capture
     def _ensure_capture(self) -> Any:
@@ -3490,6 +3592,7 @@ class SimmyHost:
             seq=self._frame_seq,
             display=1,
             scale=self._display[4],
+            region=[int(disp_rect[0]), int(disp_rect[1]), int(disp_rect[2]), int(disp_rect[3])],
         )
         return True
 
@@ -3545,8 +3648,13 @@ class SimmyHost:
                 self.brain_ws = None
                 self.brain_ready = False
                 self.live_on = False
+                self._stop_mic_device()
                 self.mic_on = False
+                self.mic_level = 0.0
                 self.task_active = False
+                if self.volume_ducker is not None and hasattr(self.volume_ducker, "restore"):
+                    with contextlib.suppress(Exception):
+                        self.volume_ducker.restore()
                 with contextlib.suppress(Exception):
                     await client_end.close()
                 if not hub_task.done():
@@ -3564,6 +3672,8 @@ class SimmyHost:
         body = payload[HEADER.size :]
         if kind == 3 and body and self.live_on:
             if self.settings.get("mute_replies", False):
+                return
+            if self._drop_audio_until > 0.0 and time.monotonic() < self._drop_audio_until:
                 return
             self._last_voice_out_at = time.monotonic()
             self._ensure_speaker()
@@ -3623,7 +3733,13 @@ class SimmyHost:
                 "Paused": "paused",
                 "Listening": "listening" if self.mic_on else ("thinking" if self.task_active else "idle"),
             }.get(label, "idle")
-            await self.emit_state(mapped)
+            if mapped == "paused":
+                self.paused = True
+                self.task_active = False
+            if mapped == "working":
+                await self.emit_state(mapped)
+            else:
+                await self.emit_state(mapped, action_status="")
         elif kind == "computer.commands":
             await self._handle_computer_commands(data)
         elif kind == "ax.query":
@@ -3634,7 +3750,7 @@ class SimmyHost:
             role = str(data.get("role") or "agent")
             text = str(data.get("text") or "")
             is_final = bool(data.get("final", data.get("is_final", False)))
-            if role == "user" and text.strip():
+            if role == "user" and is_final and text.strip():
                 if (
                     self._is_speaker_playing()
                     or data.get("interrupted") is not None
@@ -3646,15 +3762,14 @@ class SimmyHost:
                         server_interrupted=bool(data.get("interrupted", False)),
                     )
                     if action == BargeInAction.BACKCHANNEL_RESTORE.value:
-                        if self.full_duplex_audio is not None and hasattr(self.full_duplex_audio, "set_tts_volume"):
-                            with contextlib.suppress(Exception):
-                                self.full_duplex_audio.set_tts_volume(1.0)
+                        self._restore_tts_volume()
                     elif action == BargeInAction.BARGE_IN.value and (
                         self._is_speaker_playing() or bool(data.get("interrupted", False))
                     ):
                         self._flush_speaker()
             if role == "agent" and is_final:
                 self.task_active = False
+                self._restore_tts_volume()
                 await self.emit_state("listening" if self.mic_on else "idle", action_status="")
             if is_final and text.strip():
                 self.append_chat_history(role, text)
@@ -3685,6 +3800,9 @@ class SimmyHost:
                 self._stop_mic_device()
                 self.mic_on = False
                 self.mic_level = 0.0
+                if self.volume_ducker is not None and hasattr(self.volume_ducker, "restore"):
+                    with contextlib.suppress(Exception):
+                        self.volume_ducker.restore()
                 if self._suppress_live_stop_idle:
                     self._suppress_live_stop_idle = False
                     if self.task_active:
@@ -3731,6 +3849,10 @@ class SimmyHost:
                     should_flush = True
             if who == "user" and not active:
                 self._user_speech_started_at = 0.0
+            if who == "agent" and not active:
+                self.task_active = False
+                self._restore_tts_volume()
+                await self.emit_state("listening" if self.mic_on else "idle", action_status="")
             if should_flush:
                 self._flush_speaker()
         elif kind == "task.updated":
@@ -4001,6 +4123,8 @@ class SimmyHost:
             speed,
             mode,
         )
+        if ok and verb in MUTATING:
+            self._last_own_input_at = time.monotonic()
         if verb == "arrange" and ok:
             self._record_window_geometry_undo(
                 before_arrange_snapshot,
@@ -4467,10 +4591,16 @@ class SimmyHost:
                 self.native.hide_window(self.ui_hwnd)
 
     def _apply_window_theme(self) -> None:
+        dark = self.settings.get("theme", "dark") == "dark"
+        if self.ui_host is not None:
+            set_theme_fn = getattr(self.ui_host, "set_theme", None)
+            if callable(set_theme_fn):
+                with contextlib.suppress(Exception):
+                    set_theme_fn(dark)
+            return
         if not self.ui_hwnd or self.native is None or not hasattr(self.native, "style_glass_window"):
             return
         exclude_capture = os.environ.get("SIMMY_ALLOW_CAPTURE_TEST") != "1"
-        dark = self.settings.get("theme", "dark") == "dark"
         with contextlib.suppress(Exception):
             self.native.style_glass_window(
                 self.ui_hwnd,
@@ -4611,16 +4741,30 @@ class SimmyHost:
     def _begin_ui_drag(self) -> None:
         if not self.ui_hwnd or self.native is None or not hasattr(self.native, "begin_window_drag"):
             return
+        is_native_host = self.ui_host is not None
+
+        def _on_drag_done(fx: int, fy: int) -> None:
+            if self.ui_host is not None:
+                with contextlib.suppress(Exception):
+                    self.ui_host.position = (int(fx), int(fy))
+            self._on_ui_window_moved(int(fx), int(fy))
+
+        drag_fn = self.native.begin_window_drag
+        kwargs = _filter_supported_kwargs(drag_fn, {"frameless": is_native_host, "on_done": _on_drag_done})
         with contextlib.suppress(Exception):
-            self.native.begin_window_drag(self.ui_hwnd)
+            drag_fn(self.ui_hwnd, **kwargs)
 
     def _capture_external_foreground(self, candidate: int = 0) -> None:
         fg = candidate
         if not fg and self.native is not None and hasattr(self.native, "foreground_hwnd"):
             with contextlib.suppress(Exception):
                 fg = int(self.native.foreground_hwnd() or 0)
-        if fg and fg != self.ui_hwnd:
-            self.prev_foreground_hwnd = fg
+        if not fg or fg == self.ui_hwnd:
+            return
+        fg_pid = self._get_hwnd_pid(fg)
+        if fg_pid and fg_pid in self.own_pids:
+            return
+        self.prev_foreground_hwnd = fg
 
     def _restore_external_focus(self) -> None:
         if not self.prev_foreground_hwnd or self.native is None or not hasattr(self.native, "restore_foreground"):
@@ -4628,7 +4772,7 @@ class SimmyHost:
         with contextlib.suppress(Exception):
             self.native.restore_foreground(self.prev_foreground_hwnd)
 
-    def _show_ui_window(self, prev_foreground: int = 0) -> None:
+    def _show_ui_window(self, prev_foreground: int = 0, *, summon: bool = False) -> None:
         self._capture_external_foreground(prev_foreground)
         if self.ui_host is not None and hasattr(self.ui_host, "show"):
             with contextlib.suppress(Exception):
@@ -4640,12 +4784,20 @@ class SimmyHost:
                 req_focus = getattr(self.ui_host, "request_focus", None)
                 if callable(req_focus):
                     req_focus()
+            if summon and self.loop is not None and not self.loop.is_closed():
+                self.loop.call_soon_threadsafe(
+                    lambda: asyncio.create_task(self.broadcast_ui({"type": "summon", "focus_input": True}))
+                )
             return
         if not self.ui_hwnd or self.native is None:
             return
         if hasattr(self.native, "show_window"):
             with contextlib.suppress(Exception):
                 self.native.show_window(self.ui_hwnd)
+        if summon and self.loop is not None and not self.loop.is_closed():
+            self.loop.call_soon_threadsafe(
+                lambda: asyncio.create_task(self.broadcast_ui({"type": "summon", "focus_input": True}))
+            )
 
     async def _hide_ui_window(self) -> None:
         if self.ui_host is not None and hasattr(self.ui_host, "hide"):
@@ -4666,11 +4818,16 @@ class SimmyHost:
                     visible = bool(self.native.is_window_visible(self.ui_hwnd))
             else:
                 visible = bool(getattr(self.ui_host, "visible", getattr(self.ui_host, "_visible", True)))
-            if visible:
+            is_foreground = True
+            if visible and self.ui_hwnd and self.native is not None and hasattr(self.native, "foreground_hwnd"):
+                with contextlib.suppress(Exception):
+                    is_foreground = int(self.native.foreground_hwnd() or 0) == self.ui_hwnd
+            # Wake dot -> compact or bring unfocused visible window to front instead of hiding it!
+            if visible and self.panel != "dot" and is_foreground:
                 if self.loop is not None:
                     self.loop.call_soon_threadsafe(lambda: asyncio.create_task(self._hide_ui_window()))
             else:
-                self._show_ui_window(prev_foreground)
+                self._show_ui_window(prev_foreground, summon=True)
             return
         if not self.ui_hwnd or self.native is None:
             return
@@ -4678,11 +4835,11 @@ class SimmyHost:
         if hasattr(self.native, "is_window_visible"):
             with contextlib.suppress(Exception):
                 visible = bool(self.native.is_window_visible(self.ui_hwnd))
-        if visible:
+        if visible and self.panel != "dot":
             if self.loop is not None:
                 self.loop.call_soon_threadsafe(lambda: asyncio.create_task(self._hide_ui_window()))
         else:
-            self._show_ui_window(prev_foreground)
+            self._show_ui_window(prev_foreground, summon=True)
 
     def _handle_tray_event(self, kind: str, payload: dict[str, Any]) -> None:
         prev_fg = int(payload.get("prev_foreground") or 0)
@@ -4788,6 +4945,10 @@ class SimmyHost:
             )
 
     def _on_physical_takeover(self, reason: str = "") -> None:
+        now = time.monotonic()
+        if (now - self._last_takeover_at) < 1.0:
+            return
+        self._last_takeover_at = now
         log.info("Physical user takeover detected (%s); stopping automation.", reason or "input")
         if self.loop is not None and not self.loop.is_closed():
             self.loop.call_soon_threadsafe(lambda: asyncio.create_task(self._handle_stop(scope="user-input")))

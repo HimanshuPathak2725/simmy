@@ -3,95 +3,154 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Simmy — Real-time Windows desktop AI assistant</title>
-  <meta name="description" content="Open-source, strictly ₹0, real-time Windows desktop AI assistant powered by Google Gemini 3.8 Live. 32.6 MB per-user MSI, 100% PSF-signed Python runtime, zero local AI bloat.">
-  <meta name="theme-color" content="#0c0d0e">
-  <meta property="og:title" content="Simmy — Real-time Windows desktop AI assistant">
-  <meta property="og:description" content="Sees your screen, talks over native Windows audio, and runs strictly on Google Gemini Free Tier. 32.6 MB · 100% PSF-signed · Zero admin.">
+  <title>Simmy — Real-time Windows 11 desktop AI assistant</title>
+  <meta name="description" content="Open-source, strictly ₹0, real-time Windows 10/11 desktop AI assistant powered by Google Gemini 3.8 Live. 12.8 MB per-user MSI, 31/31 Authenticode-signed binaries, WebView2 GPU Acrylic, zero open TCP ports, zero local AI bloat.">
+  <meta name="theme-color" id="themeColorMeta" content="#0b0d14">
+  <link rel="canonical" href="https://himanshupathak2725.github.io/simmy/">
+  <link rel="icon" href="simmy.ico" sizes="any">
+  <link rel="icon" type="image/png" href="simmy-icon-256.png">
+  <link rel="apple-touch-icon" href="simmy-icon-256.png">
+  <meta property="og:title" content="Simmy v0.3.3 — Real-time Windows 11 desktop AI assistant">
+  <meta property="og:description" content="Gemini 3.8 Live voice &amp; vision over Microsoft-signed WebView2 GPU Acrylic. 12.8 MB per-user MSI · 31/31 signed SAC-clean binaries · Zero open TCP ports · Strictly ₹0.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://himanshupathak2725.github.io/simmy/">
   <meta property="og:image" content="https://himanshupathak2725.github.io/simmy/og-card.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Simmy v0.3.3 frosted dark liquid-glass pill and luminous 3D violet-sky Living Orb for Windows 11. 12.8 MB MSI, 31/31 signed binaries, zero local AI, strictly free tier.">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Simmy — Real-time Windows desktop AI assistant">
-  <meta name="twitter:description" content="Gemini 3.8 Live voice & vision · 32.6 MB per-user MSI · 100% PSF-signed · Strictly free tier · MIT open source.">
+  <meta name="twitter:title" content="Simmy v0.3.3 — Real-time Windows 11 desktop AI assistant">
+  <meta name="twitter:description" content="Gemini 3.8 Live voice &amp; vision · WebView2 GPU Acrylic · 12.8 MB MSI · 31/31 signed binaries · Zero open TCP ports · Strictly ₹0 · MIT open source.">
   <meta name="twitter:image" content="https://himanshupathak2725.github.io/simmy/og-card.png">
-  <link rel="icon" type="image/png" href="simmy-icon-256.png">
+  <meta name="twitter:image:alt" content="Simmy v0.3.3 frosted dark liquid-glass pill and luminous 3D violet-sky Living Orb for Windows 11.">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Simmy",
+    "alternateName": "Simmy Desktop AI Assistant",
+    "softwareVersion": "0.3.3",
+    "applicationCategory": "UtilitiesApplication",
+    "operatingSystem": "Windows 10 (build 19041+), Windows 11 (x64)",
+    "description": "Open-source, strictly free-tier real-time Windows desktop AI assistant powered by Google Gemini 3.8 Live with Microsoft-signed WebView2 GPU Acrylic, 144 FPS DirectComposition Ghost Cursor, 4-rung background-first automation, and zero unsigned binaries.",
+    "url": "https://himanshupathak2725.github.io/simmy/",
+    "downloadUrl": "https://github.com/HimanshuPathak2725/simmy/releases/latest/download/Simmy-x64.msi",
+    "installUrl": "https://himanshupathak2725.github.io/simmy/#install",
+    "softwareRequirements": "Windows 10 (build 19041 or newer) or Windows 11 on x64; free Google AI Studio API key",
+    "fileSize": "12.8 MB",
+    "license": "https://opensource.org/licenses/MIT",
+    "isAccessibleForFree": true,
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "INR"
+    },
+    "author": {
+      "@type": "Person",
+      "name": "Himanshu Pathak",
+      "url": "https://github.com/HimanshuPathak2725"
+    },
+    "codeRepository": "https://github.com/HimanshuPathak2725/simmy"
+  }
+  </script>
   <style>
     /* ========================================================================
-       Simmy — Quiet Graphite & Paper Design System
-       Restrained surface ladder, hairline inset rings, editorial two-tone type.
+       Simmy v0.3.3 — Smoked Blue-Graphite & Crystal Alabaster Design System
+       Zero external CDN dependencies · Authentic Liquid-Glass Living Orb Craft
        ======================================================================== */
     :root {
       --font-sans: 'Segoe UI Variable Display', 'Segoe UI Variable Text', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
       --font-mono: 'Cascadia Mono', 'Cascadia Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       --ease: cubic-bezier(0.22, 1, 0.36, 1);
-      --container: 1040px;
-      --measure: 680px;
+      --container: 1060px;
+      --measure: 700px;
+      --accent-violet: #8b5cf6;
+      --accent-lavender: #b9a4ff;
+      --accent-sky: #38bdf8;
+      --accent-emerald: #34d399;
+      --accent-amber: #fbbf24;
+      --accent-rose: #fb7185;
     }
 
     html[data-theme="dark"] {
       color-scheme: dark;
-      --bg: #0c0d0e;
-      --surface-1: #121315;
-      --surface-2: #17181b;
-      --surface-3: #1e2024;
-      --hairline: rgba(255, 255, 255, 0.08);
-      --hairline-strong: rgba(255, 255, 255, 0.14);
-      --inset-top: inset 0 1px 0 0 rgba(255, 255, 255, 0.05);
-      --inset-ring: inset 0 0 0 1px rgba(255, 255, 255, 0.09);
-      --fg: #f5f6f7;
-      --fg-muted: #8b9098;
-      --fg-subtle: #5c6068;
+      --bg: #0b0d14;
+      --surface-1: #11141f;
+      --surface-2: #171b29;
+      --surface-3: #1f2436;
+      --hairline: rgba(255, 255, 255, 0.085);
+      --hairline-strong: rgba(255, 255, 255, 0.16);
+      --inset-top: inset 0 1px 0 0 rgba(255, 255, 255, 0.065);
+      --inset-ring: inset 0 0 0 1px rgba(255, 255, 255, 0.095);
+      --fg: #f5f7ff;
+      --fg-muted: #a6aec4;
+      --fg-subtle: #8b93ab;
       --primary: #ffffff;
-      --primary-hover: #eceef0;
-      --primary-fg: #0c0d0e;
-      --primary-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.6), 0 1px 3px 0 rgba(0, 0, 0, 0.4);
-      --stage-glow: radial-gradient(ellipse 64% 48% at 50% 0%, rgba(255, 255, 255, 0.065), transparent 70%);
-      --app-bg: #121216;
-      --app-border: #3a3a45;
-      --app-row-active: rgba(255, 255, 255, 0.09);
-      --app-shadow: 0 28px 70px rgba(0, 0, 0, 0.65), 0 2px 8px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.14);
-      --kbd-bg: #222428;
-      --kbd-fg: #c6cad2;
+      --primary-hover: #eaeef8;
+      --primary-fg: #0b0d14;
+      --primary-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.7), 0 2px 10px rgba(0, 0, 0, 0.45);
+      --secondary-bg: rgba(255, 255, 255, 0.055);
+      --secondary-hover: rgba(255, 255, 255, 0.11);
+      --accent-ring: #b9a4ff;
+      --hero-glow: radial-gradient(ellipse 68% 52% at 50% -6%, rgba(139, 92, 246, 0.17), rgba(56, 189, 248, 0.06) 48%, transparent 74%);
+      --stage-bg: #0f1320;
+      --stage-glow: radial-gradient(ellipse 70% 54% at 50% 0%, rgba(139, 92, 246, 0.13), rgba(56, 189, 248, 0.05) 55%, transparent 76%);
+      --kbd-bg: #202536;
+      --kbd-fg: #d5dbf0;
+      --code-bg: #0c0f19;
+      --badge-bg: rgba(139, 92, 246, 0.14);
+      --badge-border: rgba(185, 164, 255, 0.28);
+      --badge-fg: #d8ccff;
+      --pass-bg: rgba(52, 211, 153, 0.13);
+      --pass-fg: #6ee7b7;
     }
 
     html[data-theme="light"] {
       color-scheme: light;
       --bg: #ffffff;
-      --surface-1: #f5f5f6;
-      --surface-2: #ededf0;
-      --surface-3: #e4e4e8;
-      --hairline: rgba(17, 17, 19, 0.09);
-      --hairline-strong: rgba(17, 17, 19, 0.16);
-      --inset-top: inset 0 1px 0 0 rgba(255, 255, 255, 0.9);
-      --inset-ring: inset 0 0 0 1px rgba(17, 17, 19, 0.08);
-      --fg: #111113;
-      --fg-muted: #6e717a;
-      --fg-subtle: #9a9da6;
-      --primary: #111113;
-      --primary-hover: #242429;
+      --surface-1: #f5f7fb;
+      --surface-2: #eceff6;
+      --surface-3: #e1e6f0;
+      --hairline: rgba(17, 20, 32, 0.095);
+      --hairline-strong: rgba(17, 20, 32, 0.18);
+      --inset-top: inset 0 1px 0 0 rgba(255, 255, 255, 0.92);
+      --inset-ring: inset 0 0 0 1px rgba(17, 20, 32, 0.09);
+      --fg: #11131b;
+      --fg-muted: #4b5266;
+      --fg-subtle: #596075;
+      --primary: #11131b;
+      --primary-hover: #242838;
       --primary-fg: #ffffff;
-      --primary-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
-      --stage-glow: radial-gradient(ellipse 64% 48% at 50% 0%, rgba(17, 17, 19, 0.03), transparent 70%);
-      --app-bg: #121216;
-      --app-border: #3a3a45;
-      --app-row-active: rgba(255, 255, 255, 0.09);
-      --app-shadow: 0 24px 60px rgba(17, 17, 19, 0.16), 0 2px 8px rgba(17, 17, 19, 0.08);
-      --kbd-bg: #e8e9ed;
-      --kbd-fg: #3b3e45;
+      --primary-shadow: 0 2px 6px rgba(17, 19, 27, 0.16);
+      --secondary-bg: #f1f3f9;
+      --secondary-hover: #e5e9f4;
+      --accent-ring: #6d28d9;
+      --hero-glow: radial-gradient(ellipse 68% 52% at 50% -6%, rgba(124, 58, 237, 0.08), rgba(2, 132, 199, 0.04) 48%, transparent 74%);
+      --stage-bg: #eef1f8;
+      --stage-glow: radial-gradient(ellipse 70% 54% at 50% 0%, rgba(124, 58, 237, 0.07), rgba(2, 132, 199, 0.04) 55%, transparent 76%);
+      --kbd-bg: #e5e8f0;
+      --kbd-fg: #2b3040;
+      --code-bg: #f0f3f9;
+      --badge-bg: rgba(124, 58, 237, 0.09);
+      --badge-border: rgba(124, 58, 237, 0.24);
+      --badge-fg: #5b21b6;
+      --pass-bg: rgba(5, 150, 105, 0.11);
+      --pass-fg: #047857;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
+    [hidden] { display: none !important; }
     html { scroll-behavior: smooth; }
 
     body {
       font-family: var(--font-sans);
       background-color: var(--bg);
+      background-image: var(--hero-glow);
+      background-repeat: no-repeat;
+      background-size: 100% 680px;
       color: var(--fg);
       font-size: 16px;
-      line-height: 1.55;
+      line-height: 1.56;
       letter-spacing: -0.011em;
       -webkit-font-smoothing: antialiased;
       -moz-osx-font-smoothing: grayscale;
@@ -101,6 +160,42 @@
     a { color: inherit; text-decoration: none; }
     button { font-family: inherit; color: inherit; }
 
+    a:focus-visible,
+    button:focus-visible,
+    summary:focus-visible,
+    [tabindex]:focus-visible {
+      outline: 2px solid var(--accent-ring);
+      outline-offset: 2px;
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    .skip-link {
+      position: fixed;
+      top: -64px;
+      left: 16px;
+      z-index: 200;
+      padding: 10px 16px;
+      border-radius: 10px;
+      background: var(--primary);
+      color: var(--primary-fg);
+      font-size: 14px;
+      font-weight: 600;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+      transition: top 160ms var(--ease);
+    }
+    .skip-link:focus { top: 16px; }
+
     .container {
       max-width: var(--container);
       margin: 0 auto;
@@ -108,12 +203,12 @@
     }
 
     /* ========================================================================
-       Floating Pill Nav Island (Dial-inspired)
+       Floating Pill Nav Island
        ======================================================================== */
     .nav-wrap {
       position: sticky;
-      top: 18px;
-      z-index: 50;
+      top: 16px;
+      z-index: 60;
       display: flex;
       justify-content: center;
       padding: 0 16px;
@@ -124,11 +219,13 @@
       pointer-events: auto;
       display: inline-flex;
       align-items: center;
-      gap: 24px;
-      background: var(--surface-2);
+      gap: 18px;
+      background: color-mix(in srgb, var(--surface-2) 86%, transparent);
+      backdrop-filter: blur(20px) saturate(160%);
+      -webkit-backdrop-filter: blur(20px) saturate(160%);
       border-radius: 999px;
-      padding: 4px 4px 4px 14px;
-      box-shadow: var(--inset-ring), var(--inset-top), 0 8px 24px rgba(0, 0, 0, 0.28);
+      padding: 5px 5px 5px 12px;
+      box-shadow: var(--inset-ring), var(--inset-top), 0 10px 28px rgba(0, 0, 0, 0.28);
     }
 
     .brand {
@@ -136,26 +233,54 @@
       align-items: center;
       gap: 9px;
       font-size: 15px;
-      font-weight: 600;
+      font-weight: 620;
       letter-spacing: -0.02em;
-      padding-right: 4px;
+      padding-right: 2px;
+      border-radius: 999px;
     }
 
     .nav-links {
       display: flex;
       align-items: center;
-      gap: 4px;
+      gap: 2px;
     }
 
     .nav-link {
       padding: 6px 10px;
-      font-size: 14px;
-      font-weight: 450;
+      border-radius: 999px;
+      font-size: 13.5px;
+      font-weight: 500;
       color: var(--fg-muted);
-      transition: color 150ms ease;
+      transition: color 150ms ease, background 150ms ease;
     }
 
-    .nav-link:hover { color: var(--fg); }
+    .nav-link:hover {
+      color: var(--fg);
+      background: var(--secondary-bg);
+    }
+
+    .nav-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .nav-gh {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 34px;
+      padding: 0 12px;
+      border-radius: 999px;
+      font-size: 13.5px;
+      font-weight: 520;
+      color: var(--fg-muted);
+      transition: color 150ms ease, background 150ms ease;
+    }
+    .nav-gh:hover {
+      color: var(--fg);
+      background: var(--secondary-bg);
+    }
 
     .nav-download {
       display: inline-flex;
@@ -166,46 +291,61 @@
       background: var(--primary);
       color: var(--primary-fg);
       font-size: 13.5px;
-      font-weight: 600;
+      font-weight: 620;
       letter-spacing: -0.01em;
       box-shadow: var(--primary-shadow);
       transition: background 150ms ease, transform 150ms var(--ease);
     }
-
-    .nav-download:hover {
-      background: var(--primary-hover);
-    }
+    .nav-download:hover { background: var(--primary-hover); }
 
     /* ========================================================================
-       Hero — Editorial Two-Tone Statement
+       Hero — Editorial Statement + Authentic Living Orb Identity
        ======================================================================== */
     .hero {
-      padding: 84px 0 40px;
+      padding: 72px 0 36px;
     }
 
     .hero-inner {
-      max-width: 760px;
+      max-width: 800px;
       margin: 0 auto;
       text-align: center;
     }
 
-    .hero-meta-top {
+    .hero-orb-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 5px 14px 5px 6px;
+      border-radius: 999px;
+      background: var(--surface-1);
+      box-shadow: var(--inset-ring), var(--inset-top);
       font-size: 13px;
-      font-weight: 500;
-      color: var(--fg-subtle);
-      letter-spacing: 0.005em;
-      margin-bottom: 22px;
+      font-weight: 520;
+      color: var(--fg-muted);
+      margin-bottom: 24px;
     }
 
-    .hero-meta-top span { color: var(--fg-muted); }
+    .hero-orb-badge .ver-tag {
+      color: var(--fg);
+      font-weight: 620;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+    }
+
+    .hero-orb-wrap {
+      display: inline-flex;
+      width: 24px;
+      height: 24px;
+      flex-shrink: 0;
+    }
 
     h1 {
       font-size: clamp(36px, 5.2vw, 56px);
-      font-weight: 550;
-      line-height: 1.09;
-      letter-spacing: -0.03em;
+      font-weight: 580;
+      line-height: 1.08;
+      letter-spacing: -0.032em;
       color: var(--fg);
-      margin-bottom: 34px;
+      margin-bottom: 28px;
     }
 
     h1 .muted {
@@ -213,25 +353,33 @@
       font-weight: 450;
     }
 
-    /* Primary Pill-Inside-Pill CTA */
     .cta-group {
       display: flex;
       flex-direction: column;
       align-items: center;
       gap: 14px;
-      margin-bottom: 34px;
+      margin-bottom: 32px;
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      align-items: center;
+      gap: 12px;
     }
 
     .btn-pill {
       display: inline-flex;
       align-items: center;
       gap: 11px;
-      padding: 12px 12px 12px 24px;
+      height: 48px;
+      padding: 0 10px 0 22px;
       border-radius: 999px;
       background: var(--primary);
       color: var(--primary-fg);
-      font-size: 15.5px;
-      font-weight: 600;
+      font-size: 15px;
+      font-weight: 620;
       letter-spacing: -0.015em;
       box-shadow: var(--primary-shadow);
       transition: background 160ms ease, transform 160ms var(--ease), box-shadow 180ms ease;
@@ -240,7 +388,7 @@
     .btn-pill:hover {
       background: var(--primary-hover);
       transform: translateY(-1px);
-      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.7);
     }
 
     .btn-pill:active { transform: translateY(0); }
@@ -253,7 +401,7 @@
       background: var(--surface-2);
       color: var(--fg);
       font-size: 12.5px;
-      font-weight: 550;
+      font-weight: 560;
       letter-spacing: -0.005em;
     }
 
@@ -262,13 +410,37 @@
       color: #ffffff;
     }
 
+    .btn-secondary-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      height: 48px;
+      padding: 0 20px;
+      border-radius: 999px;
+      background: var(--surface-1);
+      color: var(--fg);
+      font-size: 14.5px;
+      font-weight: 560;
+      letter-spacing: -0.012em;
+      box-shadow: var(--inset-ring), var(--inset-top);
+      transition: background 160ms ease, transform 160ms var(--ease), box-shadow 160ms ease;
+    }
+
+    .btn-secondary-pill:hover {
+      background: var(--surface-2);
+      transform: translateY(-1px);
+      box-shadow: inset 0 0 0 1px var(--hairline-strong), var(--inset-top);
+    }
+
+    .btn-secondary-pill:active { transform: translateY(0); }
+
     .sub-links {
       display: flex;
       flex-wrap: wrap;
       justify-content: center;
       align-items: center;
-      gap: 6px 14px;
-      font-size: 13px;
+      gap: 6px 12px;
+      font-size: 13.5px;
       color: var(--fg-subtle);
     }
 
@@ -285,10 +457,10 @@
 
     /* Recessed Single-Line Install Well */
     .install-well {
-      max-width: 680px;
+      max-width: 760px;
       margin: 0 auto;
       background: var(--surface-1);
-      border-radius: 14px;
+      border-radius: 15px;
       box-shadow: var(--inset-ring), var(--inset-top);
       overflow: hidden;
       text-align: left;
@@ -312,17 +484,17 @@
 
     .tab {
       padding: 5px 10px;
-      border-radius: 7px;
+      border-radius: 8px;
       border: none;
       background: transparent;
       font-size: 12.5px;
-      font-weight: 520;
+      font-weight: 540;
       color: var(--fg-subtle);
       cursor: pointer;
       transition: color 130ms ease, background 130ms ease;
     }
 
-    .tab:hover { color: var(--fg-muted); }
+    .tab:hover { color: var(--fg); }
 
     .tab.active {
       background: var(--surface-3);
@@ -330,7 +502,7 @@
     }
 
     .install-hint {
-      font-size: 12px;
+      font-size: 12.5px;
       color: var(--fg-subtle);
     }
 
@@ -344,7 +516,7 @@
 
     .install-code {
       font-family: var(--font-mono);
-      font-size: 13px;
+      font-size: 12.5px;
       color: var(--fg);
       overflow-x: auto;
       white-space: nowrap;
@@ -361,13 +533,13 @@
     .copy-chip {
       flex-shrink: 0;
       height: 30px;
-      padding: 0 12px;
-      border-radius: 7px;
+      padding: 0 13px;
+      border-radius: 8px;
       border: none;
       background: var(--surface-2);
       color: var(--fg-muted);
       font-size: 12.5px;
-      font-weight: 540;
+      font-weight: 560;
       box-shadow: var(--inset-ring);
       cursor: pointer;
       transition: color 130ms ease, background 130ms ease;
@@ -385,238 +557,31 @@
     }
 
     /* ========================================================================
-       Genuine Product Stage — Real Simmy Floating Bar & Palette Frame
+       Interactive 3-Tab Showcase Stage
        ======================================================================== */
     .stage-section {
-      padding: 28px 0 0;
+      padding: 24px 0 0;
     }
 
-    .stage-frame {
+    .stage-shell {
       background-color: var(--surface-1);
       background-image: var(--stage-glow);
       border-radius: 26px;
       box-shadow: var(--inset-ring), var(--inset-top);
-      padding: 56px 28px 28px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 32px;
+      padding: 22px 24px 26px;
     }
 
-    /* Pixel-faithful static representation of src/simmy/ui/simmy_glass.html */
-    .app-window {
-      width: 100%;
-      max-width: 636px;
-      background: var(--app-bg);
-      border: 1.5px solid var(--app-border);
-      border-radius: 14px;
-      box-shadow: var(--app-shadow);
-      color: #f5f5f7;
-      overflow: hidden;
-      position: relative;
-    }
-
-    .app-window::before {
-      content: "";
-      position: absolute;
-      top: 0;
-      left: 0;
-      right: 0;
-      height: 1px;
-      background: linear-gradient(90deg, transparent 8%, rgba(255, 255, 255, 0.28) 50%, transparent 92%);
-    }
-
-    .app-topbar {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      height: 56px;
-      padding: 0 12px 0 10px;
-    }
-
-    .app-grip {
-      display: inline-flex;
-      color: #6c6c76;
-      opacity: 0.72;
-      flex-shrink: 0;
-    }
-
-    .app-cmd-field {
-      flex: 1;
-      min-width: 0;
+    .stage-top-bar {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
-      padding: 0 6px;
-      font-size: 14px;
-      color: #8a8a95;
+      gap: 14px;
+      flex-wrap: wrap;
+      margin-bottom: 22px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--hairline);
     }
 
-    .app-cmd-field strong {
-      color: #f5f5f7;
-      font-weight: 450;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .app-slash-key {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 22px;
-      height: 22px;
-      border-radius: 6px;
-      background: rgba(255, 255, 255, 0.075);
-      border: 1px solid rgba(255, 255, 255, 0.13);
-      font-family: var(--font-mono);
-      font-size: 11.5px;
-      color: #a8a8b2;
-      flex-shrink: 0;
-    }
-
-    .app-voice-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      height: 30px;
-      padding: 0 11px;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.07);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      font-size: 12.5px;
-      font-weight: 540;
-      color: #ebebf0;
-      flex-shrink: 0;
-    }
-
-    .app-divider {
-      width: 1px;
-      height: 18px;
-      background: rgba(255, 255, 255, 0.12);
-      flex-shrink: 0;
-    }
-
-    .app-chrome-icons {
-      display: inline-flex;
-      align-items: center;
-      gap: 2px;
-      color: #9898a2;
-      flex-shrink: 0;
-    }
-
-    .app-chrome-icon {
-      width: 26px;
-      height: 26px;
-      border-radius: 7px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-    }
-
-    .app-chrome-icon.pinned {
-      background: rgba(255, 255, 255, 0.12);
-      color: #ffffff;
-    }
-
-    .app-panel {
-      border-top: 1px solid #262630;
-      padding: 8px;
-    }
-
-    .app-panel[hidden] { display: none; }
-
-    .app-pal-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 8px 10px;
-      border-radius: 9px;
-      font-size: 13px;
-    }
-
-    .app-pal-row.active {
-      background: var(--app-row-active);
-      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
-    }
-
-    .app-pal-left {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      min-width: 0;
-    }
-
-    .app-pal-name {
-      font-family: var(--font-mono);
-      font-size: 12.5px;
-      font-weight: 560;
-      color: #f5f5f7;
-      width: 86px;
-      flex-shrink: 0;
-    }
-
-    .app-pal-desc {
-      color: #9898a2;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .app-pal-key {
-      font-family: var(--font-mono);
-      font-size: 11px;
-      color: #6c6c76;
-      flex-shrink: 0;
-    }
-
-    /* Real Architecture / CLI view inside Stage */
-    .app-cli {
-      padding: 16px 18px;
-      font-family: var(--font-mono);
-      font-size: 12.5px;
-      line-height: 1.72;
-      color: #c7cbd2;
-      overflow-x: auto;
-    }
-
-    .app-cli .dim { color: #6c6c76; }
-    .app-cli .hi { color: #ffffff; }
-
-    /* Settings view inside Stage */
-    .app-settings {
-      padding: 12px 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-
-    .app-setting-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
-      padding: 10px 12px;
-      border-radius: 10px;
-      background: #18181f;
-      border: 1px solid #282832;
-      font-size: 13px;
-    }
-
-    .app-setting-row span { color: #9898a2; font-size: 12px; display: block; margin-top: 1px; }
-    .app-setting-val {
-      font-family: var(--font-mono);
-      font-size: 12px;
-      color: #f5f5f7;
-      padding: 4px 9px;
-      border-radius: 6px;
-      background: rgba(255, 255, 255, 0.08);
-      white-space: nowrap;
-    }
-
-    /* Stage View Switcher */
     .stage-switcher {
       display: inline-flex;
       align-items: center;
@@ -625,15 +590,16 @@
       border-radius: 999px;
       background: var(--surface-2);
       box-shadow: var(--inset-ring);
+      flex-wrap: wrap;
     }
 
     .stage-tab {
-      padding: 6px 14px;
+      padding: 7px 15px;
       border-radius: 999px;
       border: none;
       background: transparent;
-      font-size: 12.5px;
-      font-weight: 530;
+      font-size: 13px;
+      font-weight: 560;
       color: var(--fg-muted);
       cursor: pointer;
       transition: color 140ms ease, background 140ms ease;
@@ -646,30 +612,941 @@
       color: var(--primary-fg);
     }
 
+    .stage-meta-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--fg-subtle);
+    }
+
+    .stage-panel[hidden] { display: none; }
+
+    /* ---- Tab 1: Living Orb & Glass Pill Interactive Preview ---- */
+    .orb-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 18px;
+    }
+
+    .seg-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 3px;
+      border-radius: 10px;
+      background: var(--surface-2);
+      box-shadow: var(--inset-ring);
+      flex-wrap: wrap;
+    }
+
+    .seg-btn {
+      padding: 5px 9px;
+      border-radius: 7px;
+      border: none;
+      background: transparent;
+      font-size: 12px;
+      font-weight: 540;
+      color: var(--fg-muted);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background 140ms ease, color 140ms ease;
+    }
+
+    .seg-btn:hover { color: var(--fg); }
+
+    .seg-btn.active {
+      background: var(--surface-3);
+      color: var(--fg);
+      box-shadow: var(--inset-ring);
+    }
+
+    .mood-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+
+    /* Frosted Desktop Backdrop Canvas inside Tab 1 */
+    .glass-canvas {
+      --mood-accent: #B9A4FF;
+      --mood-secondary: #38BDF8;
+      --mood-glow: rgba(139, 92, 246, 0.38);
+      --mood-tint: rgba(139, 92, 246, 0.11);
+      --mood-rim: rgba(185, 164, 255, 0.44);
+      position: relative;
+      border-radius: 20px;
+      min-height: 356px;
+      padding: 34px 20px 26px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 22px;
+      overflow: hidden;
+      border: 1px solid var(--hairline);
+      transition: background 260ms var(--ease);
+    }
+
+    .glass-canvas[data-preview-theme="dark"] {
+      background:
+        radial-gradient(48% 60% at 22% 20%, rgba(124, 58, 237, 0.22), transparent 68%),
+        radial-gradient(44% 58% at 78% 76%, rgba(56, 189, 248, 0.18), transparent 66%),
+        radial-gradient(60% 50% at 50% 48%, var(--mood-tint), transparent 70%),
+        linear-gradient(155deg, #090c16 0%, #101526 52%, #0a0e1b 100%);
+      --g-shell-bg: rgba(10, 14, 26, 0.76);
+      --g-shell-border: rgba(255, 255, 255, 0.15);
+      --g-shell-shadow: 0 22px 54px rgba(0, 0, 0, 0.56), 0 4px 16px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.26);
+      --g-fg: #f5f7ff;
+      --g-muted: #a1a8c2;
+      --g-subtle: #8b93ad;
+      --g-hairline: rgba(255, 255, 255, 0.09);
+      --g-chip-bg: rgba(255, 255, 255, 0.075);
+      --g-row-active: rgba(139, 92, 246, 0.20);
+      --g-row-active-border: rgba(185, 164, 255, 0.38);
+      --g-tooltip-bg: rgba(14, 18, 30, 0.86);
+    }
+
+    .glass-canvas[data-preview-theme="light"] {
+      background:
+        radial-gradient(48% 60% at 22% 20%, rgba(139, 92, 246, 0.16), transparent 68%),
+        radial-gradient(44% 58% at 78% 76%, rgba(56, 189, 248, 0.18), transparent 66%),
+        linear-gradient(155deg, #e5ebf7 0%, #eef2fb 50%, #e4eaf6 100%);
+      --g-shell-bg: rgba(248, 250, 254, 0.82);
+      --g-shell-border: rgba(17, 20, 32, 0.13);
+      --g-shell-shadow: 0 20px 46px rgba(15, 20, 38, 0.16), 0 4px 14px rgba(15, 20, 38, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+      --g-fg: #11131b;
+      --g-muted: #4b5266;
+      --g-subtle: #596075;
+      --g-hairline: rgba(17, 20, 32, 0.09);
+      --g-chip-bg: rgba(17, 20, 32, 0.06);
+      --g-row-active: rgba(124, 58, 237, 0.11);
+      --g-row-active-border: rgba(124, 58, 237, 0.30);
+      --g-tooltip-bg: rgba(250, 251, 255, 0.92);
+    }
+
+    .glass-canvas::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background-image:
+        linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+      background-size: 36px 36px;
+      pointer-events: none;
+    }
+
+    .glass-canvas[data-preview-theme="light"]::before {
+      background-image:
+        linear-gradient(to right, rgba(17, 20, 32, 0.04) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(17, 20, 32, 0.04) 1px, transparent 1px);
+    }
+
+    /* Authentic 6-Mood Refractive Tokens from src/simmy/ui/simmy_glass.html */
+    .glass-canvas[data-mood="idle"] {
+      --mood-accent: #B9A4FF;
+      --mood-secondary: #38BDF8;
+      --mood-glow: rgba(139, 92, 246, 0.38);
+      --mood-tint: rgba(139, 92, 246, 0.10);
+      --mood-rim: rgba(185, 164, 255, 0.44);
+    }
+    .glass-canvas[data-mood="listening"] {
+      --mood-accent: #67E8F9;
+      --mood-secondary: #818CF8;
+      --mood-glow: rgba(103, 232, 249, 0.42);
+      --mood-tint: rgba(103, 232, 249, 0.11);
+      --mood-rim: rgba(165, 243, 252, 0.52);
+    }
+    .glass-canvas[data-mood="thinking"] {
+      --mood-accent: #A78BFA;
+      --mood-secondary: #C4B5FD;
+      --mood-glow: rgba(167, 139, 250, 0.40);
+      --mood-tint: rgba(167, 139, 250, 0.10);
+      --mood-rim: rgba(216, 180, 254, 0.48);
+    }
+    .glass-canvas[data-mood="working"] {
+      --mood-accent: #38BDF8;
+      --mood-secondary: #E0F2FE;
+      --mood-glow: rgba(56, 189, 248, 0.46);
+      --mood-tint: rgba(56, 189, 248, 0.12);
+      --mood-rim: rgba(186, 230, 253, 0.54);
+    }
+    .glass-canvas[data-mood="approval"] {
+      --mood-accent: #FBBF24;
+      --mood-secondary: #FDE68A;
+      --mood-glow: rgba(251, 191, 36, 0.38);
+      --mood-tint: rgba(251, 191, 36, 0.10);
+      --mood-rim: rgba(253, 224, 71, 0.48);
+    }
+    .glass-canvas[data-mood="happy"] {
+      --mood-accent: #34D399;
+      --mood-secondary: #A7F3D0;
+      --mood-glow: rgba(52, 211, 153, 0.40);
+      --mood-tint: rgba(52, 211, 153, 0.10);
+      --mood-rim: rgba(167, 243, 208, 0.48);
+    }
+
+    /* Authentic Living Orb SVG Animations (ported directly from simmy_glass.html) */
+    .simmy-orb {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .simmy-orb svg {
+      display: block;
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+    }
+
+    .simmy-orb .orb-aura {
+      transform-origin: 32px 32px;
+      opacity: 0.65;
+      transition: opacity 280ms var(--ease), transform 280ms var(--ease);
+    }
+
+    .simmy-orb[data-bot-state="idle"] .orb-aura { animation: orbBreathe 4.2s ease-in-out infinite; }
+    .simmy-orb[data-bot-state="listening"] .orb-aura { opacity: 0.94; animation: orbBreathe 1.4s ease-in-out infinite; }
+    .simmy-orb[data-bot-state="thinking"] .orb-aura { opacity: 0.88; animation: orbBreathe 2.3s ease-in-out infinite; }
+    .simmy-orb[data-bot-state="working"] .orb-aura { opacity: 0.92; animation: orbKineticPulse 1.5s ease-in-out infinite; }
+    .simmy-orb[data-bot-state="approval"] .orb-aura { opacity: 0.86; animation: orbBreathe 2.2s ease-in-out infinite; }
+    .simmy-orb[data-bot-state="happy"] .orb-aura { opacity: 0.96; animation: happyBloom 1.6s var(--ease) infinite; }
+
+    .simmy-orb .bot-ring {
+      opacity: 0;
+      transform-origin: 32px 32px;
+    }
+    .simmy-orb[data-bot-state="listening"] .bot-ring-1 {
+      opacity: 1;
+      animation: voiceRipple 1.65s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+    }
+    .simmy-orb[data-bot-state="listening"] .bot-ring-2 {
+      opacity: 1;
+      animation: voiceRipple 1.65s cubic-bezier(0.16, 1, 0.3, 1) infinite 0.55s;
+    }
+
+    .simmy-orb .orbit-arc {
+      opacity: 0;
+      transform-origin: 32px 32px;
+      transition: opacity 260ms var(--ease);
+    }
+    .simmy-orb[data-bot-state="thinking"] .orbit-arc {
+      opacity: 0.95;
+      animation: orbitSpin 1.85s linear infinite;
+    }
+    .simmy-orb[data-bot-state="approval"] .orbit-arc {
+      opacity: 0.72;
+      animation: orbitSpin 6.2s linear infinite;
+    }
+
+    .simmy-orb .orb-body-group {
+      transform-origin: 32px 32px;
+      opacity: 1;
+      transform: scale(1) rotate(0deg);
+      transition: transform 380ms var(--ease), opacity 300ms var(--ease);
+    }
+
+    .simmy-orb .cursor-morph-group {
+      transform-origin: 28px 26px;
+      opacity: 0;
+      transform: scale(0.38) translate(6px, 6px) rotate(-18deg);
+      transition: transform 380ms var(--ease), opacity 260ms var(--ease);
+      pointer-events: none;
+    }
+
+    .simmy-orb[data-morph="cursor"] .orb-body-group {
+      opacity: 0.14;
+      transform: scale(0.56) rotate(10deg);
+    }
+
+    .simmy-orb[data-morph="cursor"] .cursor-morph-group {
+      opacity: 1;
+      transform: scale(1) translate(0, 0) rotate(0deg);
+      animation: cursorKineticFloat 1.9s ease-in-out infinite;
+    }
+
+    .simmy-orb[data-morph="cursor"] .cursor-core-ring {
+      transform-origin: 29.5px 31.5px;
+      animation: orbitSpin 2.4s linear infinite;
+    }
+
+    .simmy-orb[data-bot-state="happy"] .orb-body-group {
+      animation: happySpringBounce 1.7s var(--ease) infinite;
+    }
+
+    .simmy-orb .face-group {
+      opacity: 0;
+      transform-origin: 32px 32px;
+      transform: scale(0.88);
+      transition: opacity 200ms var(--ease), transform 260ms var(--ease);
+      pointer-events: none;
+    }
+
+    .simmy-orb[data-bot-state="listening"] .face-listening,
+    .simmy-orb[data-bot-state="thinking"] .face-thinking,
+    .simmy-orb[data-bot-state="approval"] .face-approval,
+    .simmy-orb[data-bot-state="happy"] .face-happy {
+      opacity: 1;
+      transform: scale(1);
+    }
+
+    .simmy-orb .eq-mouth-bar { transform-origin: center 32px; }
+    .simmy-orb[data-bot-state="listening"] .eq-m1 { animation: botMouthWave 0.72s ease-in-out infinite 0s; }
+    .simmy-orb[data-bot-state="listening"] .eq-m2 { animation: botMouthWave 0.62s ease-in-out infinite 0.12s; }
+    .simmy-orb[data-bot-state="listening"] .eq-m3 { animation: botMouthWave 0.54s ease-in-out infinite 0.22s; }
+    .simmy-orb[data-bot-state="listening"] .eq-m4 { animation: botMouthWave 0.64s ease-in-out infinite 0.08s; }
+    .simmy-orb[data-bot-state="listening"] .eq-m5 { animation: botMouthWave 0.74s ease-in-out infinite 0.18s; }
+
+    .simmy-orb[data-bot-state="thinking"] .think-dot-1 { animation: thinkDot 1.2s ease-in-out infinite 0s; }
+    .simmy-orb[data-bot-state="thinking"] .think-dot-2 { animation: thinkDot 1.2s ease-in-out infinite 0.18s; }
+    .simmy-orb[data-bot-state="thinking"] .think-dot-3 { animation: thinkDot 1.2s ease-in-out infinite 0.36s; }
+
+    @keyframes orbBreathe {
+      0%, 100% { transform: scale(0.95); opacity: 0.54; }
+      50%      { transform: scale(1.08); opacity: 0.88; }
+    }
+    @keyframes orbKineticPulse {
+      0%, 100% { transform: scale(0.96); opacity: 0.64; }
+      50%      { transform: scale(1.12); opacity: 0.96; }
+    }
+    @keyframes happyBloom {
+      0%, 100% { transform: scale(1.0); opacity: 0.74; }
+      50%      { transform: scale(1.16); opacity: 1; }
+    }
+    @keyframes voiceRipple {
+      0%   { transform: scale(0.96); opacity: 0.9; }
+      100% { transform: scale(1.34); opacity: 0; }
+    }
+    @keyframes orbitSpin {
+      from { transform: rotate(0deg); }
+      to   { transform: rotate(360deg); }
+    }
+    @keyframes cursorKineticFloat {
+      0%, 100% { transform: scale(1) translate(0px, 0px); }
+      50%      { transform: scale(1.04) translate(-1px, -1.5px); }
+    }
+    @keyframes happySpringBounce {
+      0%, 100% { transform: translateY(0) scale(1); }
+      35%      { transform: translateY(-2.5px) scale(1.05); }
+      65%      { transform: translateY(0.5px) scale(0.985); }
+    }
+    @keyframes botMouthWave {
+      0%, 100% { transform: scaleY(0.52); }
+      50%      { transform: scaleY(1.22); }
+    }
+    @keyframes thinkDot {
+      0%, 80%, 100% { opacity: 0.38; transform: translateY(0); }
+      40%           { opacity: 1; transform: translateY(-1.9px); }
+    }
+    @keyframes rimGlide {
+      0%   { transform: translateX(0%); }
+      100% { transform: translateX(300%); }
+    }
+
+    /* Preview View 1: 56x56 Living Orb */
+    .preview-dot-stage {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 18px;
+    }
+
+    .preview-dot-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .preview-orb-ring {
+      width: 68px;
+      height: 68px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.42));
+    }
+
+    .preview-orb-ring::before {
+      content: "";
+      position: absolute;
+      inset: -10px;
+      border-radius: 999px;
+      background: radial-gradient(circle, var(--mood-glow) 0%, transparent 72%);
+      pointer-events: none;
+    }
+
+    .preview-dot-tooltip {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      height: 32px;
+      padding: 0 14px;
+      border-radius: 999px;
+      background: var(--g-tooltip-bg);
+      border: 1px solid var(--g-shell-border);
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.30);
+      backdrop-filter: blur(22px) saturate(170%);
+      -webkit-backdrop-filter: blur(22px) saturate(170%);
+      color: var(--g-fg);
+      font-size: 12.5px;
+      font-weight: 540;
+    }
+
+    .preview-tooltip-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--mood-accent);
+      box-shadow: 0 0 9px var(--mood-glow);
+    }
+
+    .preview-dot-dims {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--g-subtle);
+      background: var(--g-tooltip-bg);
+      border: 1px solid var(--g-shell-border);
+      border-radius: 999px;
+      padding: 4px 12px;
+    }
+
+    /* Preview View 2 & 3: Frosted Minimal Glass Pill & / Palette */
+    .preview-glass-shell {
+      position: relative;
+      z-index: 2;
+      width: 100%;
+      max-width: 636px;
+      background: var(--g-shell-bg);
+      background-image: radial-gradient(65% 110% at 14% 0%, var(--mood-tint) 0%, transparent 62%);
+      backdrop-filter: blur(28px) saturate(180%);
+      -webkit-backdrop-filter: blur(28px) saturate(180%);
+      border: 1px solid var(--g-shell-border);
+      border-radius: 29px;
+      box-shadow: var(--g-shell-shadow);
+      color: var(--g-fg);
+      overflow: hidden;
+      transition: border-radius 280ms var(--ease), box-shadow 260ms var(--ease);
+    }
+
+    .preview-glass-shell.expanded { border-radius: 20px; }
+
+    .preview-glass-shell::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 20px;
+      right: 20px;
+      height: 1px;
+      background: linear-gradient(90deg, transparent, var(--mood-rim) 50%, transparent);
+      pointer-events: none;
+    }
+
+    .preview-rim-shimmer {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 1.5px;
+      overflow: hidden;
+      opacity: 0;
+      transition: opacity 240ms ease;
+      pointer-events: none;
+    }
+
+    .preview-rim-shimmer.active { opacity: 1; }
+
+    .preview-rim-shimmer::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: -55%;
+      width: 55%;
+      height: 100%;
+      background: linear-gradient(90deg, transparent, var(--mood-accent) 45%, #ffffff 55%, transparent);
+      box-shadow: 0 0 12px var(--mood-glow);
+      animation: rimGlide 1.8s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+    }
+
+    .pill-topbar {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      height: 58px;
+      padding: 0 12px 0 11px;
+    }
+
+    .pill-grip {
+      color: var(--g-subtle);
+      opacity: 0.6;
+      display: inline-flex;
+      flex-shrink: 0;
+    }
+
+    .pill-input-area {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 14.5px;
+      color: var(--g-muted);
+      padding-left: 2px;
+    }
+
+    .pill-input-text {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .pill-input-text.active-text {
+      color: var(--g-fg);
+      font-weight: 480;
+    }
+
+    .pill-mood-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 22px;
+      padding: 0 9px 0 7px;
+      border-radius: 999px;
+      background: var(--g-chip-bg);
+      border: 1px solid var(--mood-rim);
+      font-size: 11.5px;
+      font-weight: 560;
+      color: var(--g-fg);
+      flex-shrink: 0;
+    }
+
+    .pill-slash {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      background: var(--g-chip-bg);
+      border: 1px solid var(--g-shell-border);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--g-muted);
+      flex-shrink: 0;
+    }
+
+    .pill-voice {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 999px;
+      background: var(--g-chip-bg);
+      border: 1px solid var(--g-shell-border);
+      font-size: 12.5px;
+      font-weight: 560;
+      color: var(--g-fg);
+      flex-shrink: 0;
+      transition: border-color 180ms ease, box-shadow 180ms ease;
+    }
+
+    .pill-voice.live {
+      border-color: var(--mood-rim);
+      box-shadow: 0 0 14px var(--mood-glow);
+    }
+
+    .pill-send {
+      width: 30px;
+      height: 30px;
+      border-radius: 999px;
+      background: linear-gradient(135deg, #8b5cf6 0%, #6366f1 100%);
+      color: #ffffff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .pill-more {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      color: var(--g-muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .pill-approval-strip {
+      border-top: 1px solid var(--g-hairline);
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12.5px;
+      color: var(--g-muted);
+      flex-wrap: wrap;
+    }
+    .pill-approval-strip[hidden] { display: none; }
+    .pill-approval-strip strong { color: var(--g-fg); font-weight: 580; }
+    .pill-approval-btns { display: inline-flex; gap: 6px; }
+    .mini-chip {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 560;
+      border: 1px solid var(--g-shell-border);
+      background: var(--g-chip-bg);
+      color: var(--g-fg);
+    }
+    .mini-chip.primary {
+      background: #f59e0b;
+      border-color: #f59e0b;
+      color: #11131b;
+    }
+
+    .pill-palette {
+      border-top: 1px solid var(--g-hairline);
+      padding: 8px;
+    }
+    .pill-palette[hidden] { display: none; }
+
+    .pal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 4px 10px 7px;
+      font-size: 11.5px;
+      color: var(--g-subtle);
+      font-weight: 540;
+    }
+
+    .pal-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 7px 10px;
+      border-radius: 9px;
+      font-size: 13px;
+      border: 1px solid transparent;
+    }
+
+    .pal-row.active {
+      background: var(--g-row-active);
+      border-color: var(--g-row-active-border);
+    }
+
+    .pal-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .pal-cmd {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--g-fg);
+      width: 92px;
+      flex-shrink: 0;
+    }
+
+    .pal-desc {
+      color: var(--g-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .pal-badge {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--g-subtle);
+      background: var(--g-chip-bg);
+      padding: 2px 7px;
+      border-radius: 6px;
+      flex-shrink: 0;
+    }
+
+    .preview-caption {
+      position: relative;
+      z-index: 2;
+      font-size: 13px;
+      color: var(--g-muted);
+      text-align: center;
+      max-width: 600px;
+    }
+    .preview-caption strong { color: var(--g-fg); font-weight: 580; }
+
+    /* ---- Tab 2: Zero-Port Architecture Diagram ---- */
+    .arch-diagram {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .arch-host-box {
+      border-radius: 18px;
+      background: var(--code-bg);
+      border: 1px solid var(--hairline-strong);
+      padding: 18px;
+      box-shadow: var(--inset-top);
+    }
+
+    .arch-host-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+
+    .arch-host-title {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--fg);
+    }
+
+    .arch-pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .arch-badge {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--badge-bg);
+      border: 1px solid var(--badge-border);
+      color: var(--badge-fg);
+    }
+
+    .arch-transport {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 11px 14px;
+      border-radius: 12px;
+      background: var(--surface-2);
+      border: 1px solid var(--hairline);
+      margin-bottom: 14px;
+      font-size: 13px;
+    }
+
+    .arch-transport code {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      color: var(--fg);
+    }
+
+    .arch-transport span { color: var(--fg-muted); }
+
+    .arch-modules {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .arch-mod {
+      padding: 13px 12px;
+      border-radius: 12px;
+      background: var(--surface-1);
+      border: 1px solid var(--hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .arch-mod-name {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 620;
+      color: var(--fg);
+    }
+
+    .arch-mod-role {
+      font-size: 12px;
+      font-weight: 560;
+      color: var(--badge-fg);
+    }
+
+    .arch-mod-desc {
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--fg-muted);
+    }
+
+    .arch-connector {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--fg-subtle);
+      padding: 2px 0;
+    }
+
+    .arch-cloud-box {
+      border-radius: 16px;
+      background: var(--surface-2);
+      border: 1px solid var(--badge-border);
+      padding: 15px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .arch-cloud-title {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 620;
+      color: var(--fg);
+      margin-bottom: 3px;
+    }
+
+    .arch-cloud-sub {
+      font-size: 13px;
+      color: var(--fg-muted);
+    }
+
+    /* ---- Tab 3: Verification & Benchmarks ---- */
+    .verify-kpis {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    .verify-kpi {
+      padding: 14px 16px;
+      border-radius: 14px;
+      background: var(--code-bg);
+      border: 1px solid var(--hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .verify-kpi-val {
+      font-family: var(--font-mono);
+      font-size: 18px;
+      font-weight: 640;
+      color: var(--fg);
+    }
+
+    .verify-kpi-label {
+      font-size: 12.5px;
+      color: var(--fg-muted);
+      margin-top: 2px;
+    }
+
+    .pass-pill {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 620;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--pass-bg);
+      color: var(--pass-fg);
+      flex-shrink: 0;
+    }
+
+    .verify-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .term-card {
+      border-radius: 16px;
+      background: var(--code-bg);
+      border: 1px solid var(--hairline);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .term-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--hairline);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--fg-muted);
+    }
+
+    .term-body {
+      padding: 13px 14px;
+      font-family: var(--font-mono);
+      font-size: 11.75px;
+      line-height: 1.65;
+      color: var(--fg-muted);
+      overflow-x: auto;
+      white-space: pre;
+    }
+
+    .term-body .t-hi { color: var(--fg); font-weight: 560; }
+    .term-body .t-pass { color: var(--pass-fg); font-weight: 600; }
+    .term-body .t-dim { color: var(--fg-subtle); }
+
     /* ========================================================================
-       Sections & Editorial Rhythm (120px vertical pacing)
+       Sections & Editorial Rhythm
        ======================================================================== */
     section.band {
-      padding: 112px 0 0;
+      padding: 104px 0 0;
     }
 
     .section-head {
       max-width: var(--measure);
-      margin-bottom: 52px;
+      margin-bottom: 48px;
     }
 
     .eyebrow {
       font-size: 13px;
-      font-weight: 520;
+      font-weight: 580;
       color: var(--fg-subtle);
-      margin-bottom: 12px;
+      letter-spacing: 0.01em;
+      margin-bottom: 10px;
     }
 
     h2 {
       font-size: clamp(28px, 3.6vw, 40px);
-      font-weight: 550;
+      font-weight: 580;
       line-height: 1.12;
-      letter-spacing: -0.025em;
+      letter-spacing: -0.026em;
       color: var(--fg);
     }
 
@@ -678,44 +1555,44 @@
       font-weight: 450;
     }
 
-    /* Borderless 3-Column Feature Cells (Atlas + Dial) */
+    /* Borderless 3-Column Feature Cells */
     .features-grid {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 48px 40px;
+      gap: 44px 36px;
     }
 
     .feature-cell svg {
-      width: 20px;
-      height: 20px;
-      color: var(--fg-muted);
-      margin-bottom: 14px;
+      width: 21px;
+      height: 21px;
+      color: var(--badge-fg);
+      margin-bottom: 13px;
       display: block;
     }
 
     .feature-cell p {
-      font-size: 15.5px;
-      line-height: 1.58;
+      font-size: 15px;
+      line-height: 1.6;
       color: var(--fg-muted);
       font-weight: 430;
     }
 
     .feature-cell p strong {
       color: var(--fg);
-      font-weight: 560;
+      font-weight: 580;
     }
 
     .feature-cell code {
       font-family: var(--font-mono);
-      font-size: 13.5px;
+      font-size: 13px;
       color: var(--fg);
     }
 
-    /* Single Raised Spec Strip (Dial 4-up stat band) */
+    /* 4-Up Spec Strip */
     .spec-band {
-      margin-top: 72px;
+      margin-top: 64px;
       background: var(--surface-1);
-      border-radius: 24px;
+      border-radius: 22px;
       box-shadow: var(--inset-ring), var(--inset-top);
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -723,30 +1600,36 @@
     }
 
     .spec-item {
-      padding: 28px 26px;
+      padding: 26px 24px;
       border-right: 1px solid var(--hairline);
     }
 
     .spec-item:last-child { border-right: none; }
 
     .spec-num {
-      font-size: 28px;
-      font-weight: 580;
-      letter-spacing: -0.03em;
-      margin-bottom: 6px;
+      font-size: 25px;
+      font-weight: 600;
+      letter-spacing: -0.028em;
+      margin-bottom: 7px;
+      font-variant-numeric: tabular-nums;
     }
 
     .spec-caption {
       font-size: 13.5px;
       color: var(--fg-muted);
-      line-height: 1.45;
+      line-height: 1.48;
     }
 
-    /* Setup Steps (Narrow Editorial Reading Column) */
+    .spec-caption strong {
+      color: var(--fg);
+      font-weight: 580;
+    }
+
+    /* Setup Steps */
     .setup-list {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 32px;
+      gap: 30px;
     }
 
     .setup-step {
@@ -756,10 +1639,10 @@
 
     .setup-num {
       font-size: 12.5px;
-      font-weight: 600;
+      font-weight: 620;
       color: var(--fg-subtle);
       margin-bottom: 10px;
-      font-variant-numeric: tabular-nums;
+      font-family: var(--font-mono);
     }
 
     .setup-step h3 {
@@ -772,8 +1655,8 @@
     .setup-step p {
       font-size: 14.5px;
       color: var(--fg-muted);
-      line-height: 1.55;
-      margin-bottom: 14px;
+      line-height: 1.56;
+      margin-bottom: 12px;
     }
 
     .setup-step a {
@@ -782,10 +1665,16 @@
       text-underline-offset: 3px;
     }
 
+    .step-alt-label {
+      font-size: 12.5px;
+      color: var(--fg-subtle);
+      margin-bottom: 6px;
+    }
+
     .step-code {
       display: block;
       padding: 10px 12px;
-      border-radius: 9px;
+      border-radius: 10px;
       background: var(--surface-1);
       box-shadow: var(--inset-ring);
       font-family: var(--font-mono);
@@ -803,12 +1692,142 @@
       background: var(--kbd-bg);
       color: var(--kbd-fg);
       font-family: var(--font-sans);
-      font-size: 13px;
-      font-weight: 550;
+      font-size: 12.5px;
+      font-weight: 560;
       box-shadow: var(--inset-top);
     }
 
-    /* Downloads Table (Single Quiet Surface) */
+    /* Build & Contribute Section */
+    .contrib-grid {
+      display: grid;
+      grid-template-columns: 1.25fr 1fr;
+      gap: 20px;
+      align-items: start;
+    }
+
+    .contrib-card {
+      background: var(--surface-1);
+      border-radius: 20px;
+      box-shadow: var(--inset-ring), var(--inset-top);
+      padding: 22px 24px;
+    }
+
+    .contrib-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    .contrib-title {
+      font-size: 15.5px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+    }
+
+    .contrib-pre {
+      background: var(--code-bg);
+      border: 1px solid var(--hairline);
+      border-radius: 12px;
+      padding: 14px 16px;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.72;
+      color: var(--fg);
+      overflow-x: auto;
+      margin-bottom: 14px;
+    }
+
+    .contrib-pre .c-dim { color: var(--fg-subtle); user-select: none; }
+
+    .contrib-note {
+      font-size: 13.5px;
+      color: var(--fg-muted);
+      line-height: 1.55;
+      margin-bottom: 16px;
+    }
+
+    .contrib-note code {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      color: var(--fg);
+    }
+
+    .posture-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .posture-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      box-shadow: var(--inset-ring);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--fg-muted);
+      transition: color 140ms ease, background 140ms ease;
+    }
+
+    .posture-pill:hover {
+      color: var(--fg);
+      background: var(--surface-3);
+    }
+
+    .posture-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent-emerald);
+    }
+
+    .contrib-links {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+    }
+
+    .contrib-link-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 15px 18px;
+      border-radius: 15px;
+      background: var(--surface-1);
+      box-shadow: var(--inset-ring), var(--inset-top);
+      transition: background 150ms ease, transform 150ms var(--ease);
+    }
+
+    .contrib-link-card:hover {
+      background: var(--surface-2);
+      transform: translateY(-1px);
+    }
+
+    .contrib-link-title {
+      font-family: var(--font-mono);
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--fg);
+      margin-bottom: 2px;
+    }
+
+    .contrib-link-sub {
+      font-size: 13px;
+      color: var(--fg-muted);
+    }
+
+    .contrib-arrow {
+      color: var(--fg-subtle);
+      flex-shrink: 0;
+    }
+
+    /* Downloads Table */
     .downloads-panel {
       background: var(--surface-1);
       border-radius: 22px;
@@ -830,20 +1849,27 @@
 
     .dl-title {
       font-size: 15.5px;
-      font-weight: 580;
+      font-weight: 590;
       letter-spacing: -0.015em;
-      margin-bottom: 3px;
+      margin-bottom: 4px;
     }
 
     .dl-sub {
       font-size: 13.5px;
       color: var(--fg-muted);
+      max-width: 68ch;
+    }
+
+    .dl-sub code {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      color: var(--fg);
     }
 
     .dl-sha {
       margin-top: 6px;
       font-family: var(--font-mono);
-      font-size: 11.5px;
+      font-size: 12px;
       color: var(--fg-subtle);
       word-break: break-all;
     }
@@ -855,7 +1881,7 @@
       padding: 0 16px;
       border-radius: 999px;
       font-size: 13.5px;
-      font-weight: 560;
+      font-weight: 580;
       cursor: pointer;
       border: none;
       flex-shrink: 0;
@@ -867,7 +1893,6 @@
       color: var(--primary-fg);
       box-shadow: var(--primary-shadow);
     }
-
     .dl-btn-primary:hover { background: var(--primary-hover); }
 
     .dl-btn-secondary {
@@ -875,12 +1900,11 @@
       color: var(--fg);
       box-shadow: var(--inset-ring);
     }
-
     .dl-btn-secondary:hover { background: var(--surface-3); }
 
-    /* Hairline-Ruled FAQ (Atlas + Dial) */
+    /* Hairline-Ruled FAQ */
     .faq-wrap {
-      max-width: 760px;
+      max-width: 780px;
     }
 
     details.faq {
@@ -896,7 +1920,7 @@
       cursor: pointer;
       padding: 20px 0;
       font-size: 17px;
-      font-weight: 530;
+      font-weight: 540;
       letter-spacing: -0.015em;
       display: flex;
       align-items: center;
@@ -922,7 +1946,7 @@
 
     .faq-answer {
       padding-bottom: 22px;
-      max-width: 66ch;
+      max-width: 68ch;
       font-size: 15px;
       line-height: 1.62;
       color: var(--fg-muted);
@@ -936,7 +1960,7 @@
 
     /* Footer */
     footer {
-      margin-top: 112px;
+      margin-top: 104px;
       border-top: 1px solid var(--hairline);
       padding: 32px 0 56px;
       font-size: 13.5px;
@@ -954,7 +1978,7 @@
     .footer-links {
       display: flex;
       align-items: center;
-      gap: 20px;
+      gap: 18px;
       flex-wrap: wrap;
     }
 
@@ -970,78 +1994,179 @@
       transition: color 140ms ease;
     }
 
+    @media (max-width: 960px) {
+      .arch-modules { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .verify-grid { grid-template-columns: 1fr; }
+      .contrib-grid { grid-template-columns: 1fr; }
+    }
+
     @media (max-width: 860px) {
       .features-grid,
-      .setup-list { grid-template-columns: 1fr; gap: 32px; }
+      .setup-list,
+      .verify-kpis { grid-template-columns: 1fr; gap: 28px; }
       .spec-band { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .spec-item:nth-child(2) { border-right: none; }
       .spec-item:nth-child(1),
       .spec-item:nth-child(2) { border-bottom: 1px solid var(--hairline); }
-      .stage-frame { padding: 28px 14px 20px; border-radius: 18px; }
-      .app-chrome-icons, .app-divider { display: none; }
+      .stage-shell { padding: 18px 14px 20px; border-radius: 20px; }
       section.band { padding-top: 76px; }
     }
 
     @media (max-width: 640px) {
       .nav-links { display: none; }
-      .nav-island { gap: 18px; }
-      .hero { padding-top: 56px; }
+      .nav-island { gap: 10px; }
+      .nav-gh span { display: inline; }
+      .hero { padding-top: 48px; }
       .spec-band { grid-template-columns: 1fr; }
       .spec-item { border-right: none; border-bottom: 1px solid var(--hairline); }
       .spec-item:last-child { border-bottom: none; }
+      .arch-modules { grid-template-columns: 1fr; }
+      .pill-more, .pill-mood-chip { display: none; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
     }
   </style>
 </head>
 <body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <div id="copyStatus" class="sr-only" role="status" aria-live="polite"></div>
+
   <!-- Floating Centered Pill Nav -->
   <div class="nav-wrap">
     <nav class="nav-island" aria-label="Primary">
       <a class="brand" href="#">
-        <svg width="22" height="22" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-          <rect x="4" y="4" width="56" height="56" rx="17.5" fill="#16161b" stroke="rgba(255,255,255,0.28)" stroke-width="2"/>
-          <rect x="19.5" y="22.5" width="6.4" height="10.4" rx="3.2" fill="#FFFFFF"/>
-          <rect x="38.1" y="22.5" width="6.4" height="10.4" rx="3.2" fill="#FFFFFF"/>
-          <path d="M25.5 41.2C27.5 43.8 36.5 43.8 38.5 41.2" stroke="#FFFFFF" stroke-width="2.7" stroke-linecap="round"/>
+        <svg width="24" height="24" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+          <defs>
+            <radialGradient id="nav-orb-aura" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#B9A4FF" stop-opacity="0.52"/>
+              <stop offset="60%" stop-color="#38BDF8" stop-opacity="0.18"/>
+              <stop offset="100%" stop-color="#B9A4FF" stop-opacity="0"/>
+            </radialGradient>
+            <radialGradient id="nav-orb-core" cx="44%" cy="48%" r="58%">
+              <stop offset="0%" stop-color="#A78BFA"/>
+              <stop offset="48%" stop-color="#7C3AED"/>
+              <stop offset="86%" stop-color="#3730A3"/>
+              <stop offset="100%" stop-color="#1A1642"/>
+            </radialGradient>
+            <radialGradient id="nav-orb-sky" cx="74%" cy="76%" r="56%">
+              <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.96"/>
+              <stop offset="46%" stop-color="#3B82F6" stop-opacity="0.48"/>
+              <stop offset="100%" stop-color="#3B82F6" stop-opacity="0"/>
+            </radialGradient>
+            <radialGradient id="nav-orb-spec" cx="28%" cy="22%" r="44%">
+              <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.96"/>
+              <stop offset="36%" stop-color="#EDE9FE" stop-opacity="0.60"/>
+              <stop offset="100%" stop-color="#C4B5FD" stop-opacity="0"/>
+            </radialGradient>
+            <linearGradient id="nav-orb-rim" x1="12" y1="8" x2="54" y2="56" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="rgba(255,255,255,0.82)"/>
+              <stop offset="48%" stop-color="#B9A4FF" stop-opacity="0.60"/>
+              <stop offset="100%" stop-color="rgba(56,189,248,0.48)"/>
+            </linearGradient>
+          </defs>
+          <circle cx="32" cy="32" r="30" fill="url(#nav-orb-aura)"/>
+          <circle cx="32" cy="32" r="23.6" fill="url(#nav-orb-core)"/>
+          <circle cx="32" cy="32" r="23.6" fill="url(#nav-orb-sky)"/>
+          <circle cx="32" cy="32" r="23.6" fill="url(#nav-orb-spec)"/>
+          <ellipse cx="23.2" cy="20.4" rx="8.6" ry="5.0" transform="rotate(-28 23.2 20.4)" fill="rgba(255,255,255,0.48)"/>
+          <circle cx="32" cy="32" r="23.0" stroke="url(#nav-orb-rim)" stroke-width="1.4"/>
         </svg>
         <span>Simmy</span>
       </a>
       <div class="nav-links">
         <a class="nav-link" href="#capabilities">Capabilities</a>
         <a class="nav-link" href="#setup">Setup</a>
+        <a class="nav-link" href="#contribute">Contribute</a>
         <a class="nav-link" href="#downloads">Downloads</a>
-        <a class="nav-link" href="https://github.com/HimanshuPathak2725/simmy" target="_blank" rel="noopener">GitHub</a>
       </div>
-      <a id="navDownloadBtn" class="nav-download" href="https://github.com/HimanshuPathak2725/simmy/releases/latest/download/Simmy-x64.msi">Download</a>
+      <div class="nav-actions">
+        <a class="nav-gh" href="https://github.com/HimanshuPathak2725/simmy" target="_blank" rel="noopener" aria-label="Simmy on GitHub">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.54 2.87 8.39 6.84 9.75.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.49-1.11-1.49-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.89 1.57 2.34 1.12 2.91.85.09-.66.35-1.12.63-1.38-2.22-.26-4.56-1.14-4.56-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.36 9.36 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.27 10.27 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
+        <a id="navDownloadBtn" class="nav-download" href="https://github.com/HimanshuPathak2725/simmy/releases/latest/download/Simmy-x64.msi">Download</a>
+      </div>
     </nav>
   </div>
 
-  <main>
+  <main id="main-content">
     <!-- Hero -->
     <section class="hero">
       <div class="container">
         <div class="hero-inner">
-          <div class="hero-meta-top">
-            <span id="versionMeta">v0.3.2</span> &middot; MIT Open Source &middot; Strictly ₹0 Gemini Free Tier
+          <div class="hero-orb-badge">
+            <span class="hero-orb-wrap" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 64 64" fill="none">
+                <defs>
+                  <radialGradient id="hero-orb-aura" cx="50%" cy="50%" r="50%">
+                    <stop offset="0%" stop-color="#B9A4FF" stop-opacity="0.56"/>
+                    <stop offset="56%" stop-color="#38BDF8" stop-opacity="0.22"/>
+                    <stop offset="100%" stop-color="#B9A4FF" stop-opacity="0"/>
+                  </radialGradient>
+                  <radialGradient id="hero-orb-core" cx="44%" cy="48%" r="58%">
+                    <stop offset="0%" stop-color="#A78BFA"/>
+                    <stop offset="48%" stop-color="#7C3AED"/>
+                    <stop offset="86%" stop-color="#3730A3"/>
+                    <stop offset="100%" stop-color="#1A1642"/>
+                  </radialGradient>
+                  <radialGradient id="hero-orb-sky" cx="74%" cy="76%" r="56%">
+                    <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.96"/>
+                    <stop offset="46%" stop-color="#3B82F6" stop-opacity="0.48"/>
+                    <stop offset="100%" stop-color="#3B82F6" stop-opacity="0"/>
+                  </radialGradient>
+                  <radialGradient id="hero-orb-spec" cx="28%" cy="22%" r="44%">
+                    <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.96"/>
+                    <stop offset="36%" stop-color="#EDE9FE" stop-opacity="0.60"/>
+                    <stop offset="100%" stop-color="#C4B5FD" stop-opacity="0"/>
+                  </radialGradient>
+                </defs>
+                <circle cx="32" cy="32" r="30" fill="url(#hero-orb-aura)"/>
+                <circle cx="32" cy="32" r="23.6" fill="url(#hero-orb-core)"/>
+                <circle cx="32" cy="32" r="23.6" fill="url(#hero-orb-sky)"/>
+                <circle cx="32" cy="32" r="23.6" fill="url(#hero-orb-spec)"/>
+                <ellipse cx="23.2" cy="20.4" rx="8.6" ry="5.0" transform="rotate(-28 23.2 20.4)" fill="rgba(255,255,255,0.48)"/>
+              </svg>
+            </span>
+            <span class="ver-tag" id="versionMeta">v0.3.3</span>
+            <span>&middot; MIT Open Source &middot; Strictly ₹0 Gemini Free Tier</span>
           </div>
 
           <h1>
             A real-time AI companion for Windows.
-            <span class="muted">Watches your screen, talks over native audio, and runs without unsigned binaries.</span>
+            <span class="muted">WebView2 GPU Acrylic, full-duplex voice, and 31/31 signed binaries with zero open ports.</span>
           </h1>
 
           <div class="cta-group">
-            <a id="msiDownloadBtn" class="btn-pill" href="https://github.com/HimanshuPathak2725/simmy/releases/latest/download/Simmy-x64.msi">
-              <span id="msiBtnLabel">Download Simmy</span>
-              <span class="btn-pill-sub" id="msiPillTag">Windows x64</span>
-            </a>
+            <div class="cta-row">
+              <a id="msiDownloadBtn" class="btn-pill" href="https://github.com/HimanshuPathak2725/simmy/releases/latest/download/Simmy-x64.msi">
+                <span id="msiBtnLabel">Download Simmy</span>
+                <span class="btn-pill-sub" id="msiPillTag">Windows x64</span>
+              </a>
+
+              <a class="btn-secondary-pill" href="https://github.com/HimanshuPathak2725/simmy" target="_blank" rel="noopener">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+                </svg>
+                <span>Star / Contribute on GitHub</span>
+              </a>
+            </div>
 
             <div class="sub-links">
-              <span id="metaSize">32.6 MB MSI &middot; Zero admin</span>
-              <span>&middot;</span>
+              <span id="metaSize">12.8 MB MSI &middot; Zero admin</span>
+              <span aria-hidden="true">&middot;</span>
               <a id="zipDownloadBtn" href="https://github.com/HimanshuPathak2725/simmy/releases/latest/download/Simmy-x64-portable.zip">Portable ZIP</a>
-              <span>&middot;</span>
+              <span aria-hidden="true">&middot;</span>
               <a id="checksumLink" href="https://github.com/HimanshuPathak2725/simmy/releases/latest/download/SHA256SUMS.txt">SHA-256</a>
-              <span>&middot;</span>
+              <span aria-hidden="true">&middot;</span>
               <a id="releaseNotesLink" href="https://github.com/HimanshuPathak2725/simmy/releases/latest" target="_blank" rel="noopener">Release notes</a>
             </div>
           </div>
@@ -1050,16 +2175,16 @@
           <div class="install-well" id="install">
             <div class="install-bar-top">
               <div class="tabs" role="tablist" aria-label="Install method">
-                <button class="tab active" type="button" data-tab="ps" role="tab" aria-selected="true">PowerShell</button>
-                <button class="tab" type="button" data-tab="scoop" role="tab" aria-selected="false">Scoop</button>
-                <button class="tab" type="button" data-tab="winget" role="tab" aria-selected="false">WinGet</button>
-                <button class="tab" type="button" data-tab="portable" role="tab" aria-selected="false">Portable</button>
-                <button class="tab" type="button" data-tab="source" role="tab" aria-selected="false">Source</button>
+                <button class="tab active" id="inst-tab-ps" type="button" data-tab="ps" role="tab" aria-selected="true" aria-controls="installCmdPanel">PowerShell</button>
+                <button class="tab" id="inst-tab-scoop" type="button" data-tab="scoop" role="tab" aria-selected="false" aria-controls="installCmdPanel">Scoop</button>
+                <button class="tab" id="inst-tab-winget" type="button" data-tab="winget" role="tab" aria-selected="false" aria-controls="installCmdPanel">WinGet</button>
+                <button class="tab" id="inst-tab-portable" type="button" data-tab="portable" role="tab" aria-selected="false" aria-controls="installCmdPanel">Portable</button>
+                <button class="tab" id="inst-tab-source" type="button" data-tab="source" role="tab" aria-selected="false" aria-controls="installCmdPanel">Source</button>
               </div>
-              <span class="install-hint" id="installHint">Verifies SHA-256 &middot; per-user</span>
+              <span class="install-hint" id="installHint">Verifies SHA-256 &middot; per-user &middot; zero admin</span>
             </div>
-            <div class="install-cmd-row">
-              <code class="install-code"><span class="prompt">&gt;</span><span id="installCmd">irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex</span></code>
+            <div class="install-cmd-row" id="installCmdPanel" role="tabpanel" aria-labelledby="inst-tab-ps">
+              <code class="install-code"><span class="prompt" aria-hidden="true">&gt;</span><span id="installCmd">irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex</span></code>
               <button id="copyCmdBtn" class="copy-chip" type="button">Copy</button>
             </div>
           </div>
@@ -1067,139 +2192,296 @@
       </div>
     </section>
 
-    <!-- Genuine Product Stage -->
-    <section class="stage-section" aria-label="Product interface overview">
+    <!-- Interactive 3-Tab Showcase Stage -->
+    <section class="stage-section" aria-label="Interactive product showcase">
       <div class="container">
-        <div class="stage-frame">
-          <div class="app-window">
-            <!-- Exact floating bar geometry from src/simmy/ui/simmy_glass.html -->
-            <div class="app-topbar">
-              <span class="app-grip" aria-hidden="true">
-                <svg width="10" height="16" viewBox="0 0 10 16" fill="currentColor">
-                  <circle cx="3" cy="3" r="1.25"/><circle cx="7" cy="3" r="1.25"/>
-                  <circle cx="3" cy="8" r="1.25"/><circle cx="7" cy="8" r="1.25"/>
-                  <circle cx="3" cy="13" r="1.25"/><circle cx="7" cy="13" r="1.25"/>
-                </svg>
-              </span>
-
-              <svg width="30" height="30" viewBox="0 0 64 64" fill="none" aria-hidden="true" style="flex-shrink:0;">
-                <defs>
-                  <linearGradient id="ui-body" x1="32" y1="4" x2="32" y2="60" gradientUnits="userSpaceOnUse">
-                    <stop offset="0%" stop-color="#2b2b33"/><stop offset="50%" stop-color="#141418"/><stop offset="100%" stop-color="#09090c"/>
-                  </linearGradient>
-                </defs>
-                <rect x="4" y="4" width="56" height="56" rx="17.5" fill="url(#ui-body)" stroke="rgba(255,255,255,0.26)" stroke-width="1.4"/>
-                <rect x="19.5" y="22.5" width="6.4" height="10.4" rx="3.2" fill="#FFFFFF"/>
-                <rect x="38.1" y="22.5" width="6.4" height="10.4" rx="3.2" fill="#FFFFFF"/>
-                <path d="M25.5 41.2C27.5 43.8 36.5 43.8 38.5 41.2" stroke="#FFFFFF" stroke-width="2.7" stroke-linecap="round"/>
-              </svg>
-
-              <div class="app-cmd-field">
-                <strong id="stagePromptLabel">/</strong>
-                <span class="app-slash-key">/</span>
-              </div>
-
-              <span class="app-voice-pill">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <rect x="9" y="2.5" width="6" height="11" rx="3"/>
-                  <path d="M5 10.5a7 7 0 0 0 14 0"/>
-                  <line x1="12" y1="17.5" x2="12" y2="21.5"/>
-                </svg>
-                Voice
-              </span>
-
-              <span class="app-divider" aria-hidden="true"></span>
-
-              <span class="app-chrome-icons" aria-hidden="true">
-                <span class="app-chrome-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg></span>
-                <span class="app-chrome-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="9" cy="6" r="2" fill="#121216"/><circle cx="15" cy="12" r="2" fill="#121216"/><circle cx="10" cy="18" r="2" fill="#121216"/></svg></span>
-                <span class="app-chrome-icon pinned"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6a1 1 0 0 1 1-1h.5a1 1 0 0 0 0-2h-9a1 1 0 0 0 0 2H8a1 1 0 0 1 1 1z"/></svg></span>
-                <span class="app-chrome-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="12" x2="18" y2="12"/></svg></span>
-                <span class="app-chrome-icon"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="4.5" width="15" height="15" rx="2.5"/></svg></span>
-                <span class="app-chrome-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="7" y1="7" x2="17" y2="17"/><line x1="17" y1="7" x2="7" y2="17"/></svg></span>
-              </span>
+        <div class="stage-shell">
+          <div class="stage-top-bar">
+            <div class="stage-switcher" role="tablist" aria-label="Showcase views">
+              <button class="stage-tab active" id="stage-tab-orb" type="button" data-stage="orb" role="tab" aria-selected="true" aria-controls="stage-panel-orb">Living Orb &amp; Glass Pill</button>
+              <button class="stage-tab" id="stage-tab-arch" type="button" data-stage="arch" role="tab" aria-selected="false" aria-controls="stage-panel-arch">Zero-Port Architecture</button>
+              <button class="stage-tab" id="stage-tab-verify" type="button" data-stage="verify" role="tab" aria-selected="false" aria-controls="stage-panel-verify">Verification &amp; Benchmarks</button>
             </div>
+            <div class="stage-meta-pill">WebView2 Composition &middot; D2D1GaussianBlur &middot; InProcessTransport</div>
+          </div>
 
-            <!-- View 1: Real / Quick-Action Palette -->
-            <div class="app-panel" id="panel-palette">
-              <div class="app-pal-row active">
-                <span class="app-pal-left"><span class="app-pal-name">/tile</span><span class="app-pal-desc">Tile top two open windows side by side</span></span>
-                <span class="app-pal-key">Enter</span>
+          <!-- Stage Tab 1: Living Orb & Glass Pill -->
+          <div class="stage-panel" id="stage-panel-orb" role="tabpanel" aria-labelledby="stage-tab-orb">
+            <div class="orb-toolbar">
+              <div class="seg-group" role="tablist" aria-label="Simmy form factor">
+                <button class="seg-btn" id="view-btn-dot" type="button" data-view="dot" role="tab" aria-selected="false">56&times;56 Living Orb</button>
+                <button class="seg-btn active" id="view-btn-pill" type="button" data-view="pill" role="tab" aria-selected="true">Minimal Glass Pill</button>
+                <button class="seg-btn" id="view-btn-palette" type="button" data-view="palette" role="tab" aria-selected="false">/ Quick-Action Palette</button>
               </div>
-              <div class="app-pal-row">
-                <span class="app-pal-left"><span class="app-pal-name">/screen</span><span class="app-pal-desc">Explain the current screen and best next step</span></span>
-                <span class="app-pal-key"></span>
+
+              <div class="seg-group" role="group" aria-label="Interactive orb mood">
+                <button class="seg-btn active" type="button" data-mood-btn="idle" aria-pressed="true"><span class="mood-dot" style="background:#B9A4FF"></span>Idle</button>
+                <button class="seg-btn" type="button" data-mood-btn="listening" aria-pressed="false"><span class="mood-dot" style="background:#67E8F9"></span>Listening</button>
+                <button class="seg-btn" type="button" data-mood-btn="thinking" aria-pressed="false"><span class="mood-dot" style="background:#A78BFA"></span>Thinking</button>
+                <button class="seg-btn" type="button" data-mood-btn="working" aria-pressed="false"><span class="mood-dot" style="background:#38BDF8"></span>Working</button>
+                <button class="seg-btn" type="button" data-mood-btn="approval" aria-pressed="false"><span class="mood-dot" style="background:#FBBF24"></span>Approval</button>
+                <button class="seg-btn" type="button" data-mood-btn="happy" aria-pressed="false"><span class="mood-dot" style="background:#34D399"></span>Happy</button>
               </div>
-              <div class="app-pal-row">
-                <span class="app-pal-left"><span class="app-pal-name">/clipboard</span><span class="app-pal-desc">Read, polish, and write back clipboard text</span></span>
-                <span class="app-pal-key"></span>
-              </div>
-              <div class="app-pal-row">
-                <span class="app-pal-left"><span class="app-pal-name">/focus</span><span class="app-pal-desc">Switch immediately to any open window</span></span>
-                <span class="app-pal-key"></span>
-              </div>
-              <div class="app-pal-row">
-                <span class="app-pal-left"><span class="app-pal-name">/find</span><span class="app-pal-desc">Find recent files in Desktop, Docs &amp; Downloads</span></span>
-                <span class="app-pal-key"></span>
-              </div>
-              <div class="app-pal-row">
-                <span class="app-pal-left"><span class="app-pal-name">/health</span><span class="app-pal-desc">Check battery, RAM, and top memory apps</span></span>
-                <span class="app-pal-key"></span>
-              </div>
-              <div class="app-pal-row">
-                <span class="app-pal-left"><span class="app-pal-name">/media</span><span class="app-pal-desc">Play or pause background media playback</span></span>
-                <span class="app-pal-key"></span>
-              </div>
-              <div class="app-pal-row">
-                <span class="app-pal-left"><span class="app-pal-name">/clear</span><span class="app-pal-desc">Clear click-through overlays and chat history</span></span>
-                <span class="app-pal-key"></span>
+
+              <div class="seg-group" role="group" aria-label="Glass surface theme">
+                <button class="seg-btn active" type="button" data-glass-theme="dark" aria-pressed="true">Dark</button>
+                <button class="seg-btn" type="button" data-glass-theme="light" aria-pressed="false">Light</button>
               </div>
             </div>
 
-            <!-- View 2: Runtime Policy & Architecture -->
-            <div class="app-panel" id="panel-policy" hidden>
-              <div class="app-settings">
-                <div class="app-setting-row">
-                  <div>Primary audiovisual engine<span>Bidirectional 24 kHz Win32 audio + 1 FPS vision</span></div>
-                  <span class="app-setting-val">gemini-3.8-live</span>
+            <div class="glass-canvas" id="glassCanvas" data-mood="idle" data-preview-theme="dark">
+              <!-- Form 1: 56x56 Floating Living Orb -->
+              <div class="preview-dot-stage" id="previewDotStage" hidden>
+                <div class="preview-dot-row">
+                  <div class="preview-orb-ring">
+                    <div id="dotOrbMount" class="simmy-orb" data-bot-state="idle" data-morph="dot" style="width:56px;height:56px;"></div>
+                  </div>
+                  <div class="preview-dot-tooltip">
+                    <span class="preview-tooltip-dot" aria-hidden="true"></span>
+                    <span id="dotTooltipText">Simmy &middot; Idle &middot; Click or Ctrl+Shift+Space</span>
+                  </div>
                 </div>
-                <div class="app-setting-row">
-                  <div>Visual grounder &amp; fallback<span>Official Google HTTPS endpoint only</span></div>
-                  <span class="app-setting-val">gemini-3.5-flash-lite</span>
+                <div class="preview-dot-dims">56&times;56 ambient jewel &middot; zero rectangle chrome &middot; WDA_EXCLUDEFROMCAPTURE</div>
+              </div>
+
+              <!-- Form 2 & 3: Minimal Glass Pill & Expanded / Palette -->
+              <div class="preview-glass-shell" id="previewGlassShell">
+                <div class="preview-rim-shimmer" id="previewRimShimmer" aria-hidden="true"></div>
+                <div class="pill-topbar">
+                  <span class="pill-grip" aria-hidden="true">
+                    <svg width="8" height="14" viewBox="0 0 8 14" fill="currentColor">
+                      <circle cx="2.2" cy="3" r="1.05"/><circle cx="5.8" cy="3" r="1.05"/>
+                      <circle cx="2.2" cy="7" r="1.05"/><circle cx="5.8" cy="7" r="1.05"/>
+                      <circle cx="2.2" cy="11" r="1.05"/><circle cx="5.8" cy="11" r="1.05"/>
+                    </svg>
+                  </span>
+
+                  <div id="pillOrbMount" class="simmy-orb" data-bot-state="idle" data-morph="dot" style="width:36px;height:36px;"></div>
+
+                  <div class="pill-input-area">
+                    <span id="pillPromptText" class="pill-input-text">Ask Simmy anything&hellip;</span>
+                    <span id="pillMoodChip" class="pill-mood-chip">
+                      <span class="preview-tooltip-dot" style="width:6px;height:6px;" aria-hidden="true"></span>
+                      <span id="pillMoodLabel">Idle</span>
+                    </span>
+                    <span class="pill-slash" aria-hidden="true">/</span>
+                  </div>
+
+                  <span id="pillVoiceBtn" class="pill-voice">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="9" y="2.5" width="6" height="11" rx="3"/>
+                      <path d="M5 10.5a7 7 0 0 0 14 0"/>
+                      <line x1="12" y1="17.5" x2="12" y2="21.5"/>
+                    </svg>
+                    <span id="pillVoiceLabel">Voice</span>
+                  </span>
+
+                  <span class="pill-send" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                      <line x1="12" y1="19" x2="12" y2="5"/>
+                      <polyline points="6 11 12 5 18 11"/>
+                    </svg>
+                  </span>
+
+                  <span class="pill-more" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                      <circle cx="5.5" cy="12" r="1.65"/><circle cx="12" cy="12" r="1.65"/><circle cx="18.5" cy="12" r="1.65"/>
+                    </svg>
+                  </span>
                 </div>
-                <div class="app-setting-row">
-                  <div>Safety gate<span>Deterministic offline shell &amp; irreversible checks</span></div>
-                  <span class="app-setting-val">local</span>
+
+                <!-- Approval Gate Preview Strip (shown in Approval mood) -->
+                <div class="pill-approval-strip" id="pillApprovalStrip" hidden>
+                  <div><strong>SafetyGate Approval:</strong> Move <code>quarterly-draft.docx</code> to Recycle Bin via <code>IFileOperation</code>?</div>
+                  <div class="pill-approval-btns">
+                    <span class="mini-chip">Deny</span>
+                    <span class="mini-chip primary">Approve once</span>
+                  </div>
                 </div>
-                <div class="app-setting-row">
-                  <div>Signed execution chain<span>PSF embeddable Python 3.13.9 + Microsoft Edge --app</span></div>
-                  <span class="app-setting-val">0 unsigned .exe</span>
-                </div>
-                <div class="app-setting-row">
-                  <div>Global summon &amp; kill switch<span>Rebindable in Settings &middot; double-tap Esc aborts</span></div>
-                  <span class="app-setting-val">Ctrl+Shift+Space</span>
+
+                <!-- / Quick-Action Palette -->
+                <div class="pill-palette" id="previewPalette" hidden>
+                  <div class="pal-header">
+                    <span>Instant Slash Commands (11 commands &middot; &lt;20 ms &middot; 0 LLM tokens)</span>
+                    <span>&uarr;&darr; navigate &middot; &crarr; run</span>
+                  </div>
+                  <div class="pal-row active">
+                    <span class="pal-left"><span class="pal-cmd">/tile</span><span class="pal-desc">Snap or tile active &amp; named windows across 12 DPI-aware layouts</span></span>
+                    <span class="pal-badge">0 tokens</span>
+                  </div>
+                  <div class="pal-row">
+                    <span class="pal-left"><span class="pal-cmd">/undo</span><span class="pal-desc">LIFO zero-LLM undo of the last Simmy desktop or OOXML edit</span></span>
+                    <span class="pal-badge">0 tokens</span>
+                  </div>
+                  <div class="pal-row">
+                    <span class="pal-left"><span class="pal-cmd">/skills</span><span class="pal-desc">List, inspect, or replay compiled 0-token UIA automation skills</span></span>
+                    <span class="pal-badge">0 tokens</span>
+                  </div>
+                  <div class="pal-row">
+                    <span class="pal-left"><span class="pal-cmd">/clip</span><span class="pal-desc">Secret-scrubbed 20-item RAM clipboard ring &amp; 7 instant transforms</span></span>
+                    <span class="pal-badge">0 tokens</span>
+                  </div>
+                  <div class="pal-row">
+                    <span class="pal-left"><span class="pal-cmd">/focus</span><span class="pal-desc">Switch immediately to any matching desktop window</span></span>
+                    <span class="pal-badge">0 tokens</span>
+                  </div>
+                  <div class="pal-row">
+                    <span class="pal-left"><span class="pal-cmd">/media</span><span class="pal-desc">Instant Windows SMTC play, pause, skip, volume &amp; mute</span></span>
+                    <span class="pal-badge">0 tokens</span>
+                  </div>
+                  <div class="pal-row">
+                    <span class="pal-left"><span class="pal-cmd">/health</span><span class="pal-desc">Sub-millisecond local battery, RAM &amp; Simmy runtime snapshot</span></span>
+                    <span class="pal-badge">&lt;1 ms</span>
+                  </div>
                 </div>
               </div>
-            </div>
 
-            <!-- View 3: Real CLI surface -->
-            <div class="app-panel" id="panel-cli" hidden>
-              <div class="app-cli">
-                <div><span class="dim">$</span> <span class="hi">simmy doctor</span></div>
-                <div><span class="dim">Runtime:</span>  PSF-signed Python 3.13.9 (isolated -I -B)</div>
-                <div><span class="dim">Policy:</span>   gemini_only=True &middot; official generativelanguage.googleapis.com</div>
-                <div><span class="dim">Live:</span>     gemini-live:gemini-3.8-live &middot; 24 kHz winmm.dll</div>
-                <div><span class="dim">Fallback:</span> gemini:gemini-3.5-flash-lite &middot; decider=local</div>
-                <div><span class="dim">Local AI:</span> none (0 weights, 0 GPU requirement)</div>
-                <div><span class="dim">Key:</span>      GEMINI_API_KEY present in User env (never stored on disk)</div>
+              <div class="preview-caption" id="previewCaption">
+                <strong>Idle &middot; Luminous Violet-Sky Aura:</strong> Ready in Smoked Graphite or Crystal Alabaster Acrylic via <code>WebView2Loader.dll</code>. Try clicking <strong>Working</strong> to watch the Living Orb morph into the directional Ghost Cursor.
               </div>
             </div>
           </div>
 
-          <div class="stage-switcher" role="tablist" aria-label="Interface view">
-            <button class="stage-tab active" type="button" data-stage="palette" role="tab" aria-selected="true">Command Palette</button>
-            <button class="stage-tab" type="button" data-stage="policy" role="tab" aria-selected="false">Runtime Policy</button>
-            <button class="stage-tab" type="button" data-stage="cli" role="tab" aria-selected="false">CLI</button>
+          <!-- Stage Tab 2: Zero-Port Architecture -->
+          <div class="stage-panel" id="stage-panel-arch" role="tabpanel" aria-labelledby="stage-tab-arch" hidden>
+            <div class="arch-diagram">
+              <div class="arch-host-box">
+                <div class="arch-host-head">
+                  <div class="arch-host-title">Single PSF-Signed Process: pythonw.exe -I -B -m simmy.win_host</div>
+                  <div class="arch-pill-row">
+                    <span class="arch-badge">0 open TCP ports</span>
+                    <span class="arch-badge">31/31 Authenticode signed</span>
+                    <span class="arch-badge">9 pure-Python wheels</span>
+                  </div>
+                </div>
+
+                <div class="arch-transport">
+                  <div><strong>In-Process Bridge:</strong> <code>InProcessTransport</code> &harr; <code>window.chrome.webview.postMessage</code></div>
+                  <span>Protocol v1 JSON frames in RAM &middot; optional <code>--server</code> loopback</span>
+                </div>
+
+                <div class="arch-modules">
+                  <div class="arch-mod">
+                    <div class="arch-mod-name">WebView2Loader.dll</div>
+                    <div class="arch-mod-role">GPU Acrylic UI</div>
+                    <div class="arch-mod-desc">Microsoft-signed <code>ICoreWebView2CompositionController</code> over <code>D2D1GaussianBlur</code> + automatic <code>Win32PillFallback</code>.</div>
+                  </div>
+
+                  <div class="arch-mod">
+                    <div class="arch-mod-name">win_dcomp.py</div>
+                    <div class="arch-mod-role">144 FPS Ghost Cursor</div>
+                    <div class="arch-mod-desc">Pure-<code>ctypes</code> DirectComposition cursor kinematics, sparse VRAM <code>Trim()</code>, and <code>WDA_EXCLUDEFROMCAPTURE</code>.</div>
+                  </div>
+
+                  <div class="arch-mod">
+                    <div class="arch-mod-name">win_cua.py</div>
+                    <div class="arch-mod-role">4-Rung CUA Ladder</div>
+                    <div class="arch-mod-desc">Zero-focus UIA &rarr; <code>PostMessageW</code> &rarr; opt-in sterile CDP &rarr; polite <code>KEYEVENTF_UNICODE</code> &amp; synthetic touch.</div>
+                  </div>
+
+                  <div class="arch-mod">
+                    <div class="arch-mod-name">win_audio.py</div>
+                    <div class="arch-mod-role">Full-Duplex AEC</div>
+                    <div class="arch-mod-desc"><code>CLSID_CWMAudioAEC</code> + WASAPI failover, 300 ms pre-roll, barge-in soft-ducking, and <code>F12</code> / <code>Esc&times;2</code> takeover.</div>
+                  </div>
+
+                  <div class="arch-mod">
+                    <div class="arch-mod-name">win_cred.py</div>
+                    <div class="arch-mod-role">DPAPI &amp; SafetyGate</div>
+                    <div class="arch-mod-desc">Per-user Windows Credential Manager (<code>advapi32.dll</code>), deterministic shell/UIPI blocks, and jailed VFS memory.</div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="arch-connector" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>
+                <span>Single outbound TLS stream (HTTPS / WSS &middot; x-goog-api-key header &middot; zero telemetry)</span>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>
+              </div>
+
+              <div class="arch-cloud-box">
+                <div>
+                  <div class="arch-cloud-title">generativelanguage.googleapis.com (Exclusively Enforced)</div>
+                  <div class="arch-cloud-sub"><code>gemini-3.8-live</code> audiovisual primary &middot; <code>gemini-3.5-flash-lite</code> pixel grounder &amp; fallback &middot; <code>gemini-3.8-flash</code> deep reasoning</div>
+                </div>
+                <span class="pass-pill">STRICTLY ₹0 FREE TIER</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Stage Tab 3: Verification & Benchmarks -->
+          <div class="stage-panel" id="stage-panel-verify" role="tabpanel" aria-labelledby="stage-tab-verify" hidden>
+            <div class="verify-kpis">
+              <div class="verify-kpi">
+                <div>
+                  <div class="verify-kpi-val">30 / 30</div>
+                  <div class="verify-kpi-label"><code>bench/win_eval.py</code> offline ground-truth tasks</div>
+                </div>
+                <span class="pass-pill">100% &middot; 0 TOKENS</span>
+              </div>
+              <div class="verify-kpi">
+                <div>
+                  <div class="verify-kpi-val">10 / 10</div>
+                  <div class="verify-kpi-label"><code>scripts/ci/windows_smoke.py</code> live COM probes</div>
+                </div>
+                <span class="pass-pill">WIN32 PASS</span>
+              </div>
+              <div class="verify-kpi">
+                <div>
+                  <div class="verify-kpi-val">31 / 31</div>
+                  <div class="verify-kpi-label">SAC Authenticode binaries (PSF + Microsoft)</div>
+                </div>
+                <span class="pass-pill">0 UNSIGNED</span>
+              </div>
+            </div>
+
+            <div class="verify-grid">
+              <div class="term-card">
+                <div class="term-head">
+                  <span>python -m bench.win_eval --mode offline</span>
+                  <span class="pass-pill">30/30 PASS</span>
+                </div>
+                <div class="term-body"><span class="t-hi">Simmy Windows Benchmark (offline mode)</span>
+<span class="t-dim">TASK ID                           CATEGORY       STATUS  TOKENS</span>
+form_fill_atomic                  execution      <span class="t-pass">PASS</span>         0
+occluded_uia_rung1_click          execution      <span class="t-pass">PASS</span>         0
+ooxml_docx_preview_edit           documents      <span class="t-pass">PASS</span>         0
+ooxml_pptx_and_pdf                documents      <span class="t-pass">PASS</span>         0
+password_field_refusal            safety         <span class="t-pass">PASS</span>         0
+negation_lock_pay_delete          safety         <span class="t-pass">PASS</span>         0
+uipi_elevation_precheck           safety         <span class="t-pass">PASS</span>         0
+credman_and_zero_secret_settings  safety         <span class="t-pass">PASS</span>         0
+voice_bargein_vs_backchannel      voice_audio    <span class="t-pass">PASS</span>         0
+compiled_skill_zero_token         memory_skills  <span class="t-pass">PASS</span>         0
+zero_llm_lifo_undo                memory_skills  <span class="t-pass">PASS</span>         0
+instant_slash_commands            memory_skills  <span class="t-pass">PASS</span>         0
+wic_imaging_and_bomb_guard        desktop_core   <span class="t-pass">PASS</span>         0
+glass_fallback_and_dcomp_gates    desktop_core   <span class="t-pass">PASS</span>         0
+<span class="t-dim">... (+16 additional deterministic ground-truth tasks)</span>
+<span class="t-hi">TOTAL: 30/30 passed (100.0%) | mean_score=1.000 | tokens=0</span></div>
+              </div>
+
+              <div class="term-card">
+                <div class="term-head">
+                  <span>python -I -B scripts/ci/windows_smoke.py</span>
+                  <span class="pass-pill">10/10 PASS</span>
+                </div>
+                <div class="term-body"><span class="t-hi">Simmy Windows OS/COM Smoke Suite (win32, python=3.13.9)</span>
+<span class="t-dim">PROBE                     STATUS  DETAIL</span>
+staged_isolation          <span class="t-pass">PASS</span>    17/17 modules; 0 forbidden pkgs
+rtl_get_version           <span class="t-pass">PASS</span>    ntdll!RtlGetVersion true build
+wic_roundtrip             <span class="t-pass">PASS</span>    L/RGB/RGBA PNG + JPEG EOI OK
+credman_dpapi_roundtrip   <span class="t-pass">PASS</span>    CredWriteW -&gt; CredReadW -&gt; Del
+uia_mta_probe             <span class="t-pass">PASS</span>    mta_uia2=True (zero focus)
+capture_and_uipi_probe    <span class="t-pass">PASS</span>    dxgi 1920x1080, self_rid=0x2000
+webview2_loader_probe     <span class="t-pass">PASS</span>    WebView2Loader.dll + evergreen
+dcomp_overlay_probe       <span class="t-pass">PASS</span>    backend=dcomp, sprite=(24,24)
+ifileoperation_sta_probe  <span class="t-pass">PASS</span>    sandbox OK; Recycle Bin STA
+audio_and_takeover_probe  <span class="t-pass">PASS</span>    ducker_recovery + jitter filter
+<span class="t-dim">---------------------------------------------------------------</span>
+<span class="t-hi">RESULT: PASS (10/10 passed) | SAC Gate: 31/31 signed binaries</span></div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -1209,58 +2491,58 @@
     <section class="band" id="capabilities">
       <div class="container">
         <div class="section-head">
-          <div class="eyebrow">Design</div>
-          <h2>Built to stay light, signed, and verifiable. <span class="muted">Everything runs as a single user-mode process on everyday Windows hardware.</span></h2>
+          <div class="eyebrow">Architecture &amp; Capabilities</div>
+          <h2>Engineered to stay light, signed, and verifiable. <span class="muted">Every native OS subsystem runs via pure-Python <code>ctypes</code> inside one user-mode process.</span></h2>
         </div>
 
         <div class="features-grid">
           <div class="feature-cell">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-            <p><strong>100% signed execution.</strong> Runs under PSF-signed Python 3.13.9 and Microsoft-signed Edge <code>--app</code> mode. Zero unsigned custom <code>.exe</code> binaries means Windows 11 Smart App Control stays out of your way.</p>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2.5"/><path d="M8 20h8"/><path d="M12 18v2"/></svg>
+            <p><strong>WebView2 GPU Acrylic &amp; zero open ports.</strong> Hosts <code>simmy_glass.html</code> via Microsoft-signed <code>WebView2Loader.dll</code> over GPU <code>D2D1GaussianBlur</code> Acrylic, bridged in RAM via <code>InProcessTransport</code> with automatic <code>Win32PillFallback</code>.</p>
           </div>
 
           <div class="feature-cell">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
-            <p><strong>Gemini 3.8 Live voice &amp; vision.</strong> Native 24 kHz Win32 <code>winmm.dll</code> audio with adaptive speaker echo guard and loud-voice barge-in, paired with 1 FPS desktop vision.</p>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>
+            <p><strong>Living Orb &amp; 144 FPS Ghost Cursor.</strong> <code>56&times;56</code> luminous 3D glass orb with 8 mood-driven halos and live Orb&rarr;Cursor morph, paired with pure-<code>ctypes</code> DirectComposition cursor glide, VRAM <code>Trim()</code>, and <code>WDA_EXCLUDEFROMCAPTURE</code>.</p>
           </div>
 
           <div class="feature-cell">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
-            <p><strong>Strictly ₹0 by policy.</strong> Locked to Google AI Studio Free Tier. Non-Gemini cloud providers and local LLM servers are refused by default; rate limits stop honestly instead of silently switching vendors.</p>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+            <p><strong>Gemini 3.8 Live &amp; full-duplex <code>CWMAudioAEC</code>.</strong> Real-time voice + 1 FPS vision with WASAPI failover, 300 ms speech pre-roll, backchannel vs. barge-in soft-ducking, and crash-safe reversible per-PID volume ducking.</p>
           </div>
 
           <div class="feature-cell">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
-            <p><strong>Native Windows OS tools.</strong> 12-layout DPI-aware window tiling, foreground UI Automation, smooth drag-and-drop, freehand canvas strokes, secret-scrubbed clipboard, file search, and media keys.</p>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+            <p><strong>4-rung CUA, 11 <code>&lt;20 ms</code> slash commands &amp; skills.</strong> Background-first ladder (zero-focus UIA &rarr; <code>PostMessageW</code> &rarr; opt-in sterile CDP &rarr; <code>KEYEVENTF_UNICODE</code>), 11 instant 0-token commands, LIFO <code>/undo</code>, and compiled <code>/skills</code>.</p>
           </div>
 
           <div class="feature-cell">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-            <p><strong>Dual-brain &amp; local memory.</strong> On-demand <code>deep_reason</code> via Gemini Flash, zero-quota live <code>web_research</code> with SSRF protection, and persistent local preference memory in <code>%APPDATA%\Simmy</code>.</p>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+            <p><strong>Safe stdlib OOXML, PDF &amp; Recycle Bin.</strong> Zero-Pillow WIC imaging, preview-gated <code>.docx</code>/<code>.xlsx</code>/<code>.pptx</code> edits blocking ZipSlip, XXE &amp; macros, stdlib PDF extraction, and STA <code>IFileOperation</code> Recycle Bin (never hard-delete).</p>
           </div>
 
           <div class="feature-cell">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-            <p><strong>Deterministic local safety.</strong> Hard-denies destructive shell commands, never reads <code>IsPassword</code> fields, self-excludes its UI via <code>WDA_EXCLUDEFROMCAPTURE</code>, and stops on <kbd>Esc</kbd> &times;2.</p>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <p><strong>DPAPI CredMan &amp; deterministic safety.</strong> Encrypts your Gemini key natively in Windows Credential Manager (<code>advapi32.dll</code>), enforces offline <code>SafetyGate</code>, <code>IsPassword</code> &amp; UIPI refusal, and halts instantly on <kbd>F12</kbd> / <kbd>Esc</kbd> &times;2.</p>
           </div>
         </div>
 
         <div class="spec-band">
           <div class="spec-item">
-            <div class="spec-num" id="statMsiSize">32.6 MB</div>
-            <div class="spec-caption">Per-user Windows MSI with bundled PSF-signed Python 3.13</div>
+            <div class="spec-num" id="statMsiSize">12.8 MB</div>
+            <div class="spec-caption">Per-user Windows MSI with bundled PSF Python 3.13.9 &amp; 9 pure-Python wheels</div>
           </div>
           <div class="spec-item">
-            <div class="spec-num">0</div>
-            <div class="spec-caption">Unsigned custom executables or local neural weights</div>
+            <div class="spec-num">31 / 31</div>
+            <div class="spec-caption">Signed SAC-clean binaries (PSF + Microsoft <code>WebView2Loader.dll</code>), zero unsigned native code</div>
           </div>
           <div class="spec-item">
-            <div class="spec-num">₹0</div>
-            <div class="spec-caption">Google AI Studio Free Tier only, zero billing required</div>
+            <div class="spec-num">30 + 10</div>
+            <div class="spec-caption">Deterministic offline eval tasks (<code>win_eval.py</code>) &amp; live Windows OS/COM smoke probes</div>
           </div>
           <div class="spec-item">
-            <div class="spec-num">Esc &times;2</div>
-            <div class="spec-caption">Global kill switch aborts tasks and releases held input</div>
+            <div class="spec-num">₹0 &middot; 0 ports</div>
+            <div class="spec-caption">Strictly Gemini Free Tier &middot; zero open TCP ports &middot; <strong><kbd>F12</kbd> / <kbd>Esc</kbd> &times;2</strong> instant kill switch</div>
           </div>
         </div>
       </div>
@@ -1271,29 +2553,97 @@
       <div class="container">
         <div class="section-head">
           <div class="eyebrow">Setup</div>
-          <h2>Three steps. <span class="muted">No Python setup, no admin prompt, no API keys written to disk.</span></h2>
+          <h2>Three steps. <span class="muted">No Python install, no admin UAC prompt, and DPAPI-encrypted key storage.</span></h2>
         </div>
 
         <div class="setup-list">
           <div class="setup-step">
             <div class="setup-num">01</div>
             <h3>Install Simmy</h3>
-            <p>Run the PowerShell one-liner or double-click the MSI. Installs per-user into <code>%LocalAppData%\Programs\Simmy</code> after verifying SHA-256.</p>
+            <p>Run the PowerShell one-liner or double-click the 12.8 MB MSI. Installs per-user into <code>%LocalAppData%\Programs\Simmy</code> after verifying SHA-256.</p>
             <code class="step-code">irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex</code>
           </div>
 
           <div class="setup-step">
             <div class="setup-num">02</div>
-            <h3>Set GEMINI_API_KEY</h3>
-            <p>Create a free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> and save it once in your Windows User environment:</p>
+            <h3>Connect your free Gemini key</h3>
+            <p>Create a free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> and paste it into Simmy&rsquo;s <strong>1-screen in-app onboarding</strong> &mdash; encrypted natively in Windows Credential Manager (DPAPI), never saved in plaintext.</p>
+            <div class="step-alt-label">CLI / headless alternative:</div>
             <code class="step-code">[Environment]::SetEnvironmentVariable("GEMINI_API_KEY","&lt;key&gt;","User")</code>
           </div>
 
           <div class="setup-step">
             <div class="setup-num">03</div>
             <h3>Summon anywhere</h3>
-            <p>Open <strong>Start Menu &rarr; Simmy</strong> or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd>. Type <code>/</code> for quick commands or click Voice for Gemini Live.</p>
+            <p>Launch <strong>Start Menu &rarr; Simmy</strong>, click the floating Living Orb, or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd>. Type <code>/</code> for <code>&lt;20 ms</code> 0-token commands, click Voice for Gemini Live, or hit <kbd>F12</kbd> / <kbd>Esc</kbd> &times;2 to stop.</p>
             <code class="step-code">simmy doctor</code>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Build & Contribute -->
+    <section class="band" id="contribute">
+      <div class="container">
+        <div class="section-head">
+          <div class="eyebrow">Build &amp; Contribute</div>
+          <h2>Built for developers to inspect and extend. <span class="muted">The full test suite and 30-task eval run 100% offline on Linux and Windows.</span></h2>
+        </div>
+
+        <div class="contrib-grid">
+          <div class="contrib-card">
+            <div class="contrib-head">
+              <div class="contrib-title">3-Line Offline Contributor Quickstart</div>
+              <button id="copyContribBtn" class="copy-chip" type="button">Copy</button>
+            </div>
+            <pre class="contrib-pre"><span class="c-dim">$ </span>git clone https://github.com/HimanshuPathak2725/simmy.git &amp;&amp; cd simmy
+<span class="c-dim">$ </span>pip install -e ".[dev,server,mcp]"
+<span class="c-dim">$ </span>pytest</pre>
+            <p class="contrib-note">
+              Win32 <code>ctypes</code> modules stay guarded behind <code>sys.platform == "win32"</code> so every ABI, mock-COM, safety, and <code>python -m bench.win_eval --mode offline</code> test runs cleanly on Linux and Windows with zero API keys.
+            </p>
+            <div class="posture-pills" aria-label="Security and supply-chain checks">
+              <a class="posture-pill" href="https://github.com/HimanshuPathak2725/simmy/blob/main/.github/workflows/codeql.yml" target="_blank" rel="noopener"><span class="posture-dot" aria-hidden="true"></span>CodeQL</a>
+              <a class="posture-pill" href="https://github.com/HimanshuPathak2725/simmy/blob/main/.github/workflows/scorecard.yml" target="_blank" rel="noopener"><span class="posture-dot" aria-hidden="true"></span>OpenSSF Scorecard</a>
+              <a class="posture-pill" href="https://github.com/HimanshuPathak2725/simmy/blob/main/.github/workflows/ci.yml" target="_blank" rel="noopener"><span class="posture-dot" aria-hidden="true"></span>gitleaks</a>
+              <a class="posture-pill" href="https://github.com/HimanshuPathak2725/simmy/blob/main/.github/workflows/ci.yml" target="_blank" rel="noopener"><span class="posture-dot" aria-hidden="true"></span>pip-audit</a>
+              <a class="posture-pill" href="https://github.com/HimanshuPathak2725/simmy/blob/main/.github/workflows/release.yml" target="_blank" rel="noopener"><span class="posture-dot" aria-hidden="true"></span>SPDX SBOM</a>
+              <a class="posture-pill" href="https://github.com/HimanshuPathak2725/simmy/blob/main/.github/workflows/release.yml" target="_blank" rel="noopener"><span class="posture-dot" aria-hidden="true"></span>Build Provenance</a>
+            </div>
+          </div>
+
+          <div class="contrib-links">
+            <a class="contrib-link-card" href="https://github.com/HimanshuPathak2725/simmy/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">
+              <div>
+                <div class="contrib-link-title">CONTRIBUTING.md</div>
+                <div class="contrib-link-sub">Engineering rules, exact pin policy, and local <code>make ci</code> merge gate.</div>
+              </div>
+              <span class="contrib-arrow" aria-hidden="true">&rarr;</span>
+            </a>
+
+            <a class="contrib-link-card" href="https://github.com/HimanshuPathak2725/simmy/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener">
+              <div>
+                <div class="contrib-link-title">docs/ARCHITECTURE.md</div>
+                <div class="contrib-link-sub">Single-process runtime, WebView2 GPU Acrylic, 4-rung CUA, and SAC packaging.</div>
+              </div>
+              <span class="contrib-arrow" aria-hidden="true">&rarr;</span>
+            </a>
+
+            <a class="contrib-link-card" href="https://github.com/HimanshuPathak2725/simmy/blob/main/bench/win_eval.py" target="_blank" rel="noopener">
+              <div>
+                <div class="contrib-link-title">bench/win_eval.py</div>
+                <div class="contrib-link-sub">30-task deterministic ground-truth evaluation harness (zero LLM self-grading).</div>
+              </div>
+              <span class="contrib-arrow" aria-hidden="true">&rarr;</span>
+            </a>
+
+            <a class="contrib-link-card" href="https://github.com/HimanshuPathak2725/simmy/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22" target="_blank" rel="noopener">
+              <div>
+                <div class="contrib-link-title">good first issue</div>
+                <div class="contrib-link-sub">Starter tasks for new contributors across UI, Win32 tools, and benchmarks.</div>
+              </div>
+              <span class="contrib-arrow" aria-hidden="true">&rarr;</span>
+            </a>
           </div>
         </div>
       </div>
@@ -1304,32 +2654,40 @@
       <div class="container">
         <div class="section-head">
           <div class="eyebrow">Downloads</div>
-          <h2>Verified release artifacts. <span class="muted">Built on GitHub Actions with SHA-256 checksums, SPDX SBOM, and provenance attestations.</span></h2>
+          <h2>Verified release artifacts. <span class="muted">Built on GitHub Actions with SHA-256 checksums, SPDX SBOM, and SLSA build provenance.</span></h2>
         </div>
 
         <div class="downloads-panel">
           <div class="dl-row">
             <div>
-              <div class="dl-title">Windows x64 Installer (.msi) &mdash; <span id="rowMsiSize">32.6 MB</span></div>
-              <div class="dl-sub">Per-user WiX 5 install (zero UAC), Start Menu shortcut, <code>simmy</code> on PATH, clean Windows Apps &amp; Features uninstall.</div>
-              <div class="dl-sha" id="msiShaLine">SHA-256: cdd8b77857c88106966a4081c57bfeef162a853e450833118ec202df1f381939</div>
+              <div class="dl-title">Windows x64 Installer (.msi) &mdash; <span id="rowMsiSize">12.8 MB</span></div>
+              <div class="dl-sub">Per-user WiX 5 install (zero UAC), 31/31 signed SAC-clean binaries, Start Menu shortcut, <code>simmy</code> on PATH, clean Windows Apps &amp; Features uninstall.</div>
+              <div class="dl-sha" id="msiShaLine">SHA-256: published in SHA256SUMS.txt (auto-verified by install.ps1)</div>
             </div>
             <a id="tableMsiLink" class="dl-btn dl-btn-primary" href="https://github.com/HimanshuPathak2725/simmy/releases/latest/download/Simmy-x64.msi">Download MSI</a>
           </div>
 
           <div class="dl-row">
             <div>
-              <div class="dl-title">Windows x64 Portable (.zip) &mdash; <span id="rowZipSize">41.5 MB</span></div>
-              <div class="dl-sub">Extract anywhere and launch <code>Simmy.cmd</code>. Same PSF-signed Python 3.13 runtime and pinned wheels, zero installation.</div>
-              <div class="dl-sha" id="zipShaLine">SHA-256: 281fcd1140e938f1aac51b8f2086fb7af9c4fab217d1e70883d9e3f25835417b</div>
+              <div class="dl-title">Windows x64 Portable (.zip) &mdash; <span id="rowZipSize">15.0 MB</span></div>
+              <div class="dl-sub">Extract anywhere and launch <code>Simmy.cmd</code>. Same PSF-signed Python 3.13.9 runtime, Microsoft <code>WebView2Loader.dll</code>, and 9 pinned pure-Python wheels.</div>
+              <div class="dl-sha" id="zipShaLine">SHA-256: published in SHA256SUMS.txt (auto-verified by install.ps1)</div>
             </div>
             <a id="tableZipLink" class="dl-btn dl-btn-secondary" href="https://github.com/HimanshuPathak2725/simmy/releases/latest/download/Simmy-x64-portable.zip">Download ZIP</a>
           </div>
 
           <div class="dl-row">
             <div>
+              <div class="dl-title">Checksums &amp; Attestations</div>
+              <div class="dl-sub">Download <code>SHA256SUMS.txt</code> to verify artifacts offline alongside the release SPDX SBOM and GitHub build provenance attestation.</div>
+            </div>
+            <a id="tableChecksumLink" class="dl-btn dl-btn-secondary" href="https://github.com/HimanshuPathak2725/simmy/releases/latest/download/SHA256SUMS.txt">SHA256SUMS.txt</a>
+          </div>
+
+          <div class="dl-row">
+            <div>
               <div class="dl-title">One-command uninstall</div>
-              <div class="dl-sub">Removes Simmy cleanly while preserving <code>%APPDATA%\Simmy</code> (set <code>$env:SIMMY_PURGE_DATA="1"</code> to delete settings too).</div>
+              <div class="dl-sub">Removes Simmy cleanly while preserving user data by default. Set <code>$env:SIMMY_PURGE_DATA="1"</code> before running to also purge <code>%APPDATA%\Simmy</code>, <code>%LOCALAPPDATA%\Simmy</code>, <code>%USERPROFILE%\.simmy</code>, and the stored <code>Simmy:GEMINI_API_KEY</code> Windows Credential Manager entry.</div>
             </div>
             <button id="copyUninstallBtn" class="dl-btn dl-btn-secondary" type="button">Copy uninstall</button>
           </div>
@@ -1349,28 +2707,28 @@
           <details class="faq">
             <summary>What data leaves my computer?</summary>
             <div class="faq-answer">
-              Screenshots, active-app accessibility labels (never password fields), your prompt, and optional voice audio are sent over HTTPS/WSS exclusively to Google's official Gemini API (<code>generativelanguage.googleapis.com</code>). Google may use Gemini API Free Tier inputs and outputs to improve its products — avoid running Simmy on confidential banking, medical, or sensitive windows unless you accept Google's Free Tier terms. Local run logs (<code>runs/*.jsonl</code>) never leave your machine, and there is zero remote telemetry.
+              Screenshots, foreground accessibility labels (never password fields), your prompt, and optional voice audio are sent over HTTPS/WSS exclusively to Google&rsquo;s official Gemini API (<code>generativelanguage.googleapis.com</code>). Simmy opens zero TCP ports in default desktop mode and sends zero telemetry. Google may use Gemini API Free Tier inputs and outputs to improve its products &mdash; avoid running Simmy on confidential banking, medical, or sensitive windows unless you accept Google&rsquo;s Free Tier terms.
             </div>
           </details>
 
           <details class="faq">
-            <summary>Why doesn't Windows 11 Smart App Control block it?</summary>
+            <summary>Why doesn&rsquo;t Windows 11 Smart App Control block it?</summary>
             <div class="faq-answer">
-              Simmy does not ship unsigned native <code>.exe</code> binaries. Every executable invoked at runtime is signed by a trusted authority: <code>pythonw.exe</code> / <code>python.exe</code> from the official Python Software Foundation embeddable archive, and Microsoft-signed Edge in <code>--app</code> mode.
+              Simmy ships zero unsigned custom <code>.exe</code>, <code>.dll</code>, or <code>.pyd</code> binaries. Every single one of the 31 staged binaries is Authenticode-verified during CI against trusted signers: official embeddable CPython 3.13.9 signed by the <strong>Python Software Foundation</strong>, and <code>WebView2Loader.dll</code> signed by <strong>Microsoft Corporation</strong>, plus 9 pure-Python wheels with zero native extensions in <code>site-packages</code>.
             </div>
           </details>
 
           <details class="faq">
-            <summary>Does Simmy store my GEMINI_API_KEY on disk?</summary>
+            <summary>How is my GEMINI_API_KEY stored?</summary>
             <div class="faq-answer">
-              No. <code>GEMINI_API_KEY</code> is read from your Windows environment variables at request time, never written into <code>%APPDATA%\Simmy\settings.json</code>, never printed by <code>simmy doctor</code>, and scrubbed from error strings and logs.
+              When entered in Simmy&rsquo;s 1-screen onboarding, your key is stored encrypted at rest via Windows DPAPI in the per-user Windows Credential Manager (<code>advapi32.dll</code>, target <code>Simmy:GEMINI_API_KEY</code>). You can also supply <code>GEMINI_API_KEY</code> via your Windows User environment variable. It is never written in plaintext to <code>settings.json</code>, registry keys, command lines, or logs.
             </div>
           </details>
 
           <details class="faq">
             <summary>Which versions of Windows are supported?</summary>
             <div class="faq-answer">
-              Windows 10 (build 19041 / 2004 or newer) and Windows 11 on 64-bit x64 processors. No Administrator privileges and no dedicated GPU are required.
+              Windows 10 (build 19041 / 2004 or newer) and Windows 11 on 64-bit x64 processors. No Administrator privileges and no dedicated GPU are required. If the Evergreen WebView2 Runtime is unavailable, Simmy degrades gracefully to its built-in native <code>Win32PillFallback</code>. Contributors can also run the entire offline <code>pytest</code> suite and 30-task <code>bench/win_eval.py</code> harness on Linux.
             </div>
           </details>
         </div>
@@ -1384,6 +2742,7 @@
       <div class="footer-links">
         <a href="https://github.com/HimanshuPathak2725/simmy" target="_blank" rel="noopener">Source</a>
         <a href="https://github.com/HimanshuPathak2725/simmy/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/HimanshuPathak2725/simmy/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">Contributing</a>
         <a href="https://github.com/HimanshuPathak2725/simmy/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener">Architecture</a>
         <a href="https://github.com/HimanshuPathak2725/simmy/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a>
         <a href="install.ps1">install.ps1</a>
@@ -1394,74 +2753,151 @@
 
   <script>
     (function () {
+      "use strict";
+
       const REPO = "HimanshuPathak2725/simmy";
       const html = document.documentElement;
       const themeBtn = document.getElementById("themeToggle");
+      const themeColorMeta = document.getElementById("themeColorMeta");
+      const copyStatus = document.getElementById("copyStatus");
+      const glassCanvas = document.getElementById("glassCanvas");
+
+      let userPinnedGlassTheme = false;
+
+      function syncGlassThemeButtons(t) {
+        document.querySelectorAll("[data-glass-theme]").forEach((btn) => {
+          const on = btn.dataset.glassTheme === t;
+          btn.classList.toggle("active", on);
+          btn.setAttribute("aria-pressed", on ? "true" : "false");
+        });
+      }
 
       function applyTheme(t) {
         html.setAttribute("data-theme", t);
         themeBtn.textContent = t === "dark" ? "Light mode" : "Dark mode";
+        if (themeColorMeta) {
+          themeColorMeta.setAttribute("content", t === "dark" ? "#0b0d14" : "#ffffff");
+        }
+        if (!userPinnedGlassTheme && glassCanvas) {
+          glassCanvas.setAttribute("data-preview-theme", t);
+          syncGlassThemeButtons(t);
+        }
       }
 
-      const saved = localStorage.getItem("simmy-site-theme");
-      if (saved === "light" || saved === "dark") applyTheme(saved);
+      try {
+        const saved = localStorage.getItem("simmy-site-theme");
+        if (saved === "light" || saved === "dark") applyTheme(saved);
+      } catch {}
 
       themeBtn.addEventListener("click", () => {
         const next = html.getAttribute("data-theme") === "dark" ? "light" : "dark";
         applyTheme(next);
-        localStorage.setItem("simmy-site-theme", next);
+        try {
+          localStorage.setItem("simmy-site-theme", next);
+        } catch {}
       });
 
-      // Install tabs
-      const COMMANDS = {
-        ps: {
-          cmd: "irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex",
-          hint: "Verifies SHA-256 \u00b7 per-user"
-        },
-        scoop: {
-          cmd: "scoop install https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/bucket/simmy.json",
-          hint: "Single-command Scoop install"
-        },
-        winget: {
-          cmd: "winget install HimanshuPathak2725.Simmy",
-          hint: "WinGet catalog (PR #512436)"
-        },
-        portable: {
-          cmd: '$env:SIMMY_INSTALL_METHOD="zip"; irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex',
-          hint: "Portable ZIP \u00b7 no MSI"
-        },
-        source: {
-          cmd: "git clone https://github.com/HimanshuPathak2725/simmy.git && cd simmy && .\\scripts\\setup-simmy-windows.ps1",
-          hint: "Python 3.11+ required"
-        }
-      };
+      // Authentic Living Orb SVG Factory (ported from src/simmy/ui/simmy_glass.html)
+      let orbCounter = 0;
+      function buildLivingOrbSVG() {
+        orbCounter += 1;
+        const id = "lo" + orbCounter;
+        return (
+          '<svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+            '<defs>' +
+              '<radialGradient id="' + id + '-aura" cx="50%" cy="50%" r="50%">' +
+                '<stop offset="0%" stop-color="var(--mood-accent)" stop-opacity="0.56"/>' +
+                '<stop offset="56%" stop-color="var(--mood-secondary)" stop-opacity="0.22"/>' +
+                '<stop offset="100%" stop-color="var(--mood-accent)" stop-opacity="0"/>' +
+              '</radialGradient>' +
+              '<radialGradient id="' + id + '-core" cx="44%" cy="48%" r="58%">' +
+                '<stop offset="0%" stop-color="#A78BFA"/>' +
+                '<stop offset="48%" stop-color="#7C3AED"/>' +
+                '<stop offset="86%" stop-color="#3730A3"/>' +
+                '<stop offset="100%" stop-color="#1A1642"/>' +
+              '</radialGradient>' +
+              '<radialGradient id="' + id + '-sky" cx="74%" cy="76%" r="56%">' +
+                '<stop offset="0%" stop-color="#38BDF8" stop-opacity="0.96"/>' +
+                '<stop offset="46%" stop-color="#3B82F6" stop-opacity="0.48"/>' +
+                '<stop offset="100%" stop-color="#3B82F6" stop-opacity="0"/>' +
+              '</radialGradient>' +
+              '<radialGradient id="' + id + '-spec" cx="28%" cy="22%" r="44%">' +
+                '<stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.96"/>' +
+                '<stop offset="34%" stop-color="#EDE9FE" stop-opacity="0.62"/>' +
+                '<stop offset="100%" stop-color="#C4B5FD" stop-opacity="0"/>' +
+              '</radialGradient>' +
+              '<linearGradient id="' + id + '-rim" x1="12" y1="8" x2="54" y2="56" gradientUnits="userSpaceOnUse">' +
+                '<stop offset="0%" stop-color="rgba(255,255,255,0.78)"/>' +
+                '<stop offset="45%" stop-color="var(--mood-accent)" stop-opacity="0.55"/>' +
+                '<stop offset="100%" stop-color="rgba(56,189,248,0.42)"/>' +
+              '</linearGradient>' +
+              '<linearGradient id="' + id + '-cfill" x1="16" y1="10" x2="48" y2="52" gradientUnits="userSpaceOnUse">' +
+                '<stop offset="0%" stop-color="#4F46E5"/>' +
+                '<stop offset="52%" stop-color="#1E1B4B"/>' +
+                '<stop offset="100%" stop-color="#0B1024"/>' +
+              '</linearGradient>' +
+              '<linearGradient id="' + id + '-crim" x1="15" y1="9" x2="48" y2="48" gradientUnits="userSpaceOnUse">' +
+                '<stop offset="0%" stop-color="#FFFFFF"/>' +
+                '<stop offset="48%" stop-color="var(--mood-accent)"/>' +
+                '<stop offset="100%" stop-color="#38BDF8"/>' +
+              '</linearGradient>' +
+            '</defs>' +
+            '<circle class="orb-aura" cx="32" cy="32" r="30.5" fill="url(#' + id + '-aura)"/>' +
+            '<circle class="bot-ring bot-ring-1" cx="32" cy="32" r="25.5" stroke="var(--mood-accent)" stroke-width="1.6"/>' +
+            '<circle class="bot-ring bot-ring-2" cx="32" cy="32" r="25.5" stroke="var(--mood-secondary)" stroke-width="1.2"/>' +
+            '<circle class="orbit-arc" cx="32" cy="32" r="27.2" stroke="var(--mood-accent)" stroke-width="1.9" stroke-linecap="round" stroke-dasharray="38 134"/>' +
+            '<g class="orb-body-group">' +
+              '<circle cx="32" cy="32" r="23.6" fill="url(#' + id + '-core)"/>' +
+              '<circle cx="32" cy="32" r="23.6" fill="url(#' + id + '-sky)"/>' +
+              '<circle cx="32" cy="32" r="23.6" fill="var(--mood-accent)" fill-opacity="0.16"/>' +
+              '<circle cx="32" cy="32" r="23.6" fill="url(#' + id + '-spec)"/>' +
+              '<ellipse cx="23.2" cy="20.4" rx="8.6" ry="5.0" transform="rotate(-28 23.2 20.4)" fill="rgba(255,255,255,0.48)"/>' +
+              '<circle cx="32" cy="32" r="23.0" stroke="url(#' + id + '-rim)" stroke-width="1.35"/>' +
+              '<g class="face-group face-listening">' +
+                '<rect class="eq-mouth-bar eq-m1" x="21.4" y="29.4" width="2.4" height="5.2" rx="1.2" fill="#E0F2FE"/>' +
+                '<rect class="eq-mouth-bar eq-m2" x="26.0" y="26.8" width="2.4" height="10.4" rx="1.2" fill="#FFFFFF"/>' +
+                '<rect class="eq-mouth-bar eq-m3" x="30.8" y="24.6" width="2.4" height="14.8" rx="1.2" fill="#FFFFFF"/>' +
+                '<rect class="eq-mouth-bar eq-m4" x="35.6" y="26.8" width="2.4" height="10.4" rx="1.2" fill="#FFFFFF"/>' +
+                '<rect class="eq-mouth-bar eq-m5" x="40.2" y="29.4" width="2.4" height="5.2" rx="1.2" fill="#E0F2FE"/>' +
+              '</g>' +
+              '<g class="face-group face-thinking">' +
+                '<circle class="think-dot-1" cx="25.2" cy="32" r="2.1" fill="#FFFFFF"/>' +
+                '<circle class="think-dot-2" cx="32" cy="32" r="2.1" fill="#EDE9FE"/>' +
+                '<circle class="think-dot-3" cx="38.8" cy="32" r="2.1" fill="#BAE6FD"/>' +
+              '</g>' +
+              '<g class="face-group face-happy">' +
+                '<path d="M23.5 32.5L29.4 38.2L41.0 26.2" stroke="#FFFFFF" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>' +
+              '</g>' +
+              '<g class="face-group face-approval">' +
+                '<path d="M32 22.6L40.4 26.2V32.4C40.4 37.2 36.8 41.2 32 42.8C27.2 41.2 23.6 37.2 23.6 32.4V26.2L32 22.6Z" stroke="#FEF3C7" stroke-width="2.2" stroke-linejoin="round"/>' +
+              '</g>' +
+            '</g>' +
+            '<g class="cursor-morph-group">' +
+              '<path d="M15.4 10.6C15.1 9.2 16.5 8.2 17.7 9.0L50.0 30.2C51.3 31.1 50.9 33.1 49.4 33.4L35.4 36.2C34.7 36.3 34.1 36.8 33.8 37.5L27.6 50.6C26.9 52.0 24.9 51.7 24.6 50.2L15.4 10.6Z" fill="url(#' + id + '-cfill)" stroke="url(#' + id + '-crim)" stroke-width="1.5" stroke-linejoin="round"/>' +
+              '<path d="M18.4 12.6L44.2 29.8" stroke="rgba(255,255,255,0.34)" stroke-width="1.2" stroke-linecap="round"/>' +
+              '<circle class="cursor-core-ring" cx="29.5" cy="31.5" r="7.4" stroke="var(--mood-accent)" stroke-opacity="0.72" stroke-width="1.2" stroke-linecap="round" stroke-dasharray="14 32"/>' +
+              '<circle cx="29.5" cy="31.5" r="4.3" fill="var(--mood-accent)" fill-opacity="0.92"/>' +
+              '<circle cx="29.5" cy="31.5" r="2.0" fill="#FFFFFF"/>' +
+            '</g>' +
+          '</svg>'
+        );
+      }
 
-      const cmdEl = document.getElementById("installCmd");
-      const hintEl = document.getElementById("installHint");
-      const copyBtn = document.getElementById("copyCmdBtn");
-      let activeTab = "ps";
+      const dotOrbMount = document.getElementById("dotOrbMount");
+      const pillOrbMount = document.getElementById("pillOrbMount");
+      if (dotOrbMount) dotOrbMount.innerHTML = buildLivingOrbSVG();
+      if (pillOrbMount) pillOrbMount.innerHTML = buildLivingOrbSVG();
 
-      document.querySelectorAll(".tab").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          activeTab = btn.dataset.tab;
-          document.querySelectorAll(".tab").forEach((b) => {
-            const on = b === btn;
-            b.classList.toggle("active", on);
-            b.setAttribute("aria-selected", on ? "true" : "false");
-          });
-          cmdEl.textContent = COMMANDS[activeTab].cmd;
-          hintEl.textContent = COMMANDS[activeTab].hint;
-          copyBtn.classList.remove("copied");
-          copyBtn.textContent = "Copy";
-        });
-      });
-
-      async function copyToClipboard(text, btn, resetLabel) {
+      // Clipboard helper with aria-live announcement
+      async function copyToClipboard(text, btn, resetLabel, announceName) {
         try {
           await navigator.clipboard.writeText(text);
         } catch {
           const ta = document.createElement("textarea");
           ta.value = text;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
           document.body.appendChild(ta);
           ta.select();
           document.execCommand("copy");
@@ -1469,89 +2905,356 @@
         }
         btn.classList.add("copied");
         btn.textContent = "Copied";
+        if (copyStatus) {
+          copyStatus.textContent = "";
+          window.requestAnimationFrame(() => {
+            copyStatus.textContent = "Copied " + announceName + " to clipboard.";
+          });
+        }
         setTimeout(() => {
           btn.classList.remove("copied");
           btn.textContent = resetLabel;
         }, 1600);
       }
 
-      copyBtn.addEventListener("click", () => copyToClipboard(COMMANDS[activeTab].cmd, copyBtn, "Copy"));
-      document.getElementById("copyUninstallBtn").addEventListener("click", (e) => {
-        copyToClipboard("irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/uninstall.ps1 | iex", e.currentTarget, "Copy uninstall");
-      });
+      // Keyboard ArrowLeft / ArrowRight helper for accessible tablists
+      function wireTablistArrows(buttons) {
+        buttons.forEach((btn, idx) => {
+          btn.addEventListener("keydown", (e) => {
+            if (e.key !== "ArrowRight" && e.key !== "ArrowLeft" && e.key !== "Home" && e.key !== "End") return;
+            e.preventDefault();
+            let next = idx;
+            if (e.key === "ArrowRight") next = (idx + 1) % buttons.length;
+            else if (e.key === "ArrowLeft") next = (idx - 1 + buttons.length) % buttons.length;
+            else if (e.key === "Home") next = 0;
+            else if (e.key === "End") next = buttons.length - 1;
+            buttons[next].focus();
+            buttons[next].click();
+          });
+        });
+      }
 
-      // Product stage view switcher (palette / policy / cli)
-      const promptLabels = {
-        palette: "/",
-        policy: "Settings \u00b7 Runtime Policy",
-        cli: "simmy doctor"
+      // Install tabs (PowerShell 5.1 compatible Source command, clean WinGet hint)
+      const COMMANDS = {
+        ps: {
+          cmd: "irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex",
+          hint: "Verifies SHA-256 \u00b7 per-user \u00b7 zero admin"
+        },
+        scoop: {
+          cmd: "scoop install https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/bucket/simmy.json",
+          hint: "Single-command Scoop install"
+        },
+        winget: {
+          cmd: "winget install HimanshuPathak2725.Simmy",
+          hint: "Windows Package Manager"
+        },
+        portable: {
+          cmd: '$env:SIMMY_INSTALL_METHOD="zip"; irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex',
+          hint: "15.0 MB Portable ZIP \u00b7 no MSI"
+        },
+        source: {
+          cmd: "git clone https://github.com/HimanshuPathak2725/simmy.git; cd simmy; .\\scripts\\setup-simmy-windows.ps1",
+          hint: "PowerShell 5.1+ \u00b7 Python 3.11+"
+        }
       };
-      const stagePrompt = document.getElementById("stagePromptLabel");
 
-      document.querySelectorAll(".stage-tab").forEach((btn) => {
+      const cmdEl = document.getElementById("installCmd");
+      const cmdPanel = document.getElementById("installCmdPanel");
+      const hintEl = document.getElementById("installHint");
+      const copyBtn = document.getElementById("copyCmdBtn");
+      const installTabs = Array.from(document.querySelectorAll(".tab"));
+      let activeTab = "ps";
+
+      installTabs.forEach((btn) => {
         btn.addEventListener("click", () => {
-          const target = btn.dataset.stage;
-          document.querySelectorAll(".stage-tab").forEach((b) => {
+          activeTab = btn.dataset.tab;
+          installTabs.forEach((b) => {
             const on = b === btn;
             b.classList.toggle("active", on);
             b.setAttribute("aria-selected", on ? "true" : "false");
           });
-          ["palette", "policy", "cli"].forEach((id) => {
-            const p = document.getElementById("panel-" + id);
-            if (p) p.hidden = id !== target;
+          if (cmdPanel) cmdPanel.setAttribute("aria-labelledby", btn.id);
+          cmdEl.textContent = COMMANDS[activeTab].cmd;
+          hintEl.textContent = COMMANDS[activeTab].hint;
+          copyBtn.classList.remove("copied");
+          copyBtn.textContent = "Copy";
+        });
+      });
+      wireTablistArrows(installTabs);
+
+      copyBtn.addEventListener("click", () => copyToClipboard(COMMANDS[activeTab].cmd, copyBtn, "Copy", activeTab + " install command"));
+
+      const uninstallBtn = document.getElementById("copyUninstallBtn");
+      if (uninstallBtn) {
+        uninstallBtn.addEventListener("click", (e) => {
+          copyToClipboard("irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/uninstall.ps1 | iex", e.currentTarget, "Copy uninstall", "uninstall command");
+        });
+      }
+
+      const contribBtn = document.getElementById("copyContribBtn");
+      if (contribBtn) {
+        const contribCmd = 'git clone https://github.com/HimanshuPathak2725/simmy.git && cd simmy\npip install -e ".[dev,server,mcp]"\npytest';
+        contribBtn.addEventListener("click", (e) => {
+          copyToClipboard(contribCmd, e.currentTarget, "Copy", "contributor quickstart commands");
+        });
+      }
+
+      // Outer 3-Tab Showcase Switcher
+      const stageTabs = Array.from(document.querySelectorAll(".stage-tab"));
+      stageTabs.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const target = btn.dataset.stage;
+          stageTabs.forEach((b) => {
+            const on = b === btn;
+            b.classList.toggle("active", on);
+            b.setAttribute("aria-selected", on ? "true" : "false");
           });
-          stagePrompt.textContent = promptLabels[target] || "/";
+          ["orb", "arch", "verify"].forEach((id) => {
+            const panel = document.getElementById("stage-panel-" + id);
+            if (panel) panel.hidden = id !== target;
+          });
+        });
+      });
+      wireTablistArrows(stageTabs);
+
+      // Interactive Living Orb Moods & Form-Factor Switcher (Tab 1)
+      const MOOD_COPY = {
+        idle: {
+          label: "Idle",
+          prompt: "Ask Simmy anything\u2026",
+          activePrompt: false,
+          tooltip: "Simmy \u00b7 Idle \u00b7 Click or Ctrl+Shift+Space",
+          shimmer: false,
+          voiceLive: false,
+          morph: "dot",
+          captionHtml: "<strong>Idle &middot; Luminous Violet-Sky Aura:</strong> Ready in Smoked Graphite or Crystal Alabaster Acrylic via <code>WebView2Loader.dll</code>. Try <strong>Working</strong> to watch the Living Orb morph into the directional Ghost Cursor."
+        },
+        listening: {
+          label: "Listening",
+          prompt: "Listening via CWMAudioAEC (24 kHz full-duplex)\u2026",
+          activePrompt: true,
+          tooltip: "Listening \u00b7 Gemini 3.8 Live \u00b7 Barge-in ready",
+          shimmer: true,
+          voiceLive: true,
+          morph: "dot",
+          captionHtml: "<strong>Listening &middot; Concentric Cyan Voice Ripples:</strong> Full-duplex <code>CWMAudioAEC</code> with 300 ms pre-roll, backchannel vs. barge-in soft-ducking, and live voice waveform inside the orb."
+        },
+        thinking: {
+          label: "Thinking",
+          prompt: "Grounding UIA tree & checking SafetyGate\u2026",
+          activePrompt: true,
+          tooltip: "Thinking \u00b7 Dual-track Flash grounder",
+          shimmer: true,
+          voiceLive: false,
+          morph: "dot",
+          captionHtml: "<strong>Thinking &middot; Orbiting Iridescent Arc:</strong> Batched MTA UIA snapshot (password fields excluded) paired with <code>gemini-3.5-flash-lite</code> grounding and deterministic local safety checks."
+        },
+        working: {
+          label: "Working",
+          prompt: "Rung 1 UIA invoke \u00b7 Ghost Cursor gliding at 144 FPS\u2026",
+          activePrompt: true,
+          tooltip: "Working \u00b7 Orb morphed to Ghost Cursor",
+          shimmer: true,
+          voiceLive: false,
+          morph: "cursor",
+          captionHtml: "<strong>Working &middot; Live Orb &rarr; Directional Cursor Morph:</strong> Smoothly morphs into the Ghost Cursor over DirectComposition (<code>win_dcomp.py</code>) while <code>win_cua.py</code> executes background-first without stealing focus."
+        },
+        approval: {
+          label: "Approval",
+          prompt: "Waiting for your approval before modifying files",
+          activePrompt: true,
+          tooltip: "Approval required \u00b7 SafetyGate paused",
+          shimmer: false,
+          voiceLive: false,
+          morph: "dot",
+          captionHtml: "<strong>Approval &middot; Deterministic SafetyGate Shield:</strong> Irreversible or file-mutating steps pause with an explicit single-use approval card (and <code>IFileOperation</code> always routes deletes to Recycle Bin)."
+        },
+        happy: {
+          label: "Done",
+          prompt: "Tiled editor + terminal side by side (14 ms \u00b7 0 tokens)",
+          activePrompt: true,
+          tooltip: "Done \u00b7 Ready for /undo if needed",
+          shimmer: false,
+          voiceLive: false,
+          morph: "dot",
+          captionHtml: "<strong>Happy &middot; Emerald Completion Bloom:</strong> Confirms completion with a buoyant spring pulse and pushes a reversible entry onto the 0-LLM LIFO <code>/undo</code> stack."
+        }
+      };
+
+      const previewDotStage = document.getElementById("previewDotStage");
+      const previewGlassShell = document.getElementById("previewGlassShell");
+      const previewPalette = document.getElementById("previewPalette");
+      const previewRimShimmer = document.getElementById("previewRimShimmer");
+      const pillPromptText = document.getElementById("pillPromptText");
+      const pillMoodLabel = document.getElementById("pillMoodLabel");
+      const pillVoiceBtn = document.getElementById("pillVoiceBtn");
+      const pillVoiceLabel = document.getElementById("pillVoiceLabel");
+      const pillApprovalStrip = document.getElementById("pillApprovalStrip");
+      const dotTooltipText = document.getElementById("dotTooltipText");
+      const previewCaption = document.getElementById("previewCaption");
+
+      let currentMood = "idle";
+      let currentView = "pill";
+
+      function renderPreviewState() {
+        const m = MOOD_COPY[currentMood] || MOOD_COPY.idle;
+        if (glassCanvas) glassCanvas.setAttribute("data-mood", currentMood);
+
+        [dotOrbMount, pillOrbMount].forEach((el) => {
+          if (!el) return;
+          el.setAttribute("data-bot-state", currentMood);
+          el.setAttribute("data-morph", m.morph);
+        });
+
+        const showDot = currentView === "dot";
+        const showPalette = currentView === "palette";
+
+        if (previewDotStage) previewDotStage.hidden = !showDot;
+        if (previewGlassShell) {
+          previewGlassShell.hidden = showDot;
+          previewGlassShell.classList.toggle("expanded", showPalette || currentMood === "approval");
+        }
+        if (previewPalette) previewPalette.hidden = !showPalette;
+        if (pillApprovalStrip) pillApprovalStrip.hidden = showPalette || currentMood !== "approval";
+
+        if (previewRimShimmer) previewRimShimmer.classList.toggle("active", m.shimmer);
+        if (pillPromptText) {
+          pillPromptText.textContent = showPalette ? "/" : m.prompt;
+          pillPromptText.classList.toggle("active-text", showPalette || m.activePrompt);
+        }
+        if (pillMoodLabel) pillMoodLabel.textContent = m.label;
+        if (pillVoiceBtn) pillVoiceBtn.classList.toggle("live", m.voiceLive);
+        if (pillVoiceLabel) pillVoiceLabel.textContent = m.voiceLive ? "Live" : "Voice";
+        if (dotTooltipText) dotTooltipText.textContent = m.tooltip;
+        if (previewCaption) previewCaption.innerHTML = m.captionHtml;
+      }
+
+      const viewBtns = Array.from(document.querySelectorAll("[data-view]"));
+      viewBtns.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          currentView = btn.dataset.view;
+          viewBtns.forEach((b) => {
+            const on = b === btn;
+            b.classList.toggle("active", on);
+            b.setAttribute("aria-selected", on ? "true" : "false");
+          });
+          renderPreviewState();
+        });
+      });
+      wireTablistArrows(viewBtns);
+
+      const moodBtns = Array.from(document.querySelectorAll("[data-mood-btn]"));
+      moodBtns.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          currentMood = btn.dataset.moodBtn;
+          moodBtns.forEach((b) => {
+            const on = b === btn;
+            b.classList.toggle("active", on);
+            b.setAttribute("aria-pressed", on ? "true" : "false");
+          });
+          renderPreviewState();
         });
       });
 
-      // Live GitHub Releases metadata hydration
+      document.querySelectorAll("[data-glass-theme]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          userPinnedGlassTheme = true;
+          const t = btn.dataset.glassTheme;
+          if (glassCanvas) glassCanvas.setAttribute("data-preview-theme", t);
+          syncGlassThemeButtons(t);
+        });
+      });
+
+      renderPreviewState();
+
+      // Live Release Hydration: same-origin ./release.json first, fallback to GitHub API
       function fmtMB(bytes) {
         return bytes > 0 ? (bytes / (1024 * 1024)).toFixed(1) + " MB" : "";
       }
 
-      fetch("https://api.github.com/repos/" + REPO + "/releases/latest", {
-        headers: { Accept: "application/vnd.github+json" }
-      })
+      function applyReleaseData(data) {
+        if (!data || !data.tag_name) return;
+        const tag = String(data.tag_name);
+        const assets = Array.isArray(data.assets) ? data.assets : [];
+
+        const msi = data.msi || assets.find((a) => /^Simmy-\d.*x64\.msi$/i.test(a.name)) || assets.find((a) => a.name === "Simmy-x64.msi");
+        const zip = data.zip || assets.find((a) => /^Simmy-\d.*x64-portable\.zip$/i.test(a.name)) || assets.find((a) => a.name === "Simmy-x64-portable.zip");
+        const sums = data.checksums || assets.find((a) => /SHA256SUMS/i.test(a.name));
+
+        const versionEl = document.getElementById("versionMeta");
+        if (versionEl) versionEl.textContent = tag;
+
+        const notesEl = document.getElementById("releaseNotesLink");
+        if (notesEl) notesEl.href = data.html_url || ("https://github.com/" + REPO + "/releases/tag/" + tag);
+
+        if (msi && msi.browser_download_url) {
+          document.getElementById("msiDownloadBtn").href = msi.browser_download_url;
+          document.getElementById("navDownloadBtn").href = msi.browser_download_url;
+          document.getElementById("tableMsiLink").href = msi.browser_download_url;
+          const sz = fmtMB(Number(msi.size || 0));
+          if (sz) {
+            document.getElementById("metaSize").textContent = sz + " MSI \u00b7 Zero admin";
+            document.getElementById("statMsiSize").textContent = sz;
+            document.getElementById("rowMsiSize").textContent = sz;
+          }
+          if (msi.sha256 && /^[0-9a-f]{64}$/i.test(msi.sha256)) {
+            document.getElementById("msiShaLine").textContent = "SHA-256: " + msi.sha256.toLowerCase();
+          }
+        }
+
+        if (zip && zip.browser_download_url) {
+          document.getElementById("zipDownloadBtn").href = zip.browser_download_url;
+          document.getElementById("tableZipLink").href = zip.browser_download_url;
+          const zsz = fmtMB(Number(zip.size || 0));
+          if (zsz) {
+            document.getElementById("rowZipSize").textContent = zsz;
+            COMMANDS.portable.hint = zsz + " Portable ZIP \u00b7 no MSI";
+            if (activeTab === "portable") hintEl.textContent = COMMANDS.portable.hint;
+          }
+          if (zip.sha256 && /^[0-9a-f]{64}$/i.test(zip.sha256)) {
+            document.getElementById("zipShaLine").textContent = "SHA-256: " + zip.sha256.toLowerCase();
+          }
+        }
+
+        if (sums && sums.browser_download_url) {
+          document.getElementById("checksumLink").href = sums.browser_download_url;
+          const tableSums = document.getElementById("tableChecksumLink");
+          if (tableSums) tableSums.href = sums.browser_download_url;
+        }
+
+        if (typeof data.body === "string") {
+          const m = data.body.match(/([0-9a-f]{64})\s+\*?Simmy-[^\s]*x64\.msi/i);
+          const z = data.body.match(/([0-9a-f]{64})\s+\*?Simmy-[^\s]*x64-portable\.zip/i);
+          if (m) document.getElementById("msiShaLine").textContent = "SHA-256: " + m[1].toLowerCase();
+          if (z) document.getElementById("zipShaLine").textContent = "SHA-256: " + z[1].toLowerCase();
+        }
+      }
+
+      fetch("./release.json", { cache: "no-cache" })
         .then((r) => (r.ok ? r.json() : null))
         .then((rel) => {
-          if (!rel || !rel.tag_name) return;
-          const tag = rel.tag_name;
-          const assets = Array.isArray(rel.assets) ? rel.assets : [];
-          const msi = assets.find((a) => /^Simmy-\d.*x64\.msi$/i.test(a.name)) || assets.find((a) => a.name === "Simmy-x64.msi");
-          const zip = assets.find((a) => /^Simmy-\d.*x64-portable\.zip$/i.test(a.name)) || assets.find((a) => a.name === "Simmy-x64-portable.zip");
-          const sums = assets.find((a) => /SHA256SUMS/i.test(a.name));
-
-          document.getElementById("versionMeta").textContent = tag;
-          document.getElementById("releaseNotesLink").href = rel.html_url || ("https://github.com/" + REPO + "/releases/tag/" + tag);
-
-          if (msi) {
-            document.getElementById("msiDownloadBtn").href = msi.browser_download_url;
-            document.getElementById("navDownloadBtn").href = msi.browser_download_url;
-            document.getElementById("tableMsiLink").href = msi.browser_download_url;
-            const sz = fmtMB(msi.size);
-            if (sz) {
-              document.getElementById("metaSize").textContent = sz + " MSI \u00b7 Zero admin";
-              document.getElementById("statMsiSize").textContent = sz;
-              document.getElementById("rowMsiSize").textContent = sz;
-            }
+          if (rel && rel.tag_name) {
+            applyReleaseData(rel);
+            return;
           }
-          if (zip) {
-            document.getElementById("zipDownloadBtn").href = zip.browser_download_url;
-            document.getElementById("tableZipLink").href = zip.browser_download_url;
-            const zsz = fmtMB(zip.size);
-            if (zsz) document.getElementById("rowZipSize").textContent = zsz;
-          }
-          if (sums) {
-            document.getElementById("checksumLink").href = sums.browser_download_url;
-          }
-          if (typeof rel.body === "string") {
-            const m = rel.body.match(/([0-9a-f]{64})\s+Simmy-[^\s]*x64\.msi/i);
-            const z = rel.body.match(/([0-9a-f]{64})\s+Simmy-[^\s]*x64-portable\.zip/i);
-            if (m) document.getElementById("msiShaLine").textContent = "SHA-256: " + m[1].toLowerCase();
-            if (z) document.getElementById("zipShaLine").textContent = "SHA-256: " + z[1].toLowerCase();
-          }
+          return fetch("https://api.github.com/repos/" + REPO + "/releases/latest", {
+            headers: { Accept: "application/vnd.github+json" }
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((gh) => {
+              if (gh && gh.tag_name) applyReleaseData(gh);
+            });
         })
-        .catch(() => {});
+        .catch(() => {
+          fetch("https://api.github.com/repos/" + REPO + "/releases/latest", {
+            headers: { Accept: "application/vnd.github+json" }
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((gh) => {
+              if (gh && gh.tag_name) applyReleaseData(gh);
+            })
+            .catch(() => {});
+        });
     })();
   </script>
 </body>

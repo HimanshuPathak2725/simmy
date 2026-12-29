@@ -4241,7 +4241,7 @@
           }
         }
 
-        if (Array.isArray(msg.chat_history) && (!app.hasInit || app.messages.length === 0)) {
+        if (Array.isArray(msg.chat_history) && !app.hasInit) {
           app.messages = msg.chat_history
             .filter((item) => item && typeof item.text === 'string' && item.text.trim())
             .slice(-100)
@@ -4460,8 +4460,18 @@
         if (iconRestore) iconRestore.classList.toggle('hidden', !isMax);
         if (isMax && (app.view === 'compact' || app.view === 'dot')) {
           setView('chat', false);
-        } else if (!isMax && app.view === 'chat') {
-          setView('compact', false);
+        } else if (!isMax) {
+          syncWindowHeight(true);
+        }
+        break;
+      }
+
+      case 'summon': {
+        if (app.view === 'dot') {
+          setView('compact', true);
+        }
+        if (msg.focus_input && els.commandInput && app.view !== 'onboarding') {
+          requestAnimationFrame(() => els.commandInput.focus());
         }
         break;
       }
@@ -4550,10 +4560,18 @@
 
   function setView(nextView, forceResize = false) {
     const prevView = app.view;
+    if (nextView === 'dot' && windowExpanded) {
+      sendUI({ type: 'toggle_maximize' });
+      windowExpanded = false;
+    }
     if (prevView === 'settings' && nextView !== 'settings') {
       app.lastServerPanel = null;
     }
     app.view = nextView;
+    if (app.hasInit && prevView !== nextView) {
+      app.lastServerPanel = nextView;
+      sendUI({ type: 'set_panel', panel: nextView });
+    }
     const isDot = nextView === 'dot';
     const isOnboarding = nextView === 'onboarding';
     const isPanel = nextView === 'palette' || nextView === 'chat' || nextView === 'settings' || isOnboarding;
@@ -5145,13 +5163,21 @@
      Chat Drawer & Transcript Streaming
      ======================================================================== */
   function ingestTranscript(role, text, isFinal) {
-    const last = app.messages[app.messages.length - 1];
-    if (last && last.role === role && last.final && isFinal && last.text.trim() === text.trim()) {
+    // Check last message of the SAME role so interleaved user/agent chunks never create orphan bubbles.
+    let openIdx = -1;
+    for (let i = app.messages.length - 1; i >= Math.max(0, app.messages.length - 4); i--) {
+      if (app.messages[i].role === role) {
+        openIdx = i;
+        break;
+      }
+    }
+    const existing = openIdx >= 0 ? app.messages[openIdx] : null;
+    if (existing && existing.final && isFinal && existing.text.trim() === text.trim()) {
       return;
     }
-    if (last && last.role === role && !last.final) {
-      last.text = text;
-      last.final = isFinal;
+    if (existing && !existing.final) {
+      existing.text = text;
+      existing.final = isFinal;
     } else {
       app.messages.push({ role, text, final: isFinal });
     }

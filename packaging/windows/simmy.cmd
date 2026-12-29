@@ -8,6 +8,8 @@ if /I "%~1"=="--minimized" goto :launch_host
 if /I "%~1"=="--onboarding" goto :launch_host
 if /I "%~1"=="--open-panel" goto :launch_host
 if /I "%~1"=="--port" goto :launch_host
+if /I "%~1"=="--server" goto :launch_host
+if /I "%~1"=="--edge-fallback" goto :launch_host
 
 "%~dp0..\brain\python\python.exe" -I -B -m simmy.cli %*
 exit /b %ERRORLEVEL%

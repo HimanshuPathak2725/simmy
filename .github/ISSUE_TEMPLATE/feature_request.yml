@@ -1,0 +1,49 @@
+name: Feature Request
+description: Suggest an enhancement or new capability for Simmy
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping shape Simmy! Simmy is intentionally designed to stay fast, safe, and free on everyday Windows 11 laptops.
+
+  - type: textarea
+    id: use_case
+    attributes:
+      label: Use Case / Problem
+      description: What workflow or pain point would this feature solve?
+      placeholder: "Describe the desktop task or friction you want Simmy to improve..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposed_solution
+    attributes:
+      label: Proposed Solution
+      description: How should this work from the user's perspective (UI, voice, hotkey, slash command, or CLI)?
+      placeholder: "Describe the expected UX, command, or behavior..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Optional workarounds or alternative designs you considered.
+      placeholder: "Any existing slash commands, skills, or Windows shortcuts you tried..."
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: constraints_compatibility
+    attributes:
+      label: Compatibility with Simmy's Core Constraints
+      description: Please confirm how this proposal fits Simmy's architecture rules.
+      options:
+        - label: Works strictly on the ₹0 Google Gemini Free Tier (no paid APIs, hosted backends, or telemetry).
+          required: true
+        - label: Requires zero local AI runtimes or weights (no Ollama, PyTorch, ONNX, Whisper, or NumPy).
+          required: true
+        - label: Compatible with Simmy's Smart App Control signed runtime (PSF-signed Python + Microsoft-signed WebView2Loader.dll; zero unsigned binaries or UAC elevation).
+          required: true

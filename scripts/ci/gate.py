@@ -58,7 +58,7 @@ MACHINE_PATH = re.compile(
 )
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[A-Za-z][\w.-]*")
 EMAIL_OK = re.compile(r"@(example\.(com|org|net)|users\.noreply\.github\.com)$")
-SKIP_DIRS = ("docs/",)  # the website: generated from a template the export already scanned
+SKIP_DIRS: tuple[str, ...] = ()
 
 
 def tracked_text_files() -> list[Path]:

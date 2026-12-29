@@ -2959,6 +2959,9 @@ class FullDuplexAudioEngine:
                     capture = None
                     keepalive = None
                     self.keepalive_active = False
+                    self._stop_ev.wait(timeout=0.15)
+                    if self._stop_ev.is_set():
+                        break
                     capture, keepalive, self.backend_name = self._open_capture_stack()
                     self.hot_swap_count += 1
                     continue
@@ -3063,8 +3066,19 @@ def idle_ms_since_last_input() -> int:
     return compute_idle_ms(now_tick, int(lii.dwTime))
 
 
+_LAST_OWN_SEND_INPUT_AT: float = 0.0
+
+
+def record_own_send_input() -> None:
+    """Record that Simmy itself just called Win32 ``SendInput`` so cooperative yield ignores it."""
+    global _LAST_OWN_SEND_INPUT_AT
+    _LAST_OWN_SEND_INPUT_AT = time.monotonic()
+
+
 def should_yield_to_human(threshold_ms: int = 250) -> bool:
     """Return ``True`` when physical user input occurred within ``threshold_ms``."""
+    if _LAST_OWN_SEND_INPUT_AT > 0.0 and (time.monotonic() - _LAST_OWN_SEND_INPUT_AT) < 0.35:
+        return False
     return idle_ms_since_last_input() < int(threshold_ms)
 
 
@@ -3204,6 +3218,10 @@ class PhysicalTakeoverHook:
         if not self._active:
             return None
         if int(extra_info) == OUR_TAG or (int(flags) & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED)) != 0:
+            # Reset jitter anchor across Simmy's own cursor jumps so a 1-px mouse tick after
+            # SendInput never computes an 800-px displacement and triggers a false takeover.
+            if msg == WM_MOUSEMOVE:
+                self._jitter.reset()
             return None
         if msg in _MOUSE_TAKEOVER_MSGS:
             self._fire_takeover("mouse_click")

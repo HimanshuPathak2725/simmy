@@ -195,6 +195,7 @@ class GeminiLiveBackend:
     async def events(self) -> AsyncIterator[LiveEvent]:
         s = self.session
         turn_closed = False
+        seen_out_tx_in_turn = False
         while True:
             try:
                 msg = await s.recv_message()
@@ -242,17 +243,23 @@ class GeminiLiveBackend:
                 if active:
                     turn_closed = False
                 yield LiveEvent("activity", active=active)
+            meta = msg.get("usageMetadata")
+            if isinstance(meta, dict):
+                yield LiveEvent("usage", usage=usage_from(meta))
             sc = msg.get("serverContent")
             if isinstance(sc, dict):
-                tx = sc.get("inputTranscription")
-                if isinstance(tx, dict) and tx.get("text"):
-                    turn_closed = False
-                    yield LiveEvent("transcript_in", text=tx["text"], final=bool(tx.get("finished")))
                 if sc.get("interrupted"):
                     turn_closed = False
+                    seen_out_tx_in_turn = False
                     yield LiveEvent("interrupted")
+                tx = sc.get("inputTranscription")
+                if isinstance(tx, dict) and (tx.get("text") or tx.get("finished")):
+                    turn_closed = False
+                    yield LiveEvent("transcript_in", text=str(tx.get("text") or ""), final=bool(tx.get("finished")))
                 out = sc.get("outputTranscription")
                 has_out_text = isinstance(out, dict) and bool(out.get("text"))
+                if has_out_text:
+                    seen_out_tx_in_turn = True
                 turn = sc.get("modelTurn")
                 if isinstance(turn, dict):
                     for part in turn.get("parts") or []:
@@ -262,7 +269,7 @@ class GeminiLiveBackend:
                         if isinstance(inline, dict) and inline.get("data"):
                             turn_closed = False
                             yield LiveEvent("audio_out", audio=base64.b64decode(inline["data"]))
-                        if part.get("text") and not has_out_text:
+                        if part.get("text") and not has_out_text and not seen_out_tx_in_turn:
                             turn_closed = False
                             yield LiveEvent("transcript_out", text=part["text"])
                 if has_out_text:
@@ -271,10 +278,8 @@ class GeminiLiveBackend:
                 done_turn = bool(sc.get("turnComplete") or sc.get("generationComplete"))
                 if done_turn and sc.get("interactionStatus") != "IN_PROGRESS" and not turn_closed:
                     turn_closed = True
+                    seen_out_tx_in_turn = False
                     yield LiveEvent("turn_complete")
-            meta = msg.get("usageMetadata")
-            if isinstance(meta, dict):
-                yield LiveEvent("usage", usage=usage_from(meta))
 
     async def close(self) -> None:
         if self.session is not None:

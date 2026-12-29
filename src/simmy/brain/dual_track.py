@@ -282,20 +282,37 @@ class TrackAExecutor:
 
     async def _post_generate_content(self, payload: dict[str, Any]) -> tuple[httpx.Response | None, str]:
         ensure_gemini_base_url(self.base_url)
-        url = f"{self.base_url}/models/{self.model}:generateContent"
         headers = {
             "x-goog-api-key": self._api_key or "",
             "content-type": "application/json",
         }
-        try:
-            if self._http_client is not None:
-                resp = await self._http_client.post(url, headers=headers, json=payload, timeout=self.timeout_s)
-                return resp, ""
-            async with httpx.AsyncClient(timeout=self.timeout_s) as client:
-                resp = await client.post(url, headers=headers, json=payload)
-                return resp, ""
-        except httpx.HTTPError as exc:
-            return None, redact(f"HTTP transport error: {exc}", (self._api_key or "",))
+        candidates = [self.model]
+        if self._http_client is None and self.model != "gemini-3.5-flash-lite":
+            candidates.append("gemini-3.5-flash-lite")
+
+        last_resp: httpx.Response | None = None
+        last_err = ""
+        for idx, model_name in enumerate(candidates):
+            url = f"{self.base_url}/models/{model_name}:generateContent"
+            try:
+                if self._http_client is not None:
+                    resp = await self._http_client.post(url, headers=headers, json=payload, timeout=self.timeout_s)
+                    return resp, ""
+                async with httpx.AsyncClient(timeout=self.timeout_s) as client:
+                    resp = await client.post(url, headers=headers, json=payload)
+            except httpx.HTTPError as exc:
+                last_err = redact(f"HTTP transport error: {exc}", (self._api_key or "",))
+                if idx + 1 < len(candidates):
+                    continue
+                return None, last_err
+
+            if resp.status_code in (503, 504) and idx + 1 < len(candidates):
+                last_resp = resp
+                continue
+            if resp.status_code == 200 and model_name != self.model:
+                self.model = model_name
+            return resp, ""
+        return last_resp, last_err
 
     def _error_result_from_response(self, resp: httpx.Response) -> TrackAResult:
         detail = _extract_error_detail(resp, self._api_key or "")

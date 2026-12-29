@@ -1,20 +1,27 @@
 <#
 .SYNOPSIS
-  Launch Simmy cleanly via signed pythonw.exe (-m simmy.win_host) with
-  GEMINI_API_KEY loaded from the Windows User/Machine environment if absent.
+  Launch Simmy cleanly via signed pythonw.exe (-m simmy.win_host) in default
+  zero-port native WebView2 mode, or optional loopback -Server / -EdgeFallback
+  mode, with GEMINI_API_KEY checked across env vars and Windows Credential
+  Manager.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\scripts\launch-simmy.ps1
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\scripts\launch-simmy.ps1 -Onboarding
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File .\scripts\launch-simmy.ps1 -Server -Port 8765
 #>
 param(
-  [switch] $StartBrain,
+  [Alias("StartBrain")]
+  [switch] $Server,
+  [switch] $EdgeFallback,
   [switch] $Wait,
   [switch] $Minimized,
   [switch] $Onboarding,
-  [ValidateSet("", "onboarding", "settings", "palette", "chat")]
+  [ValidateSet("", "dot", "compact", "onboarding", "settings", "palette", "chat")]
   [string] $OpenPanel = "",
   [int] $Port = 8765
 )
@@ -39,6 +46,25 @@ function Import-EnvVarFromWindows {
   return $null
 }
 
+function Test-WindowsCredManKey {
+  param([Parameter(Mandatory = $true)] [string] $Target)
+  $CmdKey = Get-Command -Name "cmdkey" -ErrorAction SilentlyContinue
+  if (-not $CmdKey) { return $false }
+  $PrevEap = $ErrorActionPreference
+  $ErrorActionPreference = "SilentlyContinue"
+  try {
+    $Output = (& cmdkey /list:$Target 2>&1) | Out-String
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($Output)) {
+      return $false
+    }
+    return ($Output -match ("(?m)^\s+\S+.*" + [regex]::Escape($Target) + "\s*$"))
+  } catch {
+    return $false
+  } finally {
+    $ErrorActionPreference = $PrevEap
+  }
+}
+
 $GeminiScope = Import-EnvVarFromWindows -Name "GEMINI_API_KEY"
 if ($GeminiScope) {
   Write-Host "GEMINI_API_KEY: available ($GeminiScope environment; value hidden)."
@@ -46,8 +72,10 @@ if ($GeminiScope) {
   $GoogleScope = Import-EnvVarFromWindows -Name "GOOGLE_API_KEY"
   if ($GoogleScope) {
     Write-Host "GOOGLE_API_KEY: available ($GoogleScope environment; value hidden)."
+  } elseif (Test-WindowsCredManKey -Target "Simmy:GEMINI_API_KEY") {
+    Write-Host "GEMINI_API_KEY: stored in Windows Credential Manager (Simmy:GEMINI_API_KEY; value hidden)."
   } else {
-    Write-Warning "GEMINI_API_KEY is not set. Gemini tasks will not run until you set a Google AI Studio Free Tier key:"
+    Write-Warning "GEMINI_API_KEY is not set in environment variables or Windows Credential Manager. Gemini tasks will not run until you add a Google AI Studio Free Tier key:"
     Write-Host '  [Environment]::SetEnvironmentVariable("GEMINI_API_KEY", "<your-key>", "User")'
   }
 }
@@ -90,16 +118,23 @@ if (-not $UseIsolated -and (Test-Path -LiteralPath $SrcDir -PathType Container))
   }
 }
 
+$UseLoopback = $Server -or $EdgeFallback
 $HostArgs = @()
 if ($UseIsolated) { $HostArgs += "-I" }
-$HostArgs += @("-B", "-m", "simmy.win_host", "--port", "$Port")
+$HostArgs += @("-B", "-m", "simmy.win_host")
+if ($Server) { $HostArgs += "--server" }
+if ($EdgeFallback) { $HostArgs += "--edge-fallback" }
+if ($UseLoopback) { $HostArgs += @("--port", "$Port") }
 if ($Minimized) { $HostArgs += "--minimized" }
 if ($Onboarding) { $HostArgs += "--onboarding" }
 if (-not [string]::IsNullOrWhiteSpace($OpenPanel)) { $HostArgs += @("--open-panel", $OpenPanel) }
 
-$null = $StartBrain
+if ($UseLoopback) {
+  Write-Host "Launching Simmy via signed $(Split-Path -Leaf $PythonExe) (127.0.0.1:$Port)..."
+} else {
+  Write-Host "Launching Simmy via signed $(Split-Path -Leaf $PythonExe) (zero-port native WebView2)..."
+}
 
-Write-Host "Launching Simmy via signed $(Split-Path -Leaf $PythonExe) (127.0.0.1:$Port)..."
 $Proc = Start-Process -FilePath $PythonExe -ArgumentList $HostArgs -WorkingDirectory $RepoRoot -PassThru
 if ($Wait) {
   Wait-Process -Id $Proc.Id

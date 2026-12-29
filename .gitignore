@@ -17,3 +17,6 @@ dist/
 *.sqlite
 *.msi
 *.wixpdb
+/brain/
+assets/simmy-launch-30s.mp4
+*.mp4

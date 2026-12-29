@@ -2254,14 +2254,32 @@ def decode_unicode_key_events(events: Sequence[tuple[int, bool]]) -> str:
 
 
 def build_unicode_send_inputs(text: str, *, extra_info: int = OUR_TAG) -> list[INPUT]:
-    """Convert ``text`` into tagged Win32 ``INPUT`` structures using ``KEYEVENTF_UNICODE``."""
+    """Convert ``text`` into tagged Win32 ``INPUT`` structures using ``KEYEVENTF_UNICODE``
+    (mapping ``\\n`` -> ``VK_RETURN`` and ``\\t`` -> ``VK_TAB`` for terminal compatibility)."""
     inputs: list[INPUT] = []
-    for code_unit, is_key_up in encode_unicode_key_events(text):
-        flags = KEYEVENTF_UNICODE | (KEYEVENTF_KEYUP if is_key_up else 0)
-        inp = INPUT()
-        inp.type = INPUT_KEYBOARD
-        inp.ki = KEYBDINPUT(0, code_unit, flags, 0, int(extra_info))
-        inputs.append(inp)
+    for ch in text:
+        if ch == "\r":
+            continue
+        if ch == "\n":
+            for up in (False, True):
+                inp = INPUT()
+                inp.type = INPUT_KEYBOARD
+                inp.ki = KEYBDINPUT(0x0D, 0, KEYEVENTF_KEYUP if up else 0, 0, int(extra_info))
+                inputs.append(inp)
+            continue
+        if ch == "\t":
+            for up in (False, True):
+                inp = INPUT()
+                inp.type = INPUT_KEYBOARD
+                inp.ki = KEYBDINPUT(0x09, 0, KEYEVENTF_KEYUP if up else 0, 0, int(extra_info))
+                inputs.append(inp)
+            continue
+        for code_unit, is_key_up in encode_unicode_key_events(ch):
+            flags = KEYEVENTF_UNICODE | (KEYEVENTF_KEYUP if is_key_up else 0)
+            inp = INPUT()
+            inp.type = INPUT_KEYBOARD
+            inp.ki = KEYBDINPUT(0, code_unit, flags, 0, int(extra_info))
+            inputs.append(inp)
     return inputs
 
 

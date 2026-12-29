@@ -1,0 +1,85 @@
+name: Bug Report
+description: Report a crash, UI glitch, or unexpected behavior in Simmy
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please fill in the details below so we can reproduce and fix it quickly.
+        **Important:** Never paste your `GEMINI_API_KEY` or other secrets into an issue.
+
+  - type: input
+    id: simmy_version
+    attributes:
+      label: Simmy Version
+      description: Output of `simmy --version` or the installer version you used.
+      placeholder: "e.g. 0.3.3 (MSI / Portable ZIP / from source)"
+    validations:
+      required: true
+
+  - type: input
+    id: windows_version
+    attributes:
+      label: Windows Version (`winver`)
+      description: Run `winver` (Win+R -> `winver`) and copy the Windows edition and OS Build.
+      placeholder: "e.g. Windows 11 24H2 (OS Build 26100.xxxx)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: ui_mode
+    attributes:
+      label: UI Mode
+      description: Which UI host mode was active when the issue occurred?
+      options:
+        - WebView2 Composition (default zero-port Liquid Glass UI)
+        - Win32 Pill Fallback (minimal native fallback)
+        - Edge App Fallback (`--edge-fallback` / `--server`)
+        - CLI only (`simmy run` / `simmy doctor` / `simmy serve`)
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: doctor_output
+    attributes:
+      label: "`simmy doctor` Output"
+      description: >
+        Run `simmy doctor` in PowerShell and paste the output here.
+        WARNING: NEVER paste your `GEMINI_API_KEY`, personal emails, or sensitive screen contents.
+      placeholder: "Paste redacted `simmy doctor` output here..."
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: steps_to_reproduce
+    attributes:
+      label: Steps to Reproduce
+      description: Exact steps to trigger the bug.
+      placeholder: |
+        1. Launch Simmy via ...
+        2. Press Ctrl + Shift + Space and type ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_vs_actual
+    attributes:
+      label: Expected vs. Actual Behavior
+      description: What you expected to happen, and what actually happened instead (include relevant logs from `%LOCALAPPDATA%\Simmy\logs\` if available).
+      placeholder: |
+        **Expected:** ...
+        **Actual:** ...
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: privacy_check
+    attributes:
+      label: Privacy Check
+      options:
+        - label: I have verified that no API keys, passwords, or private tokens are included in this report.
+          required: true

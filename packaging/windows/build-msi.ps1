@@ -7,7 +7,7 @@
   pwsh packaging/windows/build-msi.ps1
 
 .EXAMPLE
-  pwsh packaging/windows/build-msi.ps1 -Version 0.3.2
+  pwsh packaging/windows/build-msi.ps1 -Version 0.3.3
 #>
 param(
   [string] $Version = "",
