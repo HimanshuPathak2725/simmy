@@ -246,6 +246,10 @@ Copy-Item -LiteralPath $SrcIcon -Destination (Join-Path $StageDir "simmy.ico")
 Copy-Item -LiteralPath (Join-Path $Here "simmy.cmd") -Destination (Join-Path $StageDir "bin\simmy.cmd")
 Copy-Item -LiteralPath (Join-Path $Here "simmy-brain.cmd") -Destination (Join-Path $StageDir "simmy-brain.cmd")
 Copy-Item -LiteralPath (Join-Path $Root "LICENSE") -Destination (Join-Path $StageDir "LICENSE.txt")
+$NoticesSrc = Join-Path $Root "THIRD_PARTY_NOTICES.md"
+if (Test-Path -LiteralPath $NoticesSrc -PathType Leaf) {
+  Copy-Item -LiteralPath $NoticesSrc -Destination (Join-Path $StageDir "THIRD_PARTY_NOTICES.txt")
+}
 
 # Verify ZERO unsigned custom executables exist (only PSF-signed python.exe / pythonw.exe).
 $UnexpectedExes = @(Get-ChildItem -LiteralPath $StageDir -Recurse -Filter "*.exe" -File | Where-Object { $_.Name -notin @("python.exe", "pythonw.exe") })
