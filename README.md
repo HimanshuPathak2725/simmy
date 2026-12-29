@@ -98,5 +98,3 @@ See **[CONTRIBUTING.md](CONTRIBUTING.md)** for full setup details, pre-PR checks
 ## License
 
 MIT — see [LICENSE](LICENSE).
-
-Created by **Himanshu Pathak**. Early brain architecture drew inspiration from **Open Skydive** and **Freefall**; all upstream MIT copyright notices are preserved in [LICENSE](LICENSE).

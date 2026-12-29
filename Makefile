@@ -46,7 +46,7 @@ smoke: venv
 	$(PY) -I -B scripts/ci/windows_smoke.py --allow-non-windows
 
 clean:
-	rm -rf .venv .scratch build dist packaging/windows/out src/*.egg-info src/openskydive .pytest_cache .ruff_cache brain/
+	rm -rf .venv .scratch build dist packaging/windows/out src/*.egg-info .pytest_cache .ruff_cache brain/
 
 # ---------------------------------------------------------------- CI gate
 ci: ci-lint ci-schema ci-python ci-security
