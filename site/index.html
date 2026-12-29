@@ -2042,9 +2042,9 @@
             <div class="install-bar-top">
               <div class="tabs" role="tablist" aria-label="Install method">
                 <button class="tab active" id="inst-tab-ps" type="button" data-tab="ps" role="tab" aria-selected="true" aria-controls="installCmdPanel">PowerShell</button>
-                <button class="tab" id="inst-tab-scoop" type="button" data-tab="scoop" role="tab" aria-selected="false" aria-controls="installCmdPanel">Scoop</button>
-                <button class="tab" id="inst-tab-winget" type="button" data-tab="winget" role="tab" aria-selected="false" aria-controls="installCmdPanel">WinGet</button>
                 <button class="tab" id="inst-tab-portable" type="button" data-tab="portable" role="tab" aria-selected="false" aria-controls="installCmdPanel">Portable</button>
+                <button class="tab" id="inst-tab-scoop" type="button" data-tab="scoop" role="tab" aria-selected="false" aria-controls="installCmdPanel">Scoop</button>
+                <button class="tab" id="inst-tab-source" type="button" data-tab="source" role="tab" aria-selected="false" aria-controls="installCmdPanel">Source</button>
               </div>
               <span class="install-hint" id="installHint">Installs in seconds &middot; no admin needed</span>
             </div>
@@ -2822,17 +2822,17 @@
           cmd: "irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex",
           hint: "Installs in seconds \u00b7 no admin needed"
         },
+        portable: {
+          cmd: '$env:SIMMY_INSTALL_METHOD="zip"; irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex',
+          hint: "15.0 MB Portable ZIP"
+        },
         scoop: {
           cmd: "scoop install https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/bucket/simmy.json",
           hint: "Install with Scoop"
         },
-        winget: {
-          cmd: "winget install HimanshuPathak2725.Simmy",
-          hint: "Windows Package Manager"
-        },
-        portable: {
-          cmd: '$env:SIMMY_INSTALL_METHOD="zip"; irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex',
-          hint: "15.0 MB Portable ZIP"
+        source: {
+          cmd: "git clone https://github.com/HimanshuPathak2725/simmy.git; cd simmy; .\\scripts\\setup-simmy-windows.ps1",
+          hint: "Run from source \u00b7 PowerShell"
         }
       };
 

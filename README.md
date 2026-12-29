@@ -67,6 +67,7 @@ The test suite runs offline on **Linux, macOS, and Windows** with no API key req
 git clone https://github.com/HimanshuPathak2725/simmy.git
 cd simmy
 python -m venv .venv
+# Windows: .venv\Scripts\activate  |  macOS / Linux: source .venv/bin/activate
 pip install -e ".[dev,server,mcp]"
 pytest
 ```
