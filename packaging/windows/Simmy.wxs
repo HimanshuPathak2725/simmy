@@ -21,7 +21,7 @@
     <MediaTemplate EmbedCab="yes" />
     <Icon Id="SimmyIcon.ico" SourceFile="$(var.StageDir)\simmy.ico" />
     <Property Id="ARPPRODUCTICON" Value="SimmyIcon.ico" />
-    <Property Id="ARPURLINFOABOUT" Value="https://himanshupathak2725.github.io/simmy/" />
+    <Property Id="ARPURLINFOABOUT" Value="https://getsimmy.pages.dev/" />
     <Property Id="ARPHELPLINK" Value="https://github.com/HimanshuPathak2725/simmy" />
 
     <StandardDirectory Id="LocalAppDataFolder">

@@ -169,7 +169,7 @@ def test_uninstall_ps1_cleans_up_without_touching_data_by_default():
 def test_scoop_manifest_is_valid_json_and_targets_simmy_releases():
     data = json.loads((ROOT / "bucket" / "simmy.json").read_text(encoding="utf-8"))
     assert data["license"] == "MIT"
-    assert data["homepage"] == "https://himanshupathak2725.github.io/simmy/"
+    assert data["homepage"] == "https://getsimmy.pages.dev/"
     assert "HimanshuPathak2725/simmy" in data["architecture"]["64bit"]["url"]
     assert data["bin"] == "bin\\simmy.cmd"
     assert data["shortcuts"][0][0] == "brain\\python\\pythonw.exe"

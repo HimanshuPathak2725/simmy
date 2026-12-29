@@ -68,7 +68,7 @@ CLI commands:
   bin\simmy.cmd doctor
   bin\simmy.cmd --version
 
-Website & docs: https://himanshupathak2725.github.io/simmy/
+Website & docs: https://getsimmy.pages.dev/
 Repository:     https://github.com/HimanshuPathak2725/simmy
 "@
 Set-Content -LiteralPath (Join-Path $PortableStage "README.txt") -Value $ReadmeText -Encoding UTF8

@@ -151,7 +151,7 @@ jobs:
           ### Direct Downloads
           - **Windows Installer (Recommended, Zero Admin):** \`Simmy-${version}-x64.msi\`
           - **Portable ZIP (Extract & run \`Simmy.cmd\`):** \`Simmy-${version}-x64-portable.zip\`
-          - **Download page:** https://himanshupathak2725.github.io/simmy/
+          - **Download page:** https://getsimmy.pages.dev/
 
           ### Quick Start
           1. Set your free Google AI Studio key once (INR 0, no billing required):

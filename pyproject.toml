@@ -37,7 +37,7 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://himanshupathak2725.github.io/simmy/"
+Homepage = "https://getsimmy.pages.dev/"
 Repository = "https://github.com/HimanshuPathak2725/simmy"
 Releases = "https://github.com/HimanshuPathak2725/simmy/releases"
 Issues = "https://github.com/HimanshuPathak2725/simmy/issues"

@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="https://himanshupathak2725.github.io/simmy/">Website</a>
+  <a href="https://getsimmy.pages.dev/">Website</a>
   &nbsp;&middot;&nbsp;
   <a href="https://github.com/HimanshuPathak2725/simmy/releases/latest">Releases</a>
   &nbsp;&middot;&nbsp;
