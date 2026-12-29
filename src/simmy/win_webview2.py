@@ -2145,7 +2145,14 @@ class Win11BackdropCompositor:
             self.close()
             return 0
 
-    def resize(self, width: int, height: int, *, corner_radius: float | None = None) -> None:
+    def resize(
+        self,
+        width: int,
+        height: int,
+        *,
+        corner_radius: float | None = None,
+        show_backdrop: bool = True,
+    ) -> None:
         self.width = max(1, int(width))
         self.height = max(1, int(height))
         if corner_radius is not None:
@@ -2153,13 +2160,15 @@ class Win11BackdropCompositor:
         if not IS_WIN:
             return
         size_vec = Vector2(float(self.width), float(self.height))
+        zero_vec = Vector2(0.0, 0.0)
         for raw_ptr in (self._root_visual_ptr, self._backdrop_visual_ptr, self._webview_visual_ptr):
             if not raw_ptr:
                 continue
             vis = _com_query_interface(raw_ptr, IID_IVisual)
             if vis:
                 try:
-                    _com_call(vis, VTABLE_VISUAL_PUT_SIZE, HRESULT, (Vector2,), size_vec)
+                    vec = zero_vec if (raw_ptr == self._backdrop_visual_ptr and not show_backdrop) else size_vec
+                    _com_call(vis, VTABLE_VISUAL_PUT_SIZE, HRESULT, (Vector2,), vec)
                 finally:
                     _com_release(vis)
         if self._pill_geometry_ptr:
@@ -3223,13 +3232,14 @@ class WebView2GlassHost:
         if self._compositor is not None:
             logical_w = w / max(0.5, dpi_scale)
             logical_h = h / max(0.5, dpi_scale)
-            if logical_w <= 72 and logical_h <= 72:
+            is_orb = logical_w <= 72 and logical_h <= 72
+            if is_orb:
                 rad = float(min(w, h)) / 2.0
             elif logical_h <= 104:
-                rad = min(float(h) / 2.0, 26.0 * dpi_scale)
+                rad = min(float(h) / 2.0, 29.0 * dpi_scale)
             else:
                 rad = 20.0 * dpi_scale
-            self._compositor.resize(w, h, corner_radius=rad)
+            self._compositor.resize(w, h, corner_radius=rad, show_backdrop=not is_orb)
         if self._ctrl_ptr:
             _com_call(self._ctrl_ptr, VTABLE_CTRL_PUT_BOUNDS, HRESULT, (RECT,), RECT(0, 0, w, h))
             _com_call(self._ctrl_ptr, VTABLE_CTRL_NOTIFY_PARENT_WINDOW_POSITION_CHANGED, HRESULT, ())

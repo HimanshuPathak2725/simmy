@@ -29,7 +29,7 @@
 
 ## Install in One Command (Windows 11 x64)
 
-No Python setup, no admin privileges (zero UAC), and **zero unsigned `.exe` binaries** — Simmy runs strictly on a bundled **PSF-signed Python 3.13 runtime** + **Microsoft-signed Edge app mode**, making it compatible with Windows 11 Smart App Control out of the box.
+No Python setup, no admin privileges (zero UAC), and **zero unsigned `.exe` binaries** — Simmy runs strictly on a bundled **PSF-signed Python 3.13 runtime** + **Microsoft-signed WebView2 Composition (`WebView2Loader.dll`)**, making it compatible with Windows 11 Smart App Control out of the box.
 
 ### Option 1 — PowerShell One-Liner *(Recommended)*
 
@@ -81,15 +81,15 @@ irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/uninstall.ps
 
 ## Why Simmy?
 
-- **100% Signed Pure-Python Windows Engine:** Runs strictly under PSF-signed `pythonw.exe -I -B -m simmy.win_host` with its monochrome Liquid-Glass UI rendered inside Microsoft-signed Edge (`--app` mode) — zero unsigned native `.exe` executables, zero Smart App Control blocks, single-process footprint.
+- **100% Signed Pure-Python Windows Engine:** Runs strictly under PSF-signed `pythonw.exe -I -B -m simmy.win_host` with a zero-port in-process brain and Microsoft-signed WebView2 Composition (`WebView2Loader.dll`) over GPU `D2D1GaussianBlur` Acrylic — zero unsigned native `.exe` executables, zero Smart App Control blocks, single-process footprint.
 - **Strictly ₹0 / Google Gemini Free Tier Policy:**
   - Primary real-time voice + 1 FPS vision + computer-use engine: **`gemini-live:gemini-3.8-live`** (bidirectional native Win32 `winmm.dll` 24 kHz audio, adaptive speaker echo guard & barge-in, synchronous `BLOCKING` typed Windows tools).
   - Visual pixel grounder & fallback planner: **`gemini:gemini-3.5-flash-lite`** over Google's official HTTPS endpoint (`https://generativelanguage.googleapis.com/v1beta`).
   - Dual-brain `deep_reason` (`gemini-3.8-flash` → `gemini-3.5-flash-lite`), zero-quota live `web_research` with SSRF protection, and persistent local cross-session memory (`%APPDATA%\Simmy\memory.json`).
   - Non-Gemini paid providers and third-party gateways are refused by default. Stops honestly on Free Tier quota exhaustion instead of silently switching providers.
 - **Zero Local AI Bloat:** No Ollama, LM Studio, Whisper, `faster-whisper`, `ctranslate2`, `onnxruntime`, `numpy`, or PyTorch. Engineered for thin-and-light laptops with no dedicated GPU.
-- **Luxury Monochrome Floating UI & Living Simmy Bot:**
-  - Smoked Obsidian Dark & Alabaster Light themes, native drag/minimize/maximize/pin controls, always-on-top floating bar, system tray icon, global `Ctrl+Shift+Space` shortcut, and living SVG **Simmy Bot** with natural blinks and 8 live expressions.
+- **Liquid-Glass Living Orb, Minimal Pill & Expanded Workspace:**
+  - Smoked Graphite Dark & Crystal Alabaster Light frosted Acrylic themes, luminous 3D glass **Living Orb** (`56×56` floating dot with mood-driven halos and DirectComposition Ghost Cursor), ultra-clean Minimal Glass Pill (`Ctrl+Shift+Space`) with progressive `⋯` controls, and Expanded Glass Chat & Settings workspace.
   - **Raycast / Spotlight `/` Quick-Action Palette:** `/tile`, `/screen`, `/clipboard`, `/focus`, `/find`, `/health`, `/media`, `/clear`.
 - **Native Windows OS Superpowers:**
   - Instant multi-window workspace tiling (`list_open_windows`, `focus_window`, 12-layout DPI-aware `arrange_window`), browser navigation (`open_url`, `web_search`), secret-scrubbed `clipboard_read` / `clipboard_write`, safe local `search_files` / `read_text_file`, live PC telemetry (`system_info`), background `media_control`, smooth continuous `drag_and_drop`, and freehand multi-vertex `drag_path` / `draw_on_canvas`.

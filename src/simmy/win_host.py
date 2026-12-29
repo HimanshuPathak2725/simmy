@@ -4803,14 +4803,39 @@ class SimmyHost:
             self.paused = True
             self.task_active = False
 
+    def _default_window_pos(self, width: int, height: int, *, dpi_scale: float = 1.0) -> tuple[int, int]:
+        """Compute clean Spotlight-style default coordinates when no saved ``window_pos`` exists."""
+        dx, dy, dw, dh, _ = self._display
+        w = max(44, int(width))
+        h = max(44, int(height))
+        if self.panel == "dot":
+            inset_x = round(28 * dpi_scale)
+            inset_y = round(72 * dpi_scale)
+            return (max(dx, dx + dw - w - inset_x), max(dy, dy + dh - h - inset_y))
+        px = dx + max(0, (dw - w) // 2)
+        if self.panel in ("", "compact"):
+            py = dy + max(round(28 * dpi_scale), round(dh * 0.14))
+        else:
+            py = dy + max(round(28 * dpi_scale), (dh - h) // 3)
+        return (int(px), int(py))
+
     def _start_native_ui_host(self) -> Any:
         """Start zero-port native WebView2GlassHost, degrading automatically to Win32PillFallback."""
-        init_w_logical = 600 if self.panel in ("", "compact") else 640
-        init_h_logical = {"onboarding": 500, "palette": 346, "settings": 520, "chat": 400}.get(self.panel, 58)
+        init_w_logical = 56 if self.panel == "dot" else (600 if self.panel in ("", "compact") else 720)
+        init_h_logical = {
+            "dot": 56,
+            "onboarding": 520,
+            "palette": 360,
+            "settings": 540,
+            "chat": 500,
+        }.get(self.panel, 58)
         dpi_scale = max(1.0, float(self._display[4])) if (sys.platform == "win32" and len(self._display) >= 5) else 1.0
         init_w = round(init_w_logical * dpi_scale)
         init_h = round(init_h_logical * dpi_scale)
         saved_pos = self._saved_window_pos_clamped(init_w, init_h)
+        target_pos = (
+            saved_pos if saved_pos is not None else self._default_window_pos(init_w, init_h, dpi_scale=dpi_scale)
+        )
         if is_webview2_runtime_installed() and find_webview2_loader() is not None:
             try:
                 wv_kwargs: dict[str, Any] = {
@@ -4821,20 +4846,19 @@ class SimmyHost:
                     "on_close": self.request_shutdown,
                     "width": init_w,
                     "height": init_h,
+                    "x": target_pos[0],
+                    "y": target_pos[1],
                 }
-                if saved_pos is not None:
-                    wv_kwargs["x"] = saved_pos[0]
-                    wv_kwargs["y"] = saved_pos[1]
                 filtered_wv = _filter_supported_kwargs(WebView2GlassHost, wv_kwargs)
                 host = WebView2GlassHost(UI_HTML_PATH, **filtered_wv)
                 host.start()
                 self.ui_host = host
                 self.ui_transport_mode = str(getattr(host, "backend_name", "webview2") or "webview2")
                 self.ui_hwnd = int(getattr(host, "hwnd", 0) or 0)
-                if saved_pos is not None and hasattr(host, "set_position"):
-                    if getattr(host, "position", None) != saved_pos:
+                if hasattr(host, "set_position"):
+                    if getattr(host, "position", None) != target_pos:
                         with contextlib.suppress(Exception):
-                            host.set_position(saved_pos[0], saved_pos[1])
+                            host.set_position(target_pos[0], target_pos[1])
                 if self.minimized and hasattr(host, "hide"):
                     with contextlib.suppress(Exception):
                         host.hide()

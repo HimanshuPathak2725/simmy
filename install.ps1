@@ -4,7 +4,7 @@
 #   irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex
 #
 # Optional environment overrides:
-#   $env:SIMMY_VERSION        = "v0.2.0"    # Pin a specific release tag (default: latest)
+#   $env:SIMMY_VERSION        = "v0.3.2"    # Pin a specific release tag (default: latest)
 #   $env:SIMMY_INSTALL_METHOD = "msi"       # "msi" (default, per-user silent) or "zip" (portable)
 #   $env:SIMMY_INSTALL_DIR    = "..."       # Custom folder when SIMMY_INSTALL_METHOD="zip"
 #   $env:SIMMY_NO_LAUNCH      = "1"         # Do not launch Simmy after installation

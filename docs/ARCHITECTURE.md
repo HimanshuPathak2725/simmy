@@ -17,8 +17,8 @@ This guide documents how **Simmy** works end-to-end on Windows 10/11 (x64), how 
    - No Ollama, LM Studio, Whisper / `faster-whisper`, `ctranslate2`, `onnxruntime`, `onnx-asr`, `numpy`, or PyTorch.
    - Every executable run in a release install is cryptographically signed by a trusted vendor:
      - `pythonw.exe` / `python.exe`: signed by the **Python Software Foundation (PSF)** (official embeddable CPython 3.13.9 archive, SHA-256 pinned in `packaging/windows/python-embed.json`).
-     - `msedge.exe` (or `chrome.exe`): signed by **Microsoft** (or Google), hosting `src/simmy/ui/simmy_glass.html` in `--app` mode over loopback `127.0.0.1`.
-   - `packaging/windows/stage-simmy.ps1` explicitly fails any build if an unexpected `.exe` or forbidden local-AI package is detected.
+     - `WebView2Loader.dll`: signed by **Microsoft Corporation** (SHA-256 pinned in `packaging/windows/webview2-loader.json`), hosting `src/simmy/ui/simmy_glass.html` via `ICoreWebView2CompositionController` over GPU `D2D1GaussianBlur` Acrylic (`HostBackdropBrush`).
+   - `packaging/windows/stage-simmy.ps1` explicitly enforces the Smart App Control Authenticode gate on every staged `.exe`, `.dll`, and `.pyd` and fails any build if an unsigned binary or forbidden package (local AI runtimes, Pillow, server-only wheels) is detected.
 
 3. **Privacy & Safety First:**
    - Screenshots, foreground accessibility trees (excluding `IsPassword` fields), task prompts, and optional voice audio go only to `generativelanguage.googleapis.com`.
@@ -35,25 +35,28 @@ This guide documents how **Simmy** works end-to-end on Windows 10/11 (x64), how 
 +-----------------------------------------------------------------------------+
 | Simmy Host Process — PSF-signed pythonw.exe -I -B -m simmy.win_host         |
 |                                                                             |
-|  1. Native Win32 Engine (src/simmy/win_native.py via ctypes + mss + Pillow) |
+|  1. Native Win32 Engine (src/simmy/win_native.py, win_wic.py, win_uia.py)   |
 |     - SingleInstanceGuard (named Win32 mutex wakes existing bar)            |
-|     - Per-Monitor DPI v2 + fast screen capture (zero lingering WGC border)  |
-|     - Foreground UIA element snapshot (password fields excluded)            |
+|     - Per-Monitor DPI v2 + dual-GPU capture + zero-Pillow WIC imaging       |
+|     - Batched foreground UIA snapshot (password fields excluded) + 4-rung   |
+|       CUA executor (`win_cua.py`)                                           |
 |     - Tagged SendInput (EVENT_TAG) + smooth drag_and_drop + drag_path       |
 |     - Native OS tools: window tiling, clipboard scrubber, file search,      |
-|       telemetry, browser/URL, media keys                                    |
-|     - 24 kHz mono PCM16 winmm.dll audio + adaptive echo guard + barge-in    |
-|     - Transparent click-through desktop overlay + Simmy Bot cursor          |
+|       safe OOXML/PDF/Files, telemetry, browser/URL, media keys              |
+|     - Full-duplex AEC audio (`win_audio.py`) + 24 kHz winmm + barge-in      |
+|     - 144 FPS DirectComposition Ghost Cursor (`win_dcomp.py`) + overlays    |
 |     - WinTrayHost + global Ctrl+Shift+Space hotkey + Esc x2 kill hook       |
 |                                                                             |
-|  2. Embedded Loopback Brain (Starlette + Uvicorn on 127.0.0.1:<port>)       |
-|     - /v1/session WebSocket (Protocol v1: protocol/simmy-protocol.v1.json)  |
-|     - Gemini 3.8 Live agent + Dual-Brain deep_reason + live web_research    |
-|     - Deterministic local SafetyGate + persistent memory (%APPDATA%\Simmy)  |
+|  2. Zero-Port In-Process Brain (`InProcessTransport`, optional `--server`)  |
+|     - Protocol v1 (`protocol/simmy-protocol.v1.json`)                       |
+|     - Gemini 3.8 Live + Dual-Track Flash + live web_research                |
+|     - Deterministic local SafetyGate + DPAPI CredMan (`win_cred.py`)        |
+|     - 0-token skills/undo/slash fast-path + VFS memory (%APPDATA%\Simmy)    |
 |                                                                             |
-|  3. Loopback UI Bridge (/ui + /ui/ws -> src/simmy/ui/simmy_glass.html)      |
-|     - Rendered inside signed Microsoft Edge --app --guest                   |
-|     - Native Win32 frameless drag, minimize, maximize, pin, guaranteed exit |
+|  3. Native WebView2 Composition UI (`win_webview2.py` -> simmy_glass.html)  |
+|     - Direct `window.chrome.webview.postMessage` bridge (zero TCP port)     |
+|     - GPU D2D1GaussianBlur Acrylic (`HostBackdropBrush`) + Living Orb       |
+|     - Automatic fallback to native Win32PillFallback if WebView2 is absent  |
 +--------------------------------------+--------------------------------------+
                                        | HTTPS / WSS (x-goog-api-key)
                                        v

@@ -16,7 +16,7 @@
     --spring: cubic-bezier(0.22, 1, 0.36, 1);
     --spring-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
     --spring-fast: cubic-bezier(0.2, 0.9, 0.3, 1);
-    --radius-pill-bar: 26px;
+    --radius-pill-bar: 29px;
     --radius-shell: 20px;
     --radius-card: 15px;
     --radius-pill: 999px;
@@ -24,18 +24,18 @@
     --danger-hover: #EB5E6E;
     --mic-level: 0;
 
-    /* Default serene mood aura tokens */
-    --mood-accent: #E8ECF4;
-    --mood-secondary: #CBD5E1;
-    --mood-glow: rgba(226, 232, 244, 0.24);
-    --mood-tint: rgba(226, 232, 244, 0.06);
-    --mood-rim: rgba(255, 255, 255, 0.26);
+    /* Default luminous violet-sky mood aura tokens */
+    --mood-accent: #B9A4FF;
+    --mood-secondary: #38BDF8;
+    --mood-glow: rgba(139, 92, 246, 0.36);
+    --mood-tint: rgba(139, 92, 246, 0.08);
+    --mood-rim: rgba(185, 164, 255, 0.36);
   }
 
   /* Smoked Graphite Liquid Glass (Default — Win11 GPU D2D1GaussianBlur Acrylic) */
   html[data-theme="dark"] {
     color-scheme: dark;
-    --shell-bg: rgba(8, 11, 20, 0.70);
+    --shell-bg: rgba(8, 11, 20, 0.72);
     --shell-surface-sheen: linear-gradient(
       180deg,
       rgba(185, 164, 255, 0.08) 0%,
@@ -43,31 +43,31 @@
       rgba(255, 255, 255, 0) 58%,
       rgba(56, 189, 248, 0.03) 100%
     );
-    --shell-border: rgba(255, 255, 255, 0.15);
+    --shell-border: rgba(255, 255, 255, 0.14);
     --shell-shadow:
       0 20px 50px rgba(0, 0, 0, 0.48),
       0 4px 16px rgba(0, 0, 0, 0.30),
-      inset 0 1px 0 rgba(255, 255, 255, 0.28),
+      inset 0 1px 0 rgba(255, 255, 255, 0.26),
       inset 0 -1px 0 rgba(255, 255, 255, 0.06);
     --rim-top: rgba(255, 255, 255, 0.28);
-    --rim-shimmer-a: rgba(255, 255, 255, 0);
-    --rim-shimmer-b: rgba(255, 255, 255, 0.90);
-    --rim-shimmer-glow: rgba(255, 255, 255, 0.36);
+    --rim-shimmer-a: rgba(139, 92, 246, 0);
+    --rim-shimmer-b: rgba(185, 164, 255, 0.90);
+    --rim-shimmer-glow: rgba(139, 92, 246, 0.40);
 
-    --card-bg: rgba(255, 255, 255, 0.048);
-    --card-bg-elevated: rgba(255, 255, 255, 0.078);
+    --card-bg: rgba(255, 255, 255, 0.044);
+    --card-bg-elevated: rgba(255, 255, 255, 0.075);
     --card-border: rgba(255, 255, 255, 0.095);
-    --card-inset-top: rgba(255, 255, 255, 0.11);
+    --card-inset-top: rgba(255, 255, 255, 0.10);
     --hairline: rgba(255, 255, 255, 0.085);
 
-    --text-primary: #F5F6FA;
-    --text-secondary: #A1A4B3;
-    --text-muted: #707384;
-    --placeholder: #7D8092;
+    --text-primary: #F5F7FF;
+    --text-secondary: #A1A7BD;
+    --text-muted: #70768F;
+    --placeholder: #838AA6;
 
-    --cta-bg: #F7F8FC;
-    --cta-bg-hover: #FFFFFF;
-    --cta-text: #0C0D12;
+    --cta-bg: linear-gradient(135deg, #8B5CF6 0%, #6366F1 100%);
+    --cta-bg-hover: linear-gradient(135deg, #9D74FF 0%, #7579FF 100%);
+    --cta-text: #FFFFFF;
 
     --ghost-bg: rgba(255, 255, 255, 0.065);
     --ghost-bg-hover: rgba(255, 255, 255, 0.12);
@@ -75,34 +75,35 @@
     --ghost-text: #ECEDF4;
 
     --icon-hover-bg: rgba(255, 255, 255, 0.10);
-    --icon-active-bg: rgba(255, 255, 255, 0.16);
+    --icon-active-bg: rgba(139, 92, 246, 0.24);
 
     --seg-track: rgba(255, 255, 255, 0.055);
-    --seg-thumb: rgba(255, 255, 255, 0.15);
-    --seg-thumb-border: rgba(255, 255, 255, 0.16);
-    --seg-thumb-shadow: 0 2px 8px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    --seg-thumb: rgba(139, 92, 246, 0.26);
+    --seg-thumb-border: rgba(185, 164, 255, 0.42);
+    --seg-thumb-shadow: 0 2px 10px rgba(15, 18, 40, 0.40), inset 0 1px 0 rgba(255, 255, 255, 0.22);
 
-    --toggle-off-bg: rgba(255, 255, 255, 0.13);
+    --toggle-off-bg: rgba(255, 255, 255, 0.14);
     --toggle-off-knob: #DCE0EC;
-    --toggle-on-bg: #F7F8FC;
-    --toggle-on-knob: #0C0D12;
+    --toggle-on-bg: linear-gradient(135deg, #8B5CF6 0%, #38BDF8 100%);
+    --toggle-on-knob: #FFFFFF;
 
     --kbd-bg: rgba(255, 255, 255, 0.075);
     --kbd-border: rgba(255, 255, 255, 0.14);
     --kbd-text: #AEB2C2;
 
     --row-hover: rgba(255, 255, 255, 0.065);
-    --row-selected: rgba(255, 255, 255, 0.115);
-    --row-selected-border: rgba(255, 255, 255, 0.16);
+    --row-selected: rgba(139, 92, 246, 0.18);
+    --row-selected-border: rgba(185, 164, 255, 0.34);
 
-    --bubble-simmy-bg: rgba(255, 255, 255, 0.058);
-    --bubble-simmy-border: rgba(255, 255, 255, 0.105);
-    --bubble-user-bg: linear-gradient(180deg, #FFFFFF 0%, #ECEEF5 100%);
-    --bubble-user-text: #0C0D12;
+    --bubble-simmy-bg: rgba(255, 255, 255, 0.055);
+    --bubble-simmy-border: rgba(255, 255, 255, 0.10);
+    --bubble-user-bg: rgba(139, 92, 246, 0.22);
+    --bubble-user-border: rgba(185, 164, 255, 0.34);
+    --bubble-user-text: #F8FAFC;
 
     --input-bg: rgba(255, 255, 255, 0.05);
     --input-border: rgba(255, 255, 255, 0.12);
-    --input-border-focus: rgba(255, 255, 255, 0.34);
+    --input-border-focus: rgba(185, 164, 255, 0.46);
 
     --modal-backdrop: rgba(8, 9, 14, 0.54);
     --modal-bg: rgba(18, 20, 28, 0.90);
@@ -220,11 +221,11 @@
      8 Expressive Work-Driven Mood Refractive Aura Palettes
      ========================================================================== */
   [data-mood="idle"] {
-    --mood-accent: #E8ECF4;
-    --mood-secondary: #CBD5E1;
-    --mood-glow: rgba(226, 232, 244, 0.24);
-    --mood-tint: rgba(226, 232, 244, 0.055);
-    --mood-rim: rgba(242, 245, 252, 0.28);
+    --mood-accent: #B9A4FF;
+    --mood-secondary: #38BDF8;
+    --mood-glow: rgba(139, 92, 246, 0.36);
+    --mood-tint: rgba(139, 92, 246, 0.075);
+    --mood-rim: rgba(185, 164, 255, 0.34);
   }
   [data-mood="listening"] {
     --mood-accent: #67E8F9;
@@ -1174,6 +1175,78 @@
     margin: 0 2px;
   }
 
+  /* Minimal Glass Pill progressive disclosure (ultra-clean default pill matching Living Orb aesthetic) */
+  .pill-action-circle {
+    width: 34px;
+    height: 34px;
+    border-radius: 999px;
+    border: 1px solid var(--ghost-border);
+    background: var(--ghost-bg);
+    box-shadow: inset 0 1px 0 var(--card-inset-top);
+    color: var(--ghost-text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 180ms var(--spring), border-color 180ms var(--spring), color 180ms var(--spring), transform 140ms var(--spring);
+  }
+
+  .pill-action-circle:hover {
+    background: var(--ghost-bg-hover);
+    border-color: var(--mood-rim);
+    color: var(--text-primary);
+    transform: translateY(-0.5px);
+  }
+
+  .pill-action-circle:active {
+    transform: scale(0.93);
+  }
+
+  .pill-action-circle.ready {
+    background: var(--cta-bg);
+    border-color: transparent;
+    color: var(--cta-text);
+    box-shadow: 0 4px 14px rgba(139, 92, 246, 0.34);
+  }
+
+  .pill-action-circle svg {
+    width: 15px;
+    height: 15px;
+    display: block;
+  }
+
+  html:not([data-view="compact"]) .more-menu-btn {
+    display: none;
+  }
+
+  html[data-view="compact"]:not([data-bar-tools="open"]) .drag-grip,
+  html[data-view="compact"]:not([data-bar-tools="open"]) .bar-divider,
+  html[data-view="compact"]:not([data-bar-tools="open"]) .bar-tools,
+  html[data-view="compact"]:not([data-bar-tools="open"]) .bar-win-controls {
+    display: none;
+  }
+
+  html[data-view="compact"]:not([data-bar-tools="open"]) .top-bar {
+    padding: 0 12px 0 12px;
+    gap: 10px;
+  }
+
+  html[data-view="compact"]:not([data-bar-tools="open"]) .voice-pill:not(.live) {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  html[data-view="compact"]:not([data-bar-tools="open"]) .voice-pill:not(.live) #voiceLabel {
+    display: none;
+  }
+
+  html[data-view="compact"]:not([data-bar-tools="open"]) .slash-keycap {
+    display: none;
+  }
+
   .bar-tools,
   .bar-win-controls {
     display: inline-flex;
@@ -1628,7 +1701,7 @@
 
   .chat-row {
     display: flex;
-    align-items: flex-end;
+    align-items: flex-start;
     gap: 8px;
     max-width: 100%;
     animation: bubbleIn 220ms var(--spring);
@@ -1659,9 +1732,10 @@
   .chat-row.user .chat-bubble {
     background: var(--bubble-user-bg);
     color: var(--bubble-user-text);
+    border: 1px solid var(--bubble-user-border, transparent);
     border-radius: 16px 16px 5px 16px;
     font-weight: 480;
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14);
+    box-shadow: 0 2px 12px rgba(8, 11, 28, 0.24);
   }
 
   .chat-row.assistant .chat-bubble {
@@ -2965,6 +3039,21 @@
           <span>Stop</span>
         </button>
 
+        <button id="sendBtn" class="pill-action-circle" type="button" title="Send prompt (Enter)" aria-label="Send prompt">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="12" y1="19" x2="12" y2="5"></line>
+            <polyline points="6 11 12 5 18 11"></polyline>
+          </svg>
+        </button>
+
+        <button id="moreMenuBtn" class="icon-btn more-menu-btn" type="button" title="More controls (Chat, Settings, Snip, Pin)" aria-label="More controls">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <circle cx="5.5" cy="12" r="1.65"></circle>
+            <circle cx="12" cy="12" r="1.65"></circle>
+            <circle cx="18.5" cy="12" r="1.65"></circle>
+          </svg>
+        </button>
+
         <div class="bar-divider" aria-hidden="true"></div>
 
         <div class="bar-tools">
@@ -3106,7 +3195,7 @@
             <div class="setting-row">
               <div class="setting-meta">
                 <div class="setting-title">Appearance</div>
-                <div class="setting-sub">Pure monochrome obsidian or frosted alabaster glass</div>
+                <div class="setting-sub">Dark graphite glass or light frosted glass</div>
               </div>
               <div class="setting-control">
                 <div id="segTheme" class="segmented">
@@ -3597,34 +3686,40 @@
       <svg class="simmy-morph-svg" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
         <defs>
           <radialGradient id="${id}-aura" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stop-color="var(--mood-accent)" stop-opacity="0.52"/>
-            <stop offset="58%" stop-color="var(--mood-secondary)" stop-opacity="0.18"/>
+            <stop offset="0%" stop-color="var(--mood-accent)" stop-opacity="0.56"/>
+            <stop offset="56%" stop-color="var(--mood-secondary)" stop-opacity="0.22"/>
             <stop offset="100%" stop-color="var(--mood-accent)" stop-opacity="0"/>
           </radialGradient>
-          <radialGradient id="${id}-orb" cx="38%" cy="28%" r="72%">
-            <stop offset="0%" stop-color="#2B2F42"/>
-            <stop offset="46%" stop-color="#141620"/>
-            <stop offset="100%" stop-color="#090A0F"/>
+          <radialGradient id="${id}-orb-core" cx="44%" cy="48%" r="58%">
+            <stop offset="0%" stop-color="#A78BFA"/>
+            <stop offset="48%" stop-color="#7C3AED"/>
+            <stop offset="86%" stop-color="#3730A3"/>
+            <stop offset="100%" stop-color="#1A1642"/>
           </radialGradient>
-          <radialGradient id="${id}-sheen" cx="34%" cy="22%" r="54%">
-            <stop offset="0%" stop-color="rgba(255,255,255,0.34)"/>
-            <stop offset="42%" stop-color="rgba(255,255,255,0.08)"/>
-            <stop offset="100%" stop-color="rgba(255,255,255,0)"/>
+          <radialGradient id="${id}-orb-sky" cx="74%" cy="76%" r="56%">
+            <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.96"/>
+            <stop offset="46%" stop-color="#3B82F6" stop-opacity="0.48"/>
+            <stop offset="100%" stop-color="#3B82F6" stop-opacity="0"/>
           </radialGradient>
-          <linearGradient id="${id}-rim" x1="14" y1="8" x2="52" y2="58" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stop-color="rgba(255,255,255,0.62)"/>
-            <stop offset="38%" stop-color="var(--mood-accent)" stop-opacity="0.45"/>
-            <stop offset="100%" stop-color="rgba(255,255,255,0.08)"/>
+          <radialGradient id="${id}-orb-spec" cx="28%" cy="22%" r="44%">
+            <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.96"/>
+            <stop offset="34%" stop-color="#EDE9FE" stop-opacity="0.62"/>
+            <stop offset="100%" stop-color="#C4B5FD" stop-opacity="0"/>
+          </radialGradient>
+          <linearGradient id="${id}-rim" x1="12" y1="8" x2="54" y2="56" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="rgba(255,255,255,0.78)"/>
+            <stop offset="45%" stop-color="var(--mood-accent)" stop-opacity="0.55"/>
+            <stop offset="100%" stop-color="rgba(56,189,248,0.42)"/>
           </linearGradient>
           <linearGradient id="${id}-cursor-fill" x1="16" y1="10" x2="48" y2="52" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stop-color="#283044"/>
-            <stop offset="50%" stop-color="#121520"/>
-            <stop offset="100%" stop-color="#090B12"/>
+            <stop offset="0%" stop-color="#4F46E5"/>
+            <stop offset="52%" stop-color="#1E1B4B"/>
+            <stop offset="100%" stop-color="#0B1024"/>
           </linearGradient>
           <linearGradient id="${id}-cursor-rim" x1="15" y1="9" x2="48" y2="48" gradientUnits="userSpaceOnUse">
             <stop offset="0%" stop-color="#FFFFFF"/>
             <stop offset="48%" stop-color="var(--mood-accent)"/>
-            <stop offset="100%" stop-color="rgba(255,255,255,0.38)"/>
+            <stop offset="100%" stop-color="#38BDF8"/>
           </linearGradient>
         </defs>
 
@@ -3632,95 +3727,55 @@
         <circle class="orb-aura" cx="32" cy="32" r="30.5" fill="url(#${id}-aura)"/>
 
         <!-- Concentric liquid voice ripples (Listening mood) -->
-        <circle class="bot-ring bot-ring-1" cx="32" cy="32" r="25.5" stroke="var(--mood-accent)" stroke-width="1.5"/>
-        <circle class="bot-ring bot-ring-2" cx="32" cy="32" r="25.5" stroke="var(--mood-secondary)" stroke-width="1.1"/>
+        <circle class="bot-ring bot-ring-1" cx="32" cy="32" r="25.5" stroke="var(--mood-accent)" stroke-width="1.6"/>
+        <circle class="bot-ring bot-ring-2" cx="32" cy="32" r="25.5" stroke="var(--mood-secondary)" stroke-width="1.2"/>
 
         <!-- Orbiting iridescent arc (Thinking & Approval moods) -->
-        <circle class="orbit-arc" cx="32" cy="32" r="27.2" stroke="var(--mood-accent)" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="36 135"/>
+        <circle class="orbit-arc" cx="32" cy="32" r="27.2" stroke="var(--mood-accent)" stroke-width="1.9" stroke-linecap="round" stroke-dasharray="38 134"/>
 
         <!-- Gentle rose-coral recovery progress ring (Error / Cooldown mood) -->
-        <circle class="recovery-ring" cx="32" cy="32" r="27.2" stroke="var(--mood-accent)" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="96 76"/>
+        <circle class="recovery-ring" cx="32" cy="32" r="27.2" stroke="var(--mood-accent)" stroke-width="1.9" stroke-linecap="round" stroke-dasharray="96 76"/>
 
-        <!-- Luminous Liquid-Glass Floating Dot / Orb Body -->
+        <!-- Luminous 3D Glass Living Orb Sphere -->
         <g class="orb-body-group">
-          <circle cx="32" cy="32" r="23.5" fill="url(#${id}-orb)"/>
-          <circle cx="32" cy="32" r="23.5" fill="var(--mood-accent)" fill-opacity="0.11"/>
-          <circle cx="32" cy="32" r="23.5" fill="url(#${id}-sheen)"/>
-          <path d="M18.5 19.5C22.2 14.5 29.4 12.2 37.2 13.4" stroke="rgba(255,255,255,0.34)" stroke-width="1.5" stroke-linecap="round"/>
-          <circle cx="32" cy="32" r="22.9" stroke="url(#${id}-rim)" stroke-width="1.25"/>
+          <circle cx="32" cy="32" r="23.6" fill="url(#${id}-orb-core)"/>
+          <circle cx="32" cy="32" r="23.6" fill="url(#${id}-orb-sky)"/>
+          <circle cx="32" cy="32" r="23.6" fill="var(--mood-accent)" fill-opacity="0.16"/>
+          <circle cx="32" cy="32" r="23.6" fill="url(#${id}-orb-spec)"/>
+          <ellipse cx="23.2" cy="20.4" rx="8.6" ry="5.0" transform="rotate(-28 23.2 20.4)" fill="rgba(255,255,255,0.48)"/>
+          <circle cx="32" cy="32" r="23.0" stroke="url(#${id}-rim)" stroke-width="1.35"/>
 
-          <!-- 1. IDLE: serene pearl capsule eyes + occasional double-blink + quiet smile -->
-          <g class="face-group face-idle">
-            <g class="blink-eyes">
-              <rect x="21.4" y="24.2" width="5.2" height="9.2" rx="2.6" fill="#F8FAFC"/>
-              <rect x="37.4" y="24.2" width="5.2" height="9.2" rx="2.6" fill="#F8FAFC"/>
-            </g>
-            <path d="M26.8 40.6C28.8 42.6 35.2 42.6 37.2 40.6" stroke="#F8FAFC" stroke-opacity="0.88" stroke-width="2.1" stroke-linecap="round"/>
-          </g>
-
-          <!-- 2. LISTENING: luminous attentive focal eyes + smooth micro-wave bars -->
+          <!-- Subtle luminous state indicators inside the orb (non-cartoon, glass-native) -->
           <g class="face-group face-listening">
-            <rect x="20.6" y="22.2" width="6.2" height="10.8" rx="3.1" fill="#F0FDFF"/>
-            <rect x="37.2" y="22.2" width="6.2" height="10.8" rx="3.1" fill="#F0FDFF"/>
-            <g>
-              <rect class="eq-mouth-bar eq-m1" x="22.2" y="40.4" width="2.3" height="4.4" rx="1.15" fill="var(--mood-accent)"/>
-              <rect class="eq-mouth-bar eq-m2" x="26.5" y="38.8" width="2.3" height="7.6" rx="1.15" fill="#F0FDFF"/>
-              <rect class="eq-mouth-bar eq-m3" x="30.8" y="37.8" width="2.3" height="9.6" rx="1.15" fill="#FFFFFF"/>
-              <rect class="eq-mouth-bar eq-m4" x="35.1" y="38.8" width="2.3" height="7.6" rx="1.15" fill="#F0FDFF"/>
-              <rect class="eq-mouth-bar eq-m5" x="39.4" y="40.4" width="2.3" height="4.4" rx="1.15" fill="var(--mood-accent)"/>
-            </g>
+            <rect class="eq-mouth-bar eq-m1" x="21.4" y="29.4" width="2.4" height="5.2" rx="1.2" fill="#E0F2FE"/>
+            <rect class="eq-mouth-bar eq-m2" x="26.0" y="26.8" width="2.4" height="10.4" rx="1.2" fill="#FFFFFF"/>
+            <rect class="eq-mouth-bar eq-m3" x="30.8" y="24.6" width="2.4" height="14.8" rx="1.2" fill="#FFFFFF"/>
+            <rect class="eq-mouth-bar eq-m4" x="35.6" y="26.8" width="2.4" height="10.4" rx="1.2" fill="#FFFFFF"/>
+            <rect class="eq-mouth-bar eq-m5" x="40.2" y="29.4" width="2.4" height="5.2" rx="1.2" fill="#E0F2FE"/>
           </g>
 
-          <!-- 3. THINKING: subtle thoughtful glance + rhythmic 3-dot harmonic pulse -->
           <g class="face-group face-thinking">
-            <g class="glance-eyes">
-              <rect x="21.4" y="24.2" width="5.4" height="8.6" rx="2.7" fill="#F5F3FF"/>
-              <rect x="37.2" y="24.2" width="5.4" height="8.6" rx="2.7" fill="#F5F3FF"/>
-            </g>
-            <circle class="think-dot-1" cx="25.8" cy="41.4" r="1.9" fill="var(--mood-accent)"/>
-            <circle class="think-dot-2" cx="32" cy="41.4" r="1.9" fill="#FFFFFF"/>
-            <circle class="think-dot-3" cx="38.2" cy="41.4" r="1.9" fill="var(--mood-secondary)"/>
+            <circle class="think-dot-1" cx="25.2" cy="32" r="2.1" fill="#FFFFFF"/>
+            <circle class="think-dot-2" cx="32" cy="32" r="2.1" fill="#EDE9FE"/>
+            <circle class="think-dot-3" cx="38.8" cy="32" r="2.1" fill="#BAE6FD"/>
           </g>
 
-          <!-- 4. WORKING: focused kinetic gaze (fades seamlessly as cursor silhouette emerges) -->
-          <g class="face-group face-working">
-            <path d="M20.2 21.6L27.4 23.4" stroke="var(--mood-accent)" stroke-width="2.1" stroke-linecap="round"/>
-            <path d="M43.8 21.6L36.6 23.4" stroke="var(--mood-accent)" stroke-width="2.1" stroke-linecap="round"/>
-            <rect x="21.4" y="25.4" width="5.4" height="8.2" rx="2.7" fill="#F0F9FF"/>
-            <rect x="37.2" y="25.4" width="5.4" height="8.2" rx="2.7" fill="#F0F9FF"/>
-            <path d="M27.6 41.2L36.4 41.2" stroke="var(--mood-accent)" stroke-width="2.2" stroke-linecap="round"/>
-          </g>
-
-          <!-- 5. HAPPY: warm emerald-mint shimmer arcs + buoyant delighted smile -->
           <g class="face-group face-happy">
-            <path d="M19.8 29.6C21.3 24.8 26.3 24.8 27.8 29.6" stroke="#ECFDF5" stroke-width="2.7" stroke-linecap="round"/>
-            <path d="M36.2 29.6C37.7 24.8 42.7 24.8 44.2 29.6" stroke="#ECFDF5" stroke-width="2.7" stroke-linecap="round"/>
-            <path d="M24.6 38.8C27.2 44.0 36.8 44.0 39.4 38.8" stroke="var(--mood-accent)" stroke-width="2.6" stroke-linecap="round"/>
-            <circle cx="44.8" cy="20.4" r="1.4" fill="var(--mood-secondary)"/>
+            <path d="M23.5 32.5L29.4 38.2L41.0 26.2" stroke="#FFFFFF" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
           </g>
 
-          <!-- 6. APPROVAL: guarded attentive gaze + crisp amber shield chevron -->
           <g class="face-group face-approval">
-            <path d="M28.2 19.6L32 17.4L35.8 19.6" stroke="var(--mood-accent)" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round"/>
-            <circle cx="24" cy="29.4" r="3.4" fill="#FFFBEB"/>
-            <circle cx="40" cy="29.4" r="3.4" fill="#FFFBEB"/>
-            <path d="M28 41.2C30.5 41.8 33.5 41.8 36 41.2" stroke="var(--mood-accent)" stroke-width="2.2" stroke-linecap="round"/>
+            <path d="M32 22.6L40.4 26.2V32.4C40.4 37.2 36.8 41.2 32 42.8C27.2 41.2 23.6 37.2 23.6 32.4V26.2L32 22.6Z" stroke="#FEF3C7" stroke-width="2.2" stroke-linejoin="round"/>
           </g>
 
-          <!-- 7. PAUSED: respectful resting half-closed crescent gaze -->
           <g class="face-group face-paused">
-            <path d="M20.2 29.2C22 31.2 25.8 31.2 27.6 29.2" stroke="#CBD5E1" stroke-width="2.4" stroke-linecap="round"/>
-            <path d="M36.4 29.2C38.2 31.2 42 31.2 43.8 29.2" stroke="#CBD5E1" stroke-width="2.4" stroke-linecap="round"/>
-            <path d="M29.2 40.6C30.8 41.4 33.2 41.4 34.8 40.6" stroke="rgba(203,213,225,0.68)" stroke-width="2.0" stroke-linecap="round"/>
+            <rect x="25.6" y="25.4" width="4.0" height="13.2" rx="2.0" fill="rgba(255,255,255,0.82)"/>
+            <rect x="34.4" y="25.4" width="4.0" height="13.2" rx="2.0" fill="rgba(255,255,255,0.82)"/>
           </g>
 
-          <!-- 8. ERROR: soft empathetic gaze + gentle recovery dot -->
           <g class="face-group face-error">
-            <path d="M20.2 23.4L26.8 21.4" stroke="var(--mood-secondary)" stroke-width="2.0" stroke-linecap="round"/>
-            <path d="M43.8 23.4L37.2 21.4" stroke="var(--mood-secondary)" stroke-width="2.0" stroke-linecap="round"/>
-            <circle cx="24" cy="29.4" r="3.1" fill="#FFF1F2"/>
-            <circle cx="40" cy="29.4" r="3.1" fill="#FFF1F2"/>
-            <circle cx="32" cy="41.2" r="2.8" stroke="var(--mood-accent)" stroke-width="2.1"/>
+            <line x1="32" y1="24.2" x2="32" y2="34.0" stroke="#FFF1F2" stroke-width="2.8" stroke-linecap="round"/>
+            <circle cx="32" cy="39.4" r="1.8" fill="#FFF1F2"/>
           </g>
         </g>
 
@@ -3904,6 +3959,8 @@
     voiceBtn: $('voiceBtn'),
     voiceLabel: $('voiceLabel'),
     stopBtn: $('stopBtn'),
+    sendBtn: $('sendBtn'),
+    moreMenuBtn: $('moreMenuBtn'),
     snipBtn: $('snipBtn'),
     chatBtn: $('chatBtn'),
     settingsBtn: $('settingsBtn'),
@@ -4193,10 +4250,6 @@
               text: item.text,
               final: true
             }));
-          const lastAssistant = [...app.messages].reverse().find((m) => m.role === 'assistant');
-          if (lastAssistant) {
-            app.snippet = lastAssistant.text.trim().replace(/\s+/g, ' ');
-          }
         }
 
         applyTheme(app.settings.theme || 'dark');
@@ -4456,17 +4509,17 @@
       w = 56;
       h = 56;
     } else if (app.view === 'onboarding') {
-      w = 600;
-      h = 500;
-    } else if (app.view === 'settings') {
-      w = 640;
+      w = 620;
       h = 520;
+    } else if (app.view === 'settings') {
+      w = 720;
+      h = 540;
     } else if (app.view === 'chat') {
-      w = 640;
-      h = 400 + snipExtra;
+      w = 720;
+      h = 500 + snipExtra;
     } else if (app.view === 'palette') {
       w = 600;
-      h = 346 + snipExtra;
+      h = 360 + snipExtra;
     } else {
       h = (isSubtitleNeeded() ? 90 : 58) + snipExtra;
     }
@@ -4506,6 +4559,10 @@
     const isPanel = nextView === 'palette' || nextView === 'chat' || nextView === 'settings' || isOnboarding;
 
     document.documentElement.setAttribute('data-view', nextView);
+    if (nextView !== 'compact') {
+      document.documentElement.removeAttribute('data-bar-tools');
+      if (els.moreMenuBtn) els.moreMenuBtn.classList.remove('active');
+    }
     if (els.shell) {
       els.shell.classList.toggle('mode-dot', isDot);
       els.shell.classList.toggle('mode-panel', isPanel);
@@ -5745,6 +5802,33 @@
       });
     }
 
+    if (els.sendBtn) {
+      els.sendBtn.addEventListener('click', () => {
+        const text = (els.commandInput && els.commandInput.value || '').trim();
+        if (!text) {
+          if (els.commandInput) els.commandInput.focus();
+          return;
+        }
+        els.commandInput.value = '';
+        updateSlashBadge();
+        els.sendBtn.classList.remove('ready');
+        submitPrompt(text);
+      });
+    }
+
+    if (els.moreMenuBtn) {
+      els.moreMenuBtn.addEventListener('click', () => {
+        const isOpen = document.documentElement.getAttribute('data-bar-tools') === 'open';
+        if (isOpen) {
+          document.documentElement.removeAttribute('data-bar-tools');
+          els.moreMenuBtn.classList.remove('active');
+        } else {
+          document.documentElement.setAttribute('data-bar-tools', 'open');
+          els.moreMenuBtn.classList.add('active');
+        }
+      });
+    }
+
     // True 120 FPS native Win32 GetCursorPos window dragging + double-click to maximize/restore!
     document.addEventListener('mousedown', (e) => {
       if (e.button !== 0) return;
@@ -5782,6 +5866,9 @@
     els.commandInput.addEventListener('input', () => {
       updateSlashBadge();
       const val = els.commandInput.value;
+      if (els.sendBtn) {
+        els.sendBtn.classList.toggle('ready', val.trim().length > 0);
+      }
       if (val.startsWith('/') && (app.view === 'compact' || app.view === 'palette')) {
         if (app.view !== 'palette') {
           app.paletteIndex = 0;
@@ -5839,12 +5926,14 @@
         if (!text) return;
         els.commandInput.value = '';
         updateSlashBadge();
+        if (els.sendBtn) els.sendBtn.classList.remove('ready');
         submitPrompt(text);
       } else if (e.key === 'Escape') {
         if (els.commandInput.value) {
           e.preventDefault();
           els.commandInput.value = '';
           updateSlashBadge();
+          if (els.sendBtn) els.sendBtn.classList.remove('ready');
         }
       }
     });

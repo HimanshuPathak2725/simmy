@@ -23,8 +23,8 @@ from simmy.win_host import DEFAULT_SETTINGS, SimmyHost
 from simmy.win_webview2 import CLSID_D2D1GaussianBlur, Win11BackdropCompositor
 
 
-def test_version_is_0_3_1():
-    assert __version__ == "0.3.1"
+def test_version_is_0_3_2():
+    assert __version__ == "0.3.2"
 
 
 def test_file_manager_aliases_resolve_and_prefer_focus_existing():
@@ -166,12 +166,30 @@ def test_confirm_request_restores_foreground_focus_on_approval(tmp_path: Path):
 def test_simmy_glass_html_has_no_opacity_zero_entry_animation_stalls():
     html = UI_HTML_PATH.read_text(encoding="utf-8")
     assert re.search(r"from\s*\{\s*opacity\s*:\s*0(?:\.0+)?\s*[;}]", html) is None
+    assert 'id="sendBtn"' in html
+    assert 'id="moreMenuBtn"' in html
+    assert "orb-core" in html and "orb-sky" in html and "orb-spec" in html
+    assert "innerHTML" not in html
+    assert "localStorage" not in html
+
+
+def test_default_window_pos_centers_pill_and_parks_orb_bottom_right(tmp_path: Path):
+    host = SimmyHost(settings=dict(DEFAULT_SETTINGS), settings_file=tmp_path / "settings.json", initial_panel="compact")
+    host._display = (0, 0, 1920, 1080, 1.25)
+    px, py = host._default_window_pos(750, 72, dpi_scale=1.25)
+    assert px == (1920 - 750) // 2
+    assert 100 <= py <= 220
+
+    host.panel = "dot"
+    ox, oy = host._default_window_pos(70, 70, dpi_scale=1.25)
+    assert ox > 1700 and oy > 850
 
 
 def test_win11_backdrop_compositor_exposes_gaussian_blur_fields_and_cleans_up():
     assert CLSID_D2D1GaussianBlur.Data1 == 0x1FEB6D69
     comp = Win11BackdropCompositor(hwnd=0, width=600, height=60)
     assert comp.gaussian_blur_active is False
+    comp.resize(56, 56, corner_radius=28.0, show_backdrop=False)
     comp.close()
     assert comp.gaussian_blur_active is False
     assert comp._blur_keepalive == []
