@@ -1,12 +1,12 @@
 {
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Open-source, strictly ₹0, real-time Windows 11 desktop AI assistant powered by Google Gemini Live.",
   "homepage": "https://himanshupathak2725.github.io/simmy/",
   "license": "MIT",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/HimanshuPathak2725/simmy/releases/download/v0.3.2/Simmy-0.3.2-x64-portable.zip",
-      "hash": "a0391aa458db1667bea104e4b8581cda9c403953141a3ccbbe4a12a54de45080"
+      "url": "https://github.com/HimanshuPathak2725/simmy/releases/download/v0.3.3/Simmy-0.3.3-x64-portable.zip",
+      "hash": "dfc1abd83b74ea37a933106851fd287ac9ed780f0b271980e1200c56c58bee34"
     }
   },
   "bin": "bin\\simmy.cmd",
