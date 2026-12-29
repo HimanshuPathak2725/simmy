@@ -24,18 +24,27 @@
 
 ## Install
 
-Run in PowerShell on Windows 10 or 11 (64-bit) — installs in seconds with no admin prompt and no Python setup:
+**Recommended (no browser SmartScreen prompt, no admin needed):**
+
+Open **PowerShell** (press `Win`, type `PowerShell`) on Windows 10 or 11 (64-bit) and paste:
 
 ```powershell
 irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex
 ```
 
+Using **Command Prompt (`cmd`)** or **`Win + R`** instead? Paste:
+
+```cmd
+powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex"
+```
+
 Other ways to install:
 
 - **Direct download:** [Simmy-x64.msi](https://github.com/HimanshuPathak2725/simmy/releases/latest/download/Simmy-x64.msi) · [Portable ZIP](https://github.com/HimanshuPathak2725/simmy/releases/latest/download/Simmy-x64-portable.zip) · [Checksums](https://github.com/HimanshuPathak2725/simmy/releases/latest/download/SHA256SUMS.txt)
-- **Portable one-liner:** `$env:SIMMY_INSTALL_METHOD="zip"; irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex`
+  *(Because Simmy is a free unsigned open-source installer, Microsoft Edge or Windows SmartScreen may warn on the `.msi` — choose **Keep → Show more → Keep anyway** and **More info → Run anyway**, or use the PowerShell command above.)*
+- **Portable one-liner (PowerShell):** `$env:SIMMY_INSTALL_METHOD="zip"; irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex`
 - **Scoop:** `scoop install https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/bucket/simmy.json`
-- **Uninstall:** `irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/uninstall.ps1 | iex` *(or Windows Installed Apps)*
+- **Uninstall (PowerShell):** `irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/uninstall.ps1 | iex` *(or Windows Installed Apps)*
 
 ### First-Time Setup
 
@@ -61,22 +70,25 @@ Want the technical deep dive? See **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 ## Develop & Contribute
 
-The test suite runs offline on **Linux, macOS, and Windows** with no API key required:
-
-```bash
-git clone https://github.com/HimanshuPathak2725/simmy.git
-cd simmy
-python -m venv .venv
-# Windows: .venv\Scripts\activate  |  macOS / Linux: source .venv/bin/activate
-pip install -e ".[dev,server,mcp]"
-pytest
-```
-
-To run Simmy from source on Windows:
+To run Simmy from source on **Windows** (works even under default PowerShell security policy):
 
 ```powershell
+git clone https://github.com/HimanshuPathak2725/simmy.git
+cd simmy
 powershell -ExecutionPolicy Bypass -File .\scripts\setup-simmy-windows.ps1 -Dev
 powershell -ExecutionPolicy Bypass -File .\scripts\launch-simmy.ps1
+```
+
+To run the offline test suite (Windows, macOS, or Linux — no API key needed):
+
+```bash
+# Windows
+.\.venv\Scripts\python.exe -m pytest
+
+# macOS / Linux
+python3 -m venv .venv
+.venv/bin/python -m pip install -e ".[dev,server,mcp]"
+.venv/bin/python -m pytest
 ```
 
 See **[CONTRIBUTING.md](CONTRIBUTING.md)** for development guidelines, local build scripts, and starter issues, plus **[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)** and **[SECURITY.md](SECURITY.md)**.

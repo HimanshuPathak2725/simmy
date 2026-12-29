@@ -2042,11 +2042,12 @@
             <div class="install-bar-top">
               <div class="tabs" role="tablist" aria-label="Install method">
                 <button class="tab active" id="inst-tab-ps" type="button" data-tab="ps" role="tab" aria-selected="true" aria-controls="installCmdPanel">PowerShell</button>
+                <button class="tab" id="inst-tab-cmd" type="button" data-tab="cmd" role="tab" aria-selected="false" aria-controls="installCmdPanel">Command Prompt</button>
                 <button class="tab" id="inst-tab-portable" type="button" data-tab="portable" role="tab" aria-selected="false" aria-controls="installCmdPanel">Portable</button>
                 <button class="tab" id="inst-tab-scoop" type="button" data-tab="scoop" role="tab" aria-selected="false" aria-controls="installCmdPanel">Scoop</button>
                 <button class="tab" id="inst-tab-source" type="button" data-tab="source" role="tab" aria-selected="false" aria-controls="installCmdPanel">Source</button>
               </div>
-              <span class="install-hint" id="installHint">Installs in seconds &middot; no admin needed</span>
+              <span class="install-hint" id="installHint">Recommended &middot; avoids Edge SmartScreen warning</span>
             </div>
             <div class="install-cmd-row" id="installCmdPanel" role="tabpanel" aria-labelledby="inst-tab-ps">
               <code class="install-code"><span class="prompt" aria-hidden="true">&gt;</span><span id="installCmd">irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex</span></code>
@@ -2525,7 +2526,7 @@
           <div class="dl-row">
             <div>
               <div class="dl-title">Windows Installer (.msi) &mdash; <span id="rowMsiSize">12.8 MB</span></div>
-              <div class="dl-sub">Recommended. Installs cleanly for your user account with a Start Menu shortcut and normal uninstall from Windows Settings.</div>
+              <div class="dl-sub">Per-user install with Start Menu shortcut and clean uninstall from Windows Settings. If Edge shows a SmartScreen prompt on this unsigned open-source installer, choose <strong>Keep &rarr; Show more &rarr; Keep anyway</strong> (or use the PowerShell command above to install directly).</div>
               <div class="dl-sha" id="msiShaLine">SHA-256 published in SHA256SUMS.txt</div>
             </div>
             <a id="tableMsiLink" class="dl-btn dl-btn-primary" href="https://github.com/HimanshuPathak2725/simmy/releases/latest/download/Simmy-x64.msi">Download MSI</a>
@@ -2568,6 +2569,13 @@
         </div>
 
         <div class="faq-wrap">
+          <details class="faq">
+            <summary>Microsoft Edge or Windows SmartScreen showed a warning &mdash; why?</summary>
+            <div class="faq-answer">
+              Because Simmy is a free, community-built open-source project without a paid commercial code-signing certificate yet, Microsoft Edge and Windows SmartScreen warn on newly released <code>.msi</code> files by default. You can either click <strong>Keep &rarr; Show more &rarr; Keep anyway</strong> (and <strong>More info &rarr; Run anyway</strong> in Windows), or install using the <strong>PowerShell</strong> or <strong>Command Prompt</strong> command above &mdash; which verifies the SHA-256 checksum automatically with no browser warning.
+            </div>
+          </details>
+
           <details class="faq">
             <summary>Is Simmy really free?</summary>
             <div class="faq-answer">
@@ -2820,18 +2828,22 @@
       const COMMANDS = {
         ps: {
           cmd: "irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex",
-          hint: "Installs in seconds \u00b7 no admin needed"
+          hint: "Recommended \u00b7 avoids Edge SmartScreen warning"
+        },
+        cmd: {
+          cmd: 'powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex"',
+          hint: "Works in Command Prompt (cmd), PowerShell, or Win+R"
         },
         portable: {
           cmd: '$env:SIMMY_INSTALL_METHOD="zip"; irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex',
-          hint: "15.0 MB Portable ZIP"
+          hint: "15.0 MB Portable ZIP \u00b7 run in PowerShell"
         },
         scoop: {
           cmd: "scoop install https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/bucket/simmy.json",
           hint: "Install with Scoop"
         },
         source: {
-          cmd: "git clone https://github.com/HimanshuPathak2725/simmy.git; cd simmy; .\\scripts\\setup-simmy-windows.ps1",
+          cmd: "git clone https://github.com/HimanshuPathak2725/simmy.git; cd simmy; powershell -ExecutionPolicy Bypass -File .\\scripts\\setup-simmy-windows.ps1; powershell -ExecutionPolicy Bypass -File .\\scripts\\launch-simmy.ps1",
           hint: "Run from source \u00b7 PowerShell"
         }
       };
