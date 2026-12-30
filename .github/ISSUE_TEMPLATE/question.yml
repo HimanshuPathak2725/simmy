@@ -1,0 +1,25 @@
+name: Question / Setup Help
+description: Ask a question about using Simmy, local dev setup, or contributing
+title: "[Question]: "
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Stuck on setup or want to clarify an issue before starting? Ask away! Check [CONTRIBUTING.md](https://github.com/HimanshuPathak2725/simmy/blob/main/CONTRIBUTING.md) and [docs/ARCHITECTURE.md](https://github.com/HimanshuPathak2725/simmy/blob/main/docs/ARCHITECTURE.md) first in case your answer is already there.
+
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+      description: Share what you're trying to do and where you got stuck.
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: OS & steps already tried (optional)
+      placeholder: "e.g. Windows 11 / Ubuntu 24.04 — ran setup script and got ..."
+    validations:
+      required: false

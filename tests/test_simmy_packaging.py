@@ -185,3 +185,36 @@ def test_download_website_has_direct_links_and_one_command_installer():
     assert 'name="twitter:card" content="summary_large_image"' in html
     assert (ROOT / "site" / "og-card.png").is_file()
     assert "openskydive" not in html.lower()
+
+
+def test_msix_store_manifest_assets_and_sdk_pin():
+    import xml.etree.ElementTree as ET
+
+    manifest_path = ROOT / "packaging" / "windows" / "AppxManifest.xml"
+    xml_text = manifest_path.read_text(encoding="utf-8")
+    root = ET.fromstring(xml_text)
+    assert root.tag.endswith("Package")
+    assert 'Executable="brain\\python\\pythonw.exe"' in xml_text
+    assert 'uap10:Parameters="-I -B -m simmy.win_host"' in xml_text
+    assert 'Name="runFullTrust"' in xml_text
+    assert 'Name="internetClient"' in xml_text
+    assert 'Name="microphone"' in xml_text
+    assert "openskydive" not in xml_text.lower()
+
+    sdk = json.loads((ROOT / "packaging" / "windows" / "sdk-buildtools.json").read_text(encoding="utf-8"))
+    assert sdk["package"] == "Microsoft.Windows.SDK.BuildTools"
+    assert len(sdk["nupkg_sha256"]) == 64
+    assert sdk["signer"] == "Microsoft Corporation"
+
+    assets_dir = ROOT / "packaging" / "windows" / "msix-assets"
+    for required in (
+        "StoreLogo.png",
+        "Square44x44Logo.png",
+        "Square150x150Logo.png",
+        "Wide310x150Logo.png",
+        "SplashScreen.png",
+        "StoreAppIcon-300x300.png",
+    ):
+        assert (assets_dir / required).is_file(), f"Missing MSIX asset: {required}"
+
+    assert (ROOT / "site" / "privacy.html").is_file()

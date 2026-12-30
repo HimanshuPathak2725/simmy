@@ -1,49 +1,55 @@
 name: Feature Request
-description: Suggest an enhancement or new capability for Simmy
+description: Propose a new feature, slash command, or improvement for Simmy
 title: "[Feature]: "
 labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for helping shape Simmy! Simmy is intentionally designed to stay fast, safe, and free on everyday Windows 11 laptops.
+        We love thoughtful ideas! Before opening a feature request, feel free to check [CONTRIBUTING.md](https://github.com/HimanshuPathak2725/simmy/blob/main/CONTRIBUTING.md). If you'd like to implement this once approved, comment `/claim` to self-assign.
 
   - type: textarea
-    id: use_case
+    id: problem
     attributes:
-      label: Use Case / Problem
-      description: What workflow or pain point would this feature solve?
-      placeholder: "Describe the desktop task or friction you want Simmy to improve..."
+      label: What problem does this solve?
+      description: Describe the workflow or frustration you're running into today.
+      placeholder: I'd like Simmy to help with ...
     validations:
       required: true
 
   - type: textarea
-    id: proposed_solution
+    id: proposal
     attributes:
-      label: Proposed Solution
-      description: How should this work from the user's perspective (UI, voice, hotkey, slash command, or CLI)?
-      placeholder: "Describe the expected UX, command, or behavior..."
+      label: Proposed solution
+      description: How should this work from a user's perspective?
+      placeholder: Add a new `/` command or UI option that ...
     validations:
       required: true
 
-  - type: textarea
-    id: alternatives
+  - type: dropdown
+    id: area
     attributes:
-      label: Alternatives Considered
-      description: Optional workarounds or alternative designs you considered.
-      placeholder: "Any existing slash commands, skills, or Windows shortcuts you tried..."
+      label: Which area does this touch?
+      options:
+        - Floating Glass UI / Orb / Website
+        - Voice & Gemini Live
+        - Windows automation & slash commands
+        - Documents, files & clipboard
+        - Installer & packaging
+        - Tests & developer experience
+        - Not sure
     validations:
       required: false
 
   - type: checkboxes
-    id: constraints_compatibility
+    id: principles
     attributes:
-      label: Compatibility with Simmy's Core Constraints
-      description: Please confirm how this proposal fits Simmy's architecture rules.
+      label: Simmy design fit
+      description: Simmy is designed to stay free, lightweight, and safe for everyday laptops.
       options:
-        - label: Works strictly on the ₹0 Google Gemini Free Tier (no paid APIs, hosted backends, or telemetry).
+        - label: Works on Google Gemini's free tier (no paid APIs or subscriptions required).
           required: true
-        - label: Requires zero local AI runtimes or weights (no Ollama, PyTorch, ONNX, Whisper, or NumPy).
+        - label: Keeps Simmy lightweight (no large local AI model downloads).
           required: true
-        - label: Compatible with Simmy's Smart App Control signed runtime (PSF-signed Python + Microsoft-signed WebView2Loader.dll; zero unsigned binaries or UAC elevation).
+        - label: Respects user privacy and safety (no password reading, no hidden telemetry).
           required: true

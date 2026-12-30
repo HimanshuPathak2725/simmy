@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Privacy Policy — Simmy</title>
+  <meta name="description" content="Privacy Policy for Simmy, the open-source Windows 11 voice and desktop AI assistant.">
+  <link rel="canonical" href="https://getsimmy.pages.dev/privacy.html">
+  <link rel="icon" href="simmy.ico" sizes="any">
+  <link rel="icon" type="image/png" href="simmy-icon-256.png">
+  <style>
+    :root {
+      --font-sans: 'Segoe UI Variable Display', 'Segoe UI Variable Text', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      --font-mono: 'Cascadia Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --bg: #090b12;
+      --surface: #111421;
+      --hairline: rgba(255, 255, 255, 0.09);
+      --fg: #f5f7ff;
+      --muted: #a6aec4;
+      --subtle: #8891aa;
+      --accent: #b9a4ff;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #fafbfe;
+        --surface: #ffffff;
+        --hairline: rgba(17, 20, 32, 0.09);
+        --fg: #10131c;
+        --muted: #4b5266;
+        --subtle: #5c6478;
+        --accent: #6d28d9;
+      }
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: var(--font-sans);
+      background: var(--bg);
+      color: var(--fg);
+      font-size: 16px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+      padding: 48px 20px 80px;
+    }
+    main {
+      max-width: 740px;
+      margin: 0 auto;
+    }
+    .back {
+      display: inline-block;
+      margin-bottom: 28px;
+      color: var(--accent);
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 560;
+    }
+    .back:hover { text-decoration: underline; }
+    h1 {
+      font-size: clamp(28px, 4.5vw, 40px);
+      font-weight: 600;
+      letter-spacing: -0.03em;
+      margin-bottom: 8px;
+    }
+    .updated {
+      color: var(--subtle);
+      font-size: 14px;
+      margin-bottom: 36px;
+    }
+    section {
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: 18px;
+      padding: 24px 26px;
+      margin-bottom: 18px;
+    }
+    h2 {
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      margin-bottom: 10px;
+    }
+    p, li {
+      color: var(--muted);
+      font-size: 15px;
+    }
+    p + p, ul { margin-top: 10px; }
+    ul { padding-left: 20px; }
+    li + li { margin-top: 6px; }
+    a { color: var(--accent); }
+    code {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      color: var(--fg);
+    }
+    footer {
+      margin-top: 36px;
+      font-size: 13.5px;
+      color: var(--subtle);
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <a class="back" href="/">&larr; Back to Simmy</a>
+    <h1>Privacy Policy</h1>
+    <p class="updated">Effective date: December 30, 2026 &middot; Applies to Simmy for Windows</p>
+
+    <section>
+      <h2>Summary</h2>
+      <p>Simmy is an open-source Windows desktop assistant developed by Himanshu Pathak. Simmy does <strong>not</strong> run a developer backend, does <strong>not</strong> collect analytics or telemetry, and does <strong>not</strong> sell or share your data with the developer or third-party advertisers.</p>
+    </section>
+
+    <section>
+      <h2>What data Simmy processes and where it goes</h2>
+      <p>When you actively use Simmy, the app connects directly from your PC to Google&rsquo;s official Gemini API (<code>generativelanguage.googleapis.com</code>) using your own Google AI Studio API key:</p>
+      <ul>
+        <li><strong>Text prompts &amp; conversation context:</strong> Messages you type or speak to Simmy.</li>
+        <li><strong>Voice audio (only when Voice is active):</strong> Microphone input streamed while you are in an active voice conversation.</li>
+        <li><strong>Screen context (only when active):</strong> Screenshots and visible window element labels needed to understand and assist with your screen. Simmy excludes its own floating overlay from captures and automatically skips password fields.</li>
+      </ul>
+      <p>All requests are sent over encrypted HTTPS/WSS directly to Google. Your use of the Google Gemini API is governed by <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener">Google&rsquo;s Gemini API Terms of Service</a> and <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Google&rsquo;s Privacy Policy</a>. Because Google&rsquo;s free API tier may use inputs to improve Google&rsquo;s products, avoid using Simmy on banking, medical, or other confidential windows.</p>
+    </section>
+
+    <section>
+      <h2>What stays strictly on your PC</h2>
+      <ul>
+        <li><strong>Your Gemini API key:</strong> Stored encrypted in Windows Credential Manager (never saved in plain-text config files or logs).</li>
+        <li><strong>Settings, chat history, saved skills, and notes:</strong> Stored locally under your Windows user profile (<code>%APPDATA%\Simmy</code> and <code>%LOCALAPPDATA%\Simmy</code>).</li>
+        <li><strong>Zero developer telemetry:</strong> Simmy does not send crash reports, usage metrics, or device identifiers to the developer.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Your controls &amp; deleting your data</h2>
+      <ul>
+        <li>Press <strong>F12</strong> or <strong>Esc twice</strong> at any time to stop voice, vision, and actions immediately.</li>
+        <li>Simmy asks for explicit confirmation before sensitive actions and sends deleted files to your Windows Recycle Bin rather than permanently erasing them.</li>
+        <li>You can delete all local data and your saved API key at any time by uninstalling Simmy (or removing <code>%APPDATA%\Simmy</code>, <code>%LOCALAPPDATA%\Simmy</code>, and the <code>Simmy:GEMINI_API_KEY</code> entry in Windows Credential Manager).</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Contact &amp; Open Source</h2>
+      <p>Simmy&rsquo;s full source code is publicly auditable at <a href="https://github.com/HimanshuPathak2725/simmy" target="_blank" rel="noopener">github.com/HimanshuPathak2725/simmy</a>. For privacy or security questions, open a private report via <a href="https://github.com/HimanshuPathak2725/simmy/security/advisories/new" target="_blank" rel="noopener">GitHub Security Advisories</a>.</p>
+    </section>
+
+    <footer>MIT License &middot; Himanshu Pathak</footer>
+  </main>
+</body>
+</html>

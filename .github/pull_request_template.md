@@ -1,29 +1,29 @@
 ## Summary
 
-<!-- Describe what this PR changes and why. -->
+<!-- Briefly explain what this PR changes and why. -->
 
 ## Related Issue
 
-<!-- Link the issue it addresses, e.g. Closes #123 -->
+<!-- Replace <issue-number> with the real issue number (e.g. Closes #7) so it closes automatically on merge. -->
+Closes #<issue-number>
 
 ## Testing Performed
 
-- [ ] **Linux / WSL2:** `make ci` passes (`ruff`, protocol schema, `pytest`, `gitleaks`, `pip-audit`, workflows, leak scan)
-- [ ] **Windows:** offline verification passes:
-  - `pytest`
-  - `python -m bench.win_eval --mode offline`
-  - `python -I -B scripts/ci/windows_smoke.py` (or `--allow-non-windows` on Linux/macOS)
-- [ ] New or updated tests run 100% offline (fake provider, synthetic frames, no network, no real desktop input)
+Check what you ran (see [CONTRIBUTING.md](CONTRIBUTING.md) for setup):
 
-## UI Screenshots (if applicable)
+- [ ] Offline test suite passes (`pytest` — works on Windows, macOS, and Linux with no API key)
+- [ ] Code formatting & lint checks pass (`make ci` on Linux/macOS/WSL2, or `ruff` / `scripts/ci/gate.py` on Windows)
+- [ ] Any new tests stay 100% offline (no live network calls, no API keys, no real desktop clicks)
+- [ ] Docs-only or website-only change (verified visually / links checked)
 
-<!-- Attach before/after screenshots or short clips for WebView2 / Glass UI / overlay changes. -->
+## Screenshots or Screen Recording (if UI / website changed)
 
-## Safety & Policy Checklist
+<!-- Attach before/after screenshots or a short clip if this changes the app UI or website. -->
 
-- [ ] **Strictly Gemini Free Tier (₹0):** default runtime stays on `generativelanguage.googleapis.com`; no paid APIs, third-party proxies, or remote telemetry.
-- [ ] **Zero unsigned binaries & zero local AI bloat:** no unsigned `.exe`/`.dll`/`.pyd` in Windows payloads and no local AI weights/runtimes (`onnxruntime`, `faster-whisper`, `torch`, `numpy`, Pillow).
-- [ ] **Exact pins:** no new dependencies, or every new dependency is pinned to an exact version (`name==version`) with rationale in this PR.
-- [ ] **Safety invariants hold:** dry-run by default in CLI, `Esc ×2` emergency stop works, `IsPassword` fields are never read, destructive actions still confirm, and loopback servers bind only to `127.0.0.1`.
-- [ ] **Zero secrets:** no API keys, personal emails, or local machine paths in code, tests, fixtures, or screenshots.
-- [ ] **Docs updated** for any user-visible or contributor-visible behavior change.
+## Quick Checklist
+
+- [ ] Stays on Google Gemini's free tier (no paid APIs, local AI model bloat, or hidden telemetry)
+- [ ] Keeps safety controls intact (`F12` / `Esc` twice instant stop, password fields skipped, Recycle Bin only)
+- [ ] No API keys, personal emails, or local machine paths committed
+- [ ] Any new dependencies in `pyproject.toml` are pinned to exact versions (`name==version`)
+- [ ] Updated docs if user-facing or contributor-facing behavior changed

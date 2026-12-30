@@ -1,85 +1,71 @@
 name: Bug Report
-description: Report a crash, UI glitch, or unexpected behavior in Simmy
+description: Report a crash, unexpected behavior, or broken command in Simmy
 title: "[Bug]: "
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting a bug! Please fill in the details below so we can reproduce and fix it quickly.
-        **Important:** Never paste your `GEMINI_API_KEY` or other secrets into an issue.
+        Thanks for reporting a bug! Want to fix this yourself? Once opened, comment `/claim` on its own line to self-assign it (see [CONTRIBUTING.md](https://github.com/HimanshuPathak2725/simmy/blob/main/CONTRIBUTING.md)).
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Briefly describe the bug and what you expected to happen instead.
+      placeholder: When I press Ctrl+Shift+Space and start Voice, ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Clear steps so we can reproduce the issue locally.
+      placeholder: |
+        1. Open Simmy
+        2. Click ...
+        3. See error ...
+    validations:
+      required: true
 
   - type: input
     id: simmy_version
     attributes:
-      label: Simmy Version
-      description: Output of `simmy --version` or the installer version you used.
-      placeholder: "e.g. 0.3.3 (MSI / Portable ZIP / from source)"
-    validations:
-      required: true
-
-  - type: input
-    id: windows_version
-    attributes:
-      label: Windows Version (`winver`)
-      description: Run `winver` (Win+R -> `winver`) and copy the Windows edition and OS Build.
-      placeholder: "e.g. Windows 11 24H2 (OS Build 26100.xxxx)"
+      label: Simmy version
+      description: Run `simmy --version` or check the version you installed.
+      placeholder: "e.g. 0.3.3 or main branch"
     validations:
       required: true
 
   - type: dropdown
-    id: ui_mode
+    id: environment
     attributes:
-      label: UI Mode
-      description: Which UI host mode was active when the issue occurred?
+      label: Where did this happen?
       options:
-        - WebView2 Composition (default zero-port Liquid Glass UI)
-        - Win32 Pill Fallback (minimal native fallback)
-        - Edge App Fallback (`--edge-fallback` / `--server`)
-        - CLI only (`simmy run` / `simmy doctor` / `simmy serve`)
-        - Not sure
+        - Windows 11 desktop app (MSI / Portable / Store)
+        - Windows 10 desktop app
+        - Running from source on Windows
+        - Running tests / CLI on Linux or macOS
+        - Download website (getsimmy.pages.dev)
     validations:
       required: true
 
   - type: textarea
-    id: doctor_output
+    id: logs
     attributes:
-      label: "`simmy doctor` Output"
-      description: >
-        Run `simmy doctor` in PowerShell and paste the output here.
-        WARNING: NEVER paste your `GEMINI_API_KEY`, personal emails, or sensitive screen contents.
-      placeholder: "Paste redacted `simmy doctor` output here..."
+      label: Logs or screenshots (optional)
+      description: Paste any error message or log lines (from `%LOCALAPPDATA%\Simmy\logs\` on Windows). Never include your Gemini API key!
       render: text
     validations:
       required: false
 
-  - type: textarea
-    id: steps_to_reproduce
-    attributes:
-      label: Steps to Reproduce
-      description: Exact steps to trigger the bug.
-      placeholder: |
-        1. Launch Simmy via ...
-        2. Press Ctrl + Shift + Space and type ...
-        3. Observe ...
-    validations:
-      required: true
-
-  - type: textarea
-    id: expected_vs_actual
-    attributes:
-      label: Expected vs. Actual Behavior
-      description: What you expected to happen, and what actually happened instead (include relevant logs from `%LOCALAPPDATA%\Simmy\logs\` if available).
-      placeholder: |
-        **Expected:** ...
-        **Actual:** ...
-    validations:
-      required: true
-
   - type: checkboxes
-    id: privacy_check
+    id: checklist
     attributes:
-      label: Privacy Check
+      label: Quick check
       options:
-        - label: I have verified that no API keys, passwords, or private tokens are included in this report.
+        - label: I searched existing issues to make sure this isn't a duplicate.
+          required: true
+        - label: I removed any personal API keys or sensitive info from logs/screenshots.
           required: true

@@ -1,0 +1,38 @@
+name: Docs or UI Polish
+description: Improve documentation, accessibility, website copy, or visual polish
+title: "[Polish]: "
+labels: ["documentation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Great fit for first-time contributors! Comment `/claim` on its own line once created if you'd like to work on it yourself.
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: What would you like to improve?
+      options:
+        - Documentation (README, CONTRIBUTING, Architecture, Guides)
+        - Website (getsimmy.pages.dev)
+        - App UI / Accessibility / Dark & Light theme
+        - Error messages or onboarding copy
+    validations:
+      required: true
+
+  - type: input
+    id: location
+    attributes:
+      label: Page, file, or screen
+      description: Link the page, file path, or part of the app.
+      placeholder: "e.g. README.md, site/index.html, or Settings panel"
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: Suggested improvement
+      description: What is unclear, missing, or could look/feel better?
+    validations:
+      required: true

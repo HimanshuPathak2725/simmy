@@ -117,8 +117,8 @@ jobs:
               }
             }
 
-            // Linked-issue check (non-bot PRs only)
-            const bodyText = String(pr.body || "");
+            // Linked-issue check (non-bot PRs only — strip HTML comments & placeholder text first)
+            const bodyText = String(pr.body || "").replace(/<!--[\s\S]*?-->/g, "");
             const hasIssueRef = /#\d+\b|https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/issues\/\d+/i.test(bodyText);
             if (!isBot) {
               if (!hasIssueRef && !existingLabels.has("needs-issue")) {

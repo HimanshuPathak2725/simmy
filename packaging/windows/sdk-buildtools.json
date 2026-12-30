@@ -1,0 +1,8 @@
+{
+  "package": "Microsoft.Windows.SDK.BuildTools",
+  "version": "10.0.26100.9457",
+  "url": "https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.buildtools/10.0.26100.9457/microsoft.windows.sdk.buildtools.10.0.26100.9457.nupkg",
+  "nupkg_sha256": "4c2e0d85f3490e7f7c065c35b4c47fe913b1bc9627e9711ae349b2cdc7edc791",
+  "bin_prefix": "bin/10.0.26100.0/x64/",
+  "signer": "Microsoft Corporation"
+}

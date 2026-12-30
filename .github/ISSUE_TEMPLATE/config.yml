@@ -1,5 +1,11 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Browse Unclaimed Starter Issues (WoC 2027)
+    url: https://github.com/HimanshuPathak2725/simmy/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027+no%3Aassignee
+    about: Pick an open unclaimed issue and comment /claim to self-assign (max 5 at a time).
+  - name: Contributing Guide
+    url: https://github.com/HimanshuPathak2725/simmy/blob/main/CONTRIBUTING.md
+    about: Local setup, offline tests, /claim rules, and pre-PR checks.
   - name: Security Vulnerabilities
     url: https://github.com/HimanshuPathak2725/simmy/security/advisories/new
     about: Privately report a security vulnerability via GitHub Security Advisories instead of opening a public issue.
