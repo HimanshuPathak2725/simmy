@@ -91,6 +91,8 @@ python3 -m venv .venv
 .venv/bin/python -m pytest
 ```
 
+Want to pick up an issue? Comment **`/claim`** on any open unassigned issue to self-assign (first-come, first-served, up to 5 open issues at a time), or **`/unclaim`** to release it.
+
 See **[CONTRIBUTING.md](CONTRIBUTING.md)** for development guidelines, local build scripts, and starter issues, plus **[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)** and **[SECURITY.md](SECURITY.md)**.
 
 ---

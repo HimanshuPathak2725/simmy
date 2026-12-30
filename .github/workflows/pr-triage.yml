@@ -1,0 +1,210 @@
+# Automatic PR triage: warm welcome for first-time PR contributors,
+# Kubernetes-style size/XS..XL labels, subsystem area labels, and linked-issue
+# check. Runs via workflow_run after CI starts so fork PRs work safely without
+# pull_request_target and without checking out untrusted fork code.
+name: PR Triage & Welcome
+
+on:
+  workflow_run:  # zizmor: ignore[dangerous-triggers] safe: metadata-only API calls, no checkout or artifact download
+    workflows: ["CI"]
+    types: [requested]
+
+permissions: {}
+
+concurrency:
+  group: pr-triage-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  triage-pr:
+    name: triage-pr
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Welcome first-time PR author and apply size & area labels
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3  # v9.0.0
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const run = context.payload.workflow_run;
+            const headOwner = run?.head_repository?.owner?.login;
+            const headBranch = run?.head_branch;
+            const headSha = run?.head_sha;
+
+            if (!headOwner || !headBranch || !headSha) {
+              core.info("Missing head repository metadata; skipping.");
+              return;
+            }
+
+            const { data: prs } = await github.rest.pulls.list({
+              owner,
+              repo,
+              state: "open",
+              head: `${headOwner}:${headBranch}`,
+              per_page: 5,
+            });
+
+            const pr = prs.find((p) => p.head?.sha === headSha) || prs[0];
+            if (!pr) {
+              core.info(`No open PR found for ${headOwner}:${headBranch}.`);
+              return;
+            }
+
+            const prNumber = pr.number;
+            const author = pr.user?.login || "";
+            const authorType = pr.user?.type || "";
+            const isBot = !author || authorType === "Bot" || author.endsWith("[bot]");
+            const authorAssoc = String(pr.author_association || "").toUpperCase();
+            const MAINTAINER_ASSOCS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+
+            // ----------------------------------------------------------------
+            // 1. Fetch changed files -> compute Size + Area labels
+            // ----------------------------------------------------------------
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner,
+              repo,
+              pull_number: prNumber,
+              per_page: 100,
+            });
+
+            const totalLines = files.reduce(
+              (sum, f) => sum + Number(f.additions || 0) + Number(f.deletions || 0),
+              0,
+            );
+
+            let sizeLabel = "size/XS";
+            if (totalLines >= 1000) sizeLabel = "size/XL";
+            else if (totalLines >= 400) sizeLabel = "size/L";
+            else if (totalLines >= 100) sizeLabel = "size/M";
+            else if (totalLines >= 20) sizeLabel = "size/S";
+
+            const desiredAreas = new Set();
+            for (const f of files) {
+              const p = String(f.filename || "");
+              if (p.startsWith("src/simmy/ui/") || p.startsWith("site/")) desiredAreas.add("area/ui");
+              if (/^src\/simmy\/(win_|act\/)/.test(p)) desiredAreas.add("area/windows");
+              if (/^src\/simmy\/(live\/|voice\/|providers\/gemini_live\.py)/.test(p)) desiredAreas.add("area/voice");
+              if (/^(packaging\/|bucket\/|install\.ps1$|uninstall\.ps1$|scripts\/(setup|launch)-simmy)/.test(p)) desiredAreas.add("area/packaging");
+              if (/^(tests\/|bench\/|scripts\/ci\/windows_smoke\.py$)/.test(p)) desiredAreas.add("area/tests");
+              if (/^(\.github\/|scripts\/ci\/|Makefile$)/.test(p)) desiredAreas.add("area/ci");
+              if (/^(docs\/|[^/]+\.md$)/i.test(p)) desiredAreas.add("documentation");
+            }
+
+            const existingLabels = new Set((pr.labels || []).map((l) => l.name));
+            const SIZE_LABELS = ["size/XS", "size/S", "size/M", "size/L", "size/XL"];
+            const labelsToAdd = [];
+
+            if (!existingLabels.has(sizeLabel)) {
+              labelsToAdd.push(sizeLabel);
+            }
+            for (const sl of SIZE_LABELS) {
+              if (sl !== sizeLabel && existingLabels.has(sl)) {
+                try {
+                  await github.rest.issues.removeLabel({ owner, repo, issue_number: prNumber, name: sl });
+                } catch (err) {
+                  if (err.status !== 404) core.warning(`Could not remove ${sl}: ${err.message}`);
+                }
+              }
+            }
+
+            for (const area of desiredAreas) {
+              if (!existingLabels.has(area)) {
+                labelsToAdd.push(area);
+              }
+            }
+
+            // Linked-issue check (non-bot PRs only)
+            const bodyText = String(pr.body || "");
+            const hasIssueRef = /#\d+\b|https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/issues\/\d+/i.test(bodyText);
+            if (!isBot) {
+              if (!hasIssueRef && !existingLabels.has("needs-issue")) {
+                labelsToAdd.push("needs-issue");
+              } else if (hasIssueRef && existingLabels.has("needs-issue")) {
+                try {
+                  await github.rest.issues.removeLabel({ owner, repo, issue_number: prNumber, name: "needs-issue" });
+                } catch (err) {
+                  if (err.status !== 404) core.warning(`Could not remove needs-issue: ${err.message}`);
+                }
+              }
+            }
+
+            if (labelsToAdd.length > 0) {
+              try {
+                await github.rest.issues.addLabels({
+                  owner,
+                  repo,
+                  issue_number: prNumber,
+                  labels: labelsToAdd,
+                });
+              } catch (err) {
+                core.warning(`Could not add PR labels (${labelsToAdd.join(", ")}): ${err.message}`);
+              }
+            }
+
+            // ----------------------------------------------------------------
+            // 2. Warm welcome for first-time contributors on their first PR
+            // ----------------------------------------------------------------
+            if (isBot || MAINTAINER_ASSOCS.has(authorAssoc)) {
+              return;
+            }
+
+            const marker = `<!-- simmy-pr-welcome:${author.toLowerCase()} -->`;
+            const prComments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number: prNumber,
+              per_page: 100,
+            });
+            if (prComments.some((c) => (c.body || "").includes(marker))) {
+              return;
+            }
+
+            let isFirstTime = authorAssoc === "FIRST_TIME_CONTRIBUTOR" || authorAssoc === "FIRST_TIMER";
+            try {
+              const prevWelcome = await github.rest.search.issuesAndPullRequests({
+                q: `repo:${owner}/${repo} is:pr "${marker}"`,
+                per_page: 1,
+              });
+              if (prevWelcome.data.total_count > 0) {
+                isFirstTime = false;
+              } else if (!isFirstTime) {
+                const mergedRes = await github.rest.search.issuesAndPullRequests({
+                  q: `repo:${owner}/${repo} is:pr is:merged author:${author}`,
+                  per_page: 1,
+                });
+                isFirstTime = mergedRes.data.total_count === 0;
+              }
+            } catch (err) {
+              core.warning(`First-time search skipped: ${err.message}`);
+            }
+
+            if (!isFirstTime) {
+              return;
+            }
+
+            const tips = [
+              `- **CI checks** run automatically on Linux & Windows — you can run the offline suite locally with \`pytest\` (no API key needed). See [CONTRIBUTING.md](https://github.com/${owner}/${repo}/blob/main/CONTRIBUTING.md).`,
+            ];
+            if (!hasIssueRef) {
+              tips.push("- **Link an issue:** Add `Closes #<issue-number>` to your PR description if this resolves an open issue.");
+            }
+            if (sizeLabel === "size/XL") {
+              tips.push("- **Heads up (`size/XL`):** Larger PRs take longer to review — if parts can be split into smaller focused PRs, that helps speed up reviews.");
+            }
+            tips.push("- Have questions or want early feedback? Feel free to ping us right here!");
+
+            await github.rest.issues.createComment({
+              owner,
+              repo,
+              issue_number: prNumber,
+              body: [
+                marker,
+                `Welcome to **Simmy**, @${author}! Huge thanks for opening your first pull request here.`,
+                "",
+                ...tips,
+              ].join("\n"),
+            });

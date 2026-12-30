@@ -1,0 +1,180 @@
+# Keep claimed issues moving fairly for all contributors:
+# - Removes the 'in progress' label when an issue closes.
+# - Daily check nudges claimed issues with no PR/activity after 7 days and
+#   releases them automatically after 14 days (unless labeled 'keep-claimed').
+name: Stale Claim Guard
+
+on:
+  issues:
+    types: [closed]
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: stale-claim-guard
+  cancel-in-progress: false
+
+jobs:
+  cleanup-closed:
+    name: cleanup-closed-label
+    if: github.event_name == 'issues'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Remove 'in progress' label when an issue closes
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3  # v9.0.0
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const issue = context.payload.issue;
+            const labels = (issue.labels || []).map((l) => l.name);
+            if (!labels.includes("in progress")) return;
+            try {
+              await github.rest.issues.removeLabel({
+                owner,
+                repo,
+                issue_number: issue.number,
+                name: "in progress",
+              });
+            } catch (err) {
+              if (err.status !== 404) core.warning(`Could not remove label: ${err.message}`);
+            }
+
+  release-stale-claims:
+    name: release-stale-claims
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+      pull-requests: read
+    steps:
+      - name: Nudge 7-day inactive claims and release 14-day inactive claims
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3  # v9.0.0
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const DAY_MS = 24 * 60 * 60 * 1000;
+            const NUDGE_DAYS = 7;
+            const RELEASE_DAYS = 14;
+            const PING_MARKER = "<!-- simmy-claim-ping -->";
+            const EXEMPT_LABELS = new Set(["keep-claimed", "pinned"]);
+            const now = Date.now();
+
+            const openAll = await github.paginate(github.rest.issues.listForRepo, {
+              owner,
+              repo,
+              state: "open",
+              per_page: 100,
+            });
+            const claimedIssues = openAll.filter((it) => {
+              if (it.pull_request) return false;
+              const assignees = (it.assignees || []).map((u) => u.login);
+              if (assignees.length === 0) return false;
+              if (assignees.every((a) => a.toLowerCase() === owner.toLowerCase())) return false;
+              const labels = (it.labels || []).map((l) => l.name.toLowerCase());
+              if (labels.some((l) => EXEMPT_LABELS.has(l))) return false;
+              return true;
+            });
+
+            core.info(`Checking ${claimedIssues.length} claimed open issue(s).`);
+
+            for (const issue of claimedIssues) {
+              const issueNumber = issue.number;
+              const assignees = (issue.assignees || []).map((u) => u.login);
+              const assigneeSet = new Set(assignees.map((a) => a.toLowerCase()));
+
+              const timeline = await github.paginate(github.rest.issues.listEventsForTimeline, {
+                owner,
+                repo,
+                issue_number: issueNumber,
+                per_page: 100,
+              });
+
+              // Skip if any open PR references this issue
+              const hasOpenLinkedPR = timeline.some(
+                (ev) =>
+                  ev.event === "cross-referenced" &&
+                  ev.source?.issue?.pull_request &&
+                  ev.source?.issue?.state === "open",
+              );
+              if (hasOpenLinkedPR) {
+                core.info(`#${issueNumber}: has open linked PR; keeping claim.`);
+                continue;
+              }
+
+              // Find most recent assignment event or assignee comment
+              let lastAssigneeActivity = Date.parse(issue.created_at);
+              let lastPingAt = 0;
+
+              for (const ev of timeline) {
+                if (ev.event === "assigned" && ev.created_at) {
+                  const t = Date.parse(ev.created_at);
+                  if (t > lastAssigneeActivity) lastAssigneeActivity = t;
+                }
+                if (ev.event === "commented" && ev.created_at) {
+                  const t = Date.parse(ev.created_at);
+                  const actor = String(ev.actor?.login || "").toLowerCase();
+                  const body = String(ev.body || "");
+                  if (body.includes(PING_MARKER)) {
+                    if (t > lastPingAt) lastPingAt = t;
+                  } else if (assigneeSet.has(actor)) {
+                    if (t > lastAssigneeActivity) lastAssigneeActivity = t;
+                  }
+                }
+              }
+
+              const inactiveDays = (now - lastAssigneeActivity) / DAY_MS;
+              const pingedSinceActivity = lastPingAt > lastAssigneeActivity;
+              const daysSincePing = pingedSinceActivity ? (now - lastPingAt) / DAY_MS : 0;
+              const mentions = assignees.map((a) => `@${a}`).join(", ");
+
+              if (inactiveDays >= RELEASE_DAYS && (!pingedSinceActivity || daysSincePing >= 5)) {
+                await github.rest.issues.removeAssignees({
+                  owner,
+                  repo,
+                  issue_number: issueNumber,
+                  assignees,
+                });
+                try {
+                  await github.rest.issues.removeLabel({
+                    owner,
+                    repo,
+                    issue_number: issueNumber,
+                    name: "in progress",
+                  });
+                } catch (err) {
+                  if (err.status !== 404) core.warning(`Could not remove label on #${issueNumber}: ${err.message}`);
+                }
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: issueNumber,
+                  body: [
+                    `Released this issue from ${mentions} after ${RELEASE_DAYS} days with no linked PR or update, so other contributors can pick it up.`,
+                    "",
+                    `If you're still interested later, feel free to comment \`/claim\` again!`,
+                  ].join("\n"),
+                });
+                core.info(`#${issueNumber}: released stale claim from ${mentions}.`);
+              } else if (inactiveDays >= NUDGE_DAYS && !pingedSinceActivity) {
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: issueNumber,
+                  body: [
+                    PING_MARKER,
+                    `Hey ${mentions} — just checking in! Are you still working on this issue?`,
+                    "",
+                    "- Reply with a quick status update (or open a draft PR) within **7 days** to keep it assigned to you.",
+                    "- If your plans changed, comment `/unclaim` so another contributor can pick it up.",
+                  ].join("\n"),
+                });
+                core.info(`#${issueNumber}: nudged ${mentions} (${inactiveDays.toFixed(1)}d inactive).`);
+              }
+            }

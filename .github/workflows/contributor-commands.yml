@@ -1,0 +1,318 @@
+# Contributor slash commands (/claim, /unclaim, /help) and warm first-time
+# contributor welcomes in Pull Requests.
+# Serialized globally so first-come, first-served assignment and the 5-issue
+# limit per contributor are enforced without race conditions.
+name: Contributor Commands
+
+on:
+  issue_comment:  # zizmor: ignore[dangerous-triggers] safe: API-only github-script, no checkout, no template interpolation
+    types: [created]
+
+permissions: {}
+
+concurrency:
+  group: contributor-commands
+  cancel-in-progress: false
+
+jobs:
+  handle-comment:
+    name: handle-comment
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Process contributor command and PR first-time welcome
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3  # v9.0.0
+        with:
+          script: |
+            const MAX_CLAIMS = 5;
+            const IN_PROGRESS_LABEL = "in progress";
+            const MAINTAINER_ASSOCS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+
+            const { owner, repo } = context.repo;
+            const comment = context.payload.comment;
+            const issue = context.payload.issue;
+            const sender = comment?.user?.login || "";
+            const senderType = comment?.user?.type || "";
+
+            if (!sender || senderType === "Bot" || sender.endsWith("[bot]")) {
+              core.info(`Ignoring bot comment from ${sender || "unknown"}.`);
+              return;
+            }
+
+            const issueNumber = issue.number;
+            const isPR = Boolean(issue.pull_request);
+            const authorAssoc = String(comment.author_association || "").toUpperCase();
+
+            async function react(content) {
+              try {
+                await github.rest.reactions.createForIssueComment({
+                  owner,
+                  repo,
+                  comment_id: comment.id,
+                  content,
+                });
+              } catch (err) {
+                core.warning(`Could not add reaction '${content}': ${err.message}`);
+              }
+            }
+
+            async function reply(body) {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: issueNumber,
+                body,
+              });
+            }
+
+            async function safeAddLabel(name) {
+              try {
+                await github.rest.issues.addLabels({
+                  owner,
+                  repo,
+                  issue_number: issueNumber,
+                  labels: [name],
+                });
+              } catch (err) {
+                core.warning(`Could not add label '${name}': ${err.message}`);
+              }
+            }
+
+            async function safeRemoveLabel(name) {
+              try {
+                await github.rest.issues.removeLabel({
+                  owner,
+                  repo,
+                  issue_number: issueNumber,
+                  name,
+                });
+              } catch (err) {
+                if (err.status !== 404) {
+                  core.warning(`Could not remove label '${name}': ${err.message}`);
+                }
+              }
+            }
+
+            // ----------------------------------------------------------------
+            // 1. Warm welcome for first-time contributors (in PRs ONLY)
+            // ----------------------------------------------------------------
+            if (isPR && !MAINTAINER_ASSOCS.has(authorAssoc)) {
+              const marker = `<!-- simmy-pr-welcome:${sender.toLowerCase()} -->`;
+              const prComments = await github.paginate(github.rest.issues.listComments, {
+                owner,
+                repo,
+                issue_number: issueNumber,
+                per_page: 100,
+              });
+              const alreadyWelcomedHere = prComments.some((c) => (c.body || "").includes(marker));
+
+              if (!alreadyWelcomedHere) {
+                let isFirstTime = authorAssoc === "FIRST_TIME_CONTRIBUTOR" || authorAssoc === "FIRST_TIMER";
+                if (!isFirstTime) {
+                  try {
+                    const mergedRes = await github.rest.search.issuesAndPullRequests({
+                      q: `repo:${owner}/${repo} is:pr is:merged author:${sender}`,
+                      per_page: 1,
+                    });
+                    const prevWelcome = await github.rest.search.issuesAndPullRequests({
+                      q: `repo:${owner}/${repo} is:pr "${marker}"`,
+                      per_page: 1,
+                    });
+                    isFirstTime = (mergedRes.data.total_count === 0) && (prevWelcome.data.total_count === 0);
+                  } catch (err) {
+                    core.warning(`Search check skipped: ${err.message}`);
+                  }
+                } else {
+                  try {
+                    const prevWelcome = await github.rest.search.issuesAndPullRequests({
+                      q: `repo:${owner}/${repo} is:pr "${marker}"`,
+                      per_page: 1,
+                    });
+                    if (prevWelcome.data.total_count > 0) {
+                      isFirstTime = false;
+                    }
+                  } catch (err) {
+                    core.warning(`Welcome dedup search skipped: ${err.message}`);
+                  }
+                }
+
+                if (isFirstTime) {
+                  await react("heart");
+                  await reply([
+                    marker,
+                    `Welcome to **Simmy**, @${sender}! Thank you for jumping in on your first pull request here.`,
+                    "",
+                    "A few helpful pointers while CI runs:",
+                    `- **Local checks:** Run \`pytest\` offline (no API key needed) — see [CONTRIBUTING.md](https://github.com/${owner}/${repo}/blob/main/CONTRIBUTING.md) for quick setup.`,
+                    "- **Link your issue:** Add `Closes #<issue-number>` in the PR description if this solves a claimed issue so it closes automatically on merge.",
+                    "- **Need a hand?** Drop any questions right here in the thread — happy to help!",
+                  ].join("\n"));
+                }
+              }
+            }
+
+            // ----------------------------------------------------------------
+            // 2. Parse standalone slash command line (ignores quotes & code blocks)
+            // ----------------------------------------------------------------
+            const rawBody = String(comment.body || "");
+            let command = null;
+            let inFence = false;
+            for (const rawLine of rawBody.split(/\r?\n/)) {
+              const line = rawLine.trim();
+              if (line.startsWith("```")) {
+                inFence = !inFence;
+                continue;
+              }
+              if (inFence || !line || line.startsWith(">")) continue;
+              const match = line.match(/^\/(claim|unclaim|unassign|release|help|commands)\s*$/i);
+              if (match) {
+                command = match[1].toLowerCase();
+                break;
+              }
+            }
+
+            if (!command) {
+              return;
+            }
+
+            if (command === "help" || command === "commands") {
+              await react("+1");
+              await reply([
+                "### Simmy Contributor Commands",
+                "",
+                "| Command | Where | What it does |",
+                "| --- | --- | --- |",
+                `| \`/claim\` | Open issues | Assigns the issue to you (first-come, first-served, max **${MAX_CLAIMS}** open issues per contributor) |`,
+                "| `/unclaim` | Assigned issues | Releases the issue back so someone else can pick it up *(also `/unassign` or `/release`)* |",
+                "| `/help` | Issues & PRs | Shows this command list |",
+                "",
+                `Browse unclaimed issues: [Open unclaimed](https://github.com/${owner}/${repo}/issues?q=is%3Aissue+is%3Aopen+no%3Aassignee) · [WoC 2027 starter issues](https://github.com/${owner}/${repo}/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027+no%3Aassignee)`,
+              ].join("\n"));
+              return;
+            }
+
+            if (isPR) {
+              await react("confused");
+              await reply(`@${sender} \`/${command}\` works on **issues**, not pull requests. Head over to an open issue and comment \`/claim\` there!`);
+              return;
+            }
+
+            // Re-fetch fresh live issue state to prevent any race condition
+            const { data: liveIssue } = await github.rest.issues.get({
+              owner,
+              repo,
+              issue_number: issueNumber,
+            });
+            const assignees = (liveIssue.assignees || []).map((u) => u.login);
+
+            // ----------------------------------------------------------------
+            // 3. /unclaim (also /unassign, /release)
+            // ----------------------------------------------------------------
+            if (command === "unclaim" || command === "unassign" || command === "release") {
+              if (assignees.length === 0) {
+                await react("eyes");
+                await reply(`This issue isn't assigned to anyone right now, @${sender}. Comment \`/claim\` if you'd like to take it!`);
+                return;
+              }
+
+              const isAssignee = assignees.some((a) => a.toLowerCase() === sender.toLowerCase());
+              const isMaintainer = MAINTAINER_ASSOCS.has(authorAssoc);
+              if (!isAssignee && !isMaintainer) {
+                const ownerList = assignees.map((a) => `@${a}`).join(", ");
+                await react("confused");
+                await reply(`Sorry @${sender} — only the current assignee (${ownerList}) or a maintainer can unclaim this issue.`);
+                return;
+              }
+
+              await github.rest.issues.removeAssignees({
+                owner,
+                repo,
+                issue_number: issueNumber,
+                assignees,
+              });
+              await safeRemoveLabel(IN_PROGRESS_LABEL);
+              await react("+1");
+              await reply(`Unassigned ${assignees.map((a) => `@${a}`).join(", ")} — this issue is now open for someone else to \`/claim\`. Thanks for letting us know!`);
+              return;
+            }
+
+            // ----------------------------------------------------------------
+            // 4. /claim — strict first-come, first-served + max 5 open issues
+            // ----------------------------------------------------------------
+            if (liveIssue.state !== "open") {
+              await react("confused");
+              await reply(`@${sender} This issue is already closed, so it can't be claimed. Check out our [open unclaimed issues](https://github.com/${owner}/${repo}/issues?q=is%3Aissue+is%3Aopen+no%3Aassignee)!`);
+              return;
+            }
+
+            if (assignees.length > 0) {
+              const alreadyMine = assignees.some((a) => a.toLowerCase() === sender.toLowerCase());
+              if (alreadyMine) {
+                await react("+1");
+                await reply(`You're already assigned to this issue, @${sender}! Comment \`/unclaim\` anytime if you need to release it.`);
+                return;
+              }
+              const currentOwners = assignees.map((a) => `@${a}`).join(", ");
+              await react("eyes");
+              await reply([
+                `Thanks for your interest, @${sender}! This issue is already claimed by ${currentOwners} *(assignments are first-come, first-served)*.`,
+                "",
+                `You can grab another open task here: [Unclaimed open issues](https://github.com/${owner}/${repo}/issues?q=is%3Aissue+is%3Aopen+no%3Aassignee) · [WoC 2027 unclaimed](https://github.com/${owner}/${repo}/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027+no%3Aassignee)`,
+              ].join("\n"));
+              return;
+            }
+
+            // Enforce max 5 open issues per contributor
+            const openAssignedAll = await github.paginate(github.rest.issues.listForRepo, {
+              owner,
+              repo,
+              state: "open",
+              assignee: sender,
+              per_page: 100,
+            });
+            const openAssignedIssues = openAssignedAll.filter((it) => !it.pull_request);
+
+            if (openAssignedIssues.length >= MAX_CLAIMS) {
+              const listLines = openAssignedIssues
+                .slice(0, 10)
+                .map((it) => `- #${it.number} — ${it.title}`);
+              await react("eyes");
+              await reply([
+                `@${sender} You already have **${openAssignedIssues.length} open issues** assigned (the limit is **${MAX_CLAIMS}** at a time so everyone gets a fair chance to contribute):`,
+                "",
+                ...listLines,
+                "",
+                "Please wrap up one of your current issues — or comment `/unclaim` on an issue you're no longer working on — and then run `/claim` here again!",
+              ].join("\n"));
+              return;
+            }
+
+            const assignedResp = await github.rest.issues.addAssignees({
+              owner,
+              repo,
+              issue_number: issueNumber,
+              assignees: [sender],
+            });
+            const nowAssigned = (assignedResp.data.assignees || []).some(
+              (u) => u.login.toLowerCase() === sender.toLowerCase(),
+            );
+            if (!nowAssigned) {
+              await react("confused");
+              await reply(`@${sender} GitHub couldn't assign this issue automatically — a maintainer will assign it to you shortly.`);
+              return;
+            }
+
+            await safeAddLabel(IN_PROGRESS_LABEL);
+            await react("rocket");
+            const newCount = openAssignedIssues.length + 1;
+            await reply([
+              `Assigned to @${sender}! (${newCount}/${MAX_CLAIMS} active claims)`,
+              "",
+              "**Quick start:**",
+              `- Setup & tests: see [CONTRIBUTING.md](https://github.com/${owner}/${repo}/blob/main/CONTRIBUTING.md) (\`pytest\` runs 100% offline with no API key needed).`,
+              `- When you open a PR, include \`Closes #${issueNumber}\` in the description so this issue closes automatically on merge.`,
+              "- Plans changed? Comment `/unclaim` anytime so another contributor can pick it up *(claimed issues with no update or PR for 14 days are released automatically)*.",
+            ].join("\n"));

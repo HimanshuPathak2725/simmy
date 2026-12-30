@@ -105,6 +105,20 @@ pwsh packaging\windows\stage-simmy.ps1
 
 ---
 
+## Claiming an Issue (`/claim` & `/unclaim`)
+
+You don't need to wait for a maintainer to assign an issue before getting started:
+
+- **Self-assign:** Comment `/claim` on its own line on any open, unassigned issue. Assignments are **first-come, first-served**, and each contributor can hold up to **5 open issues** at a time.
+- **Release an issue:** If your plans change, comment `/unclaim` (or `/unassign` / `/release`) so another contributor can pick it up.
+- **Keep claims moving:** Claimed issues with no linked PR or update for **7 days** receive a friendly check-in, and after **14 days** of inactivity are automatically unassigned (unless labeled `keep-claimed`).
+- **Link your PR:** Add `Closes #<issue-number>` in your PR description so the issue closes automatically when merged.
+- **Commands help:** Comment `/help` on any issue or PR to see the command list.
+
+Browse open unassigned tasks: **[All unclaimed issues](https://github.com/HimanshuPathak2725/simmy/issues?q=is%3Aissue+is%3Aopen+no%3Aassignee)** · **[WoC 2027 starter issues](https://github.com/HimanshuPathak2725/simmy/issues?q=is%3Aissue+is%3Aopen+label%3Awoc-2027+no%3Aassignee)**.
+
+---
+
 ## First Contribution Path
 
 New to Simmy? Browse open **[`good first issue`](https://github.com/HimanshuPathak2725/simmy/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)** items or pick a well-scoped starter area:
