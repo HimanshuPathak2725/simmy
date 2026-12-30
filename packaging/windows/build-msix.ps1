@@ -24,10 +24,10 @@
 #>
 param(
   [string] $Version = "",
-  [string] $IdentityName = "HimanshuPathak.Simmy",
-  [string] $Publisher = "CN=Himanshu Pathak",
-  [string] $PublisherDisplayName = "Himanshu Pathak",
-  [string] $DisplayName = "Simmy",
+  [string] $IdentityName = "HimanAndCo.SimmyDesktop",
+  [string] $Publisher = "CN=1198D44F-F93E-4ED4-AEED-121DF94FBEDF",
+  [string] $PublisherDisplayName = "HimanAndCo.",
+  [string] $DisplayName = "Simmy Desktop",
   [string] $PythonUrl = "",
   [string] $PythonSha256 = "",
   [string] $OutDir = "",
