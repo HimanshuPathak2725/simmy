@@ -62,8 +62,15 @@ from .config import (
     PERMITTED_GEMINI_PLANNER_MODELS,
     Config,
 )
+from .dictation import (
+    DictationController,
+    DictationResult,
+    GeminiDictationPolisher,
+    strip_terminal_newlines,
+)
 from .draw import ALL_DRAW_VERBS
 from .live.tools_consolidated import CONSOLIDATED_TOOLS
+from .quota_tracker import QuotaTracker
 from .redact import redact
 from .safety.gate import SafetyGate
 from .server import Hub, UI_HTML_PATH, _start_windows_control, socket_path
@@ -307,6 +314,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "echo_guard": True,
     "live_primary": True,
     "track_a_direct": False,
+    "deep_solve": False,
     "planner_model": PERMITTED_GEMINI_PLANNER_MODELS[0],
     "live_model": PERMITTED_GEMINI_LIVE_MODELS[0],
     "default_mode": "drive",
@@ -407,6 +415,7 @@ def sanitize_settings(raw: dict[str, Any] | None) -> dict[str, Any]:
         "echo_guard",
         "live_primary",
         "track_a_direct",
+        "deep_solve",
         "private_scope",
         "auto_resume_on_idle",
         "autostart_on_login",
@@ -1031,7 +1040,8 @@ def _build_brain_config(settings: dict[str, Any]) -> Config:
     cfg = Config()
     cfg.gemini_only = True
     cfg.decider = "local"
-    cfg.provider = f"gemini:{clean['planner_model']}"
+    provider_model = "gemini-3.8-flash" if clean["deep_solve"] else clean["planner_model"]
+    cfg.provider = f"gemini:{provider_model}"
     cfg.live_provider = f"gemini-live:{clean['live_model']}"
     cfg.grounder = f"gemini:{clean['planner_model']}"
     cfg.stt = f"gemini:{clean['planner_model']}"
@@ -1079,6 +1089,16 @@ class SimmyHost:
         self.timer_manager = TimerManager()
         self.selection_router = SelectionActionRouter()
         self.cua_executor = CuaExecutor()
+        self.quota_tracker = QuotaTracker(
+            path=(settings_file.parent / "quota_usage.json") if settings_file is not None else None
+        )
+        self.dictation = DictationController()
+        self._dictation_lock: asyncio.Lock = asyncio.Lock()
+        self._dictation_active: bool = False
+        self._dictation_started_mic: bool = False
+        self._dictation_polish_fn: Any = None
+        self._last_insert_result: dict[str, Any] | None = None
+        self._selection_atomic_capture_fn: Any = None
         self.slash_router = SlashCommandRouter(
             clipboard_history=self.clipboard_history,
             undo_stack=self.undo_stack,
@@ -1219,6 +1239,8 @@ class SimmyHost:
                 "live": list(PERMITTED_GEMINI_LIVE_MODELS),
                 "planner": list(PERMITTED_GEMINI_PLANNER_MODELS),
             },
+            "quota": self.quota_tracker.summary(),
+            "dictating": bool(self.dictation.is_recording),
         }
 
     def append_chat_history(self, role: str, text: str) -> dict[str, Any] | None:
@@ -1436,6 +1458,12 @@ class SimmyHost:
             await self._handle_run_skill(msg)
         elif kind == "selection_action":
             await self._handle_selection_action(msg)
+        elif kind == "toggle_dictation":
+            await self._handle_toggle_dictation(msg)
+        elif kind == "cancel_dictation":
+            await self._handle_cancel_dictation()
+        elif kind == "quota_status":
+            await self.broadcast_ui({"type": "quota", "quota": self.quota_tracker.summary()})
 
     async def _wait_for_brain(self, timeout_s: float = 5.0) -> bool:
         deadline = time.monotonic() + timeout_s
@@ -1843,6 +1871,8 @@ class SimmyHost:
             model=self.settings["planner_model"],
             api_key=load_gemini_api_key(),
             negation_lock=self.negation_lock,
+            quota_tracker=self.quota_tracker,
+            deep_solve=bool(self.settings.get("deep_solve", False)),
         )
         run_fn = getattr(exec_obj, "run", None) or getattr(exec_obj, "execute", None)
         run_kwargs: dict[str, Any] = {
@@ -1854,6 +1884,7 @@ class SimmyHost:
         if system_instruction:
             run_kwargs["system_instruction"] = system_instruction
         result = await run_fn(text, **_filter_supported_kwargs(run_fn, run_kwargs))
+        await self.broadcast_ui({"type": "quota", "quota": self.quota_tracker.summary()})
         self._track_a_history.append({"user": text[:300], "ok": bool(getattr(result, "ok", False))})
         if len(self._track_a_history) > 12:
             del self._track_a_history[:-12]
@@ -1915,6 +1946,14 @@ class SimmyHost:
         await self._start_live(with_mic=True)
 
     async def _handle_stop(self, *, scope: str = "user-input") -> None:
+        was_dictating = bool(self._dictation_active or self.dictation.state != "idle")
+        if was_dictating:
+            self.dictation.cancel()
+            self._dictation_active = False
+            if self._dictation_started_mic:
+                self._dictation_started_mic = False
+                await asyncio.to_thread(self._stop_mic_device)
+            await self.broadcast_ui({"type": "dictation_state", "recording": False})
         self._flush_speaker()
         self._stop_mic_device()
         self.mic_on = False
@@ -2075,7 +2114,10 @@ class SimmyHost:
         self.settings = save_settings(merged, self.settings_file)
 
         # Update in-process Gemini-only brain config live
-        self.cfg.provider = f"gemini:{self.settings['planner_model']}"
+        provider_model = (
+            "gemini-3.8-flash" if self.settings.get("deep_solve", False) else self.settings["planner_model"]
+        )
+        self.cfg.provider = f"gemini:{provider_model}"
         self.cfg.live_provider = f"gemini-live:{self.settings['live_model']}"
         self.cfg.grounder = f"gemini:{self.settings['planner_model']}"
         self.cfg.stt = f"gemini:{self.settings['planner_model']}"
@@ -2240,21 +2282,51 @@ class SimmyHost:
             log.warning("Fail-closed sensitivity check error (%s); refusing insert_at_cursor.", exc)
             return True
 
+    def _is_clipboard_excluded(self) -> bool:
+        """Return True if the Windows clipboard carries password-manager exclusion markers."""
+        if self.native is not None and callable(getattr(self.native, "is_clipboard_excluded_by_os", None)):
+            try:
+                return bool(self.native.is_clipboard_excluded_by_os())
+            except Exception:
+                return True
+        if sys.platform == "win32":
+            try:
+                from . import win_native as _wn
+
+                return bool(_wn.is_clipboard_excluded_by_os())
+            except Exception:
+                return True
+        return False
+
     async def _handle_insert_at_cursor(self, msg: dict[str, Any]) -> bool:
         """Sanitize and fail-closed inject text into the previous external foreground window."""
+        self._last_insert_result = None
         cleaned = sanitize_insert_text(str(msg.get("text") or ""))
         if not cleaned.strip():
-            await self.broadcast_ui({"type": "toast", "ok": False, "message": "Nothing to insert."})
+            err_msg = "Nothing to insert."
+            self._last_insert_result = {"ok": False, "refused": True, "reason": err_msg}
+            await self.broadcast_ui({"type": "toast", "ok": False, "message": err_msg})
             return False
 
+        raw_override = msg.get("target_hwnd")
+        override_hwnd = 0
+        if isinstance(raw_override, int) and not isinstance(raw_override, bool) and raw_override > 0:
+            override_hwnd = int(raw_override)
+        elif isinstance(raw_override, str) and raw_override.strip().isdigit():
+            override_hwnd = int(raw_override.strip())
+
         raw_fg = self._raw_foreground_hwnd()
-        if self.prev_foreground_hwnd and self.prev_foreground_hwnd != self.ui_hwnd:
+        if override_hwnd:
+            target_hwnd = override_hwnd
+        elif self.prev_foreground_hwnd and self.prev_foreground_hwnd != self.ui_hwnd:
             target_hwnd = int(self.prev_foreground_hwnd)
         else:
             target_hwnd = int(raw_fg)
 
         if not target_hwnd or (self.ui_hwnd and target_hwnd == self.ui_hwnd):
-            await self.broadcast_ui({"type": "toast", "ok": False, "message": "Refused: no external target window."})
+            err_msg = "Refused: no external target window."
+            self._last_insert_result = {"ok": False, "refused": True, "reason": err_msg}
+            await self.broadcast_ui({"type": "toast", "ok": False, "message": err_msg})
             return False
 
         if sys.platform == "win32" and (
@@ -2262,16 +2334,16 @@ class SimmyHost:
         ):
             user32 = _get_win_user32()
             if user32 is not None and not bool(user32.IsWindow(target_hwnd)):
-                await self.broadcast_ui(
-                    {"type": "toast", "ok": False, "message": "Refused: target window no longer exists."}
-                )
+                err_msg = "Refused: target window no longer exists."
+                self._last_insert_result = {"ok": False, "refused": True, "reason": err_msg}
+                await self.broadcast_ui({"type": "toast", "ok": False, "message": err_msg})
                 return False
 
         target_pid = self._get_hwnd_pid(target_hwnd)
         if target_pid and target_pid in self.own_pids:
-            await self.broadcast_ui(
-                {"type": "toast", "ok": False, "message": "Refused: cannot insert into Simmy's own window."}
-            )
+            err_msg = "Refused: cannot insert into Simmy's own window."
+            self._last_insert_result = {"ok": False, "refused": True, "reason": err_msg}
+            await self.broadcast_ui({"type": "toast", "ok": False, "message": err_msg})
             return False
 
         # Restore external foreground FIRST to eliminate TOCTOU on inactive windows' focus state.
@@ -2281,9 +2353,9 @@ class SimmyHost:
             except Exception:
                 restored = False
             if not restored:
-                await self.broadcast_ui(
-                    {"type": "toast", "ok": False, "message": "Could not restore target window focus."}
-                )
+                err_msg = "Could not restore target window focus."
+                self._last_insert_result = {"ok": False, "refused": False, "reason": err_msg}
+                await self.broadcast_ui({"type": "toast", "ok": False, "message": err_msg})
                 return False
         elif sys.platform == "win32":
             restored = False
@@ -2292,41 +2364,90 @@ class SimmyHost:
                 with contextlib.suppress(Exception):
                     restored = bool(user32.SetForegroundWindow(target_hwnd))
             if not restored:
-                await self.broadcast_ui(
-                    {"type": "toast", "ok": False, "message": "Could not restore target window focus."}
-                )
+                err_msg = "Could not restore target window focus."
+                self._last_insert_result = {"ok": False, "refused": False, "reason": err_msg}
+                await self.broadcast_ui({"type": "toast", "ok": False, "message": err_msg})
                 return False
 
         # Re-verify actual foreground HWND AFTER restore before running UIPI / sensitivity / typing.
         if sys.platform == "win32" or (self.native is not None and hasattr(self.native, "foreground_hwnd")):
             fg_now = self._raw_foreground_hwnd()
             if not fg_now or fg_now != target_hwnd or (self.ui_hwnd and fg_now == self.ui_hwnd):
-                await self.broadcast_ui(
-                    {"type": "toast", "ok": False, "message": "Could not restore target window focus."}
-                )
+                err_msg = "Could not restore target window focus."
+                self._last_insert_result = {"ok": False, "refused": False, "reason": err_msg}
+                await self.broadcast_ui({"type": "toast", "ok": False, "message": err_msg})
                 return False
             fg_pid = self._get_hwnd_pid(fg_now)
             if fg_pid and fg_pid in self.own_pids:
-                await self.broadcast_ui(
-                    {"type": "toast", "ok": False, "message": "Refused: cannot insert into Simmy's own window."}
-                )
+                err_msg = "Refused: cannot insert into Simmy's own window."
+                self._last_insert_result = {"ok": False, "refused": True, "reason": err_msg}
+                await self.broadcast_ui({"type": "toast", "ok": False, "message": err_msg})
                 return False
 
         uipi = check_uipi_access(target_hwnd)
-        if getattr(uipi, "blocked", False):
-            reason = str(getattr(uipi, "reason", "") or "Target window is elevated (UIPI blocked).")
-            await self.broadcast_ui({"type": "toast", "ok": False, "message": f"Refused: {reason}"})
+
+        # Fail-closed sensitivity check runs BEFORE UIPI clipboard fallback so password fields never copy.
+        if await self._is_focused_control_sensitive(target_hwnd):
+            err_msg = "Refused: focused field is a password or sensitive input."
+            self._last_insert_result = {"ok": False, "refused": True, "reason": err_msg}
+            await self.broadcast_ui({"type": "toast", "ok": False, "message": err_msg})
             return False
 
-        if await self._is_focused_control_sensitive(target_hwnd):
-            await self.broadcast_ui(
-                {"type": "toast", "ok": False, "message": "Refused: focused field is a password or sensitive input."}
+        # Strip terminal newlines BEFORE UIPI clipboard fallback so elevated Admin Terminals never get newlines copied.
+        proc_name = ""
+        try:
+            proc_fn = (
+                getattr(self.native, "get_hwnd_process_name", None)
+                if self.native is not None and callable(getattr(self.native, "get_hwnd_process_name", None))
+                else None
             )
+            if callable(proc_fn):
+                proc_name = str(proc_fn(target_hwnd) or "")
+            elif sys.platform == "win32":
+                from . import win_native as _wn
+
+                proc_name = str(_wn.get_hwnd_process_name(target_hwnd) or "")
+        except Exception:
+            proc_name = ""
+        if proc_name:
+            cleaned = strip_terminal_newlines(cleaned, proc_name)
+            if not cleaned:
+                err_msg = "Nothing to insert."
+                self._last_insert_result = {"ok": False, "refused": True, "reason": err_msg}
+                await self.broadcast_ui({"type": "toast", "ok": False, "message": err_msg})
+                return False
+
+        if getattr(uipi, "blocked", False):
+            reason = str(getattr(uipi, "reason", "") or "Target window is elevated (UIPI blocked).")
+            copied_uipi = False
+            try:
+                from .live.tools_win import clipboard_write, looks_like_secret
+
+                clip_excluded = await asyncio.to_thread(self._is_clipboard_excluded)
+                if not clip_excluded and looks_like_secret(cleaned) is None:
+                    copy_res = await asyncio.to_thread(clipboard_write, cleaned)
+                    copied_uipi = bool(isinstance(copy_res, dict) and copy_res.get("ok"))
+            except Exception:
+                copied_uipi = False
+            toast_msg = (
+                "Admin window detected (UIPI blocked): copied to clipboard, press Ctrl+V."
+                if copied_uipi
+                else f"Refused: {reason}"
+            )
+            self._last_insert_result = {
+                "ok": False,
+                "refused": True,
+                "copied": copied_uipi,
+                "reason": toast_msg,
+            }
+            await self.broadcast_ui({"type": "toast", "ok": False, "copied": copied_uipi, "message": toast_msg})
             return False
 
         driver = self._ensure_input_driver()
         if driver is None:
-            await self.broadcast_ui({"type": "toast", "ok": False, "message": "Input driver unavailable."})
+            err_msg = "Input driver unavailable."
+            self._last_insert_result = {"ok": False, "refused": False, "reason": err_msg}
+            await self.broadcast_ui({"type": "toast", "ok": False, "message": err_msg})
             return False
 
         try:
@@ -2345,15 +2466,22 @@ class SimmyHost:
                     "drive",
                 )
                 if not ok:
-                    await self.broadcast_ui({"type": "toast", "ok": False, "message": str(err or "Insert failed.")})
+                    err_msg = str(err or "Insert failed.")
+                    self._last_insert_result = {"ok": False, "refused": False, "reason": err_msg}
+                    await self.broadcast_ui({"type": "toast", "ok": False, "message": err_msg})
                     return False
             else:
-                await self.broadcast_ui({"type": "toast", "ok": False, "message": "Input driver cannot type text."})
+                err_msg = "Input driver cannot type text."
+                self._last_insert_result = {"ok": False, "refused": False, "reason": err_msg}
+                await self.broadcast_ui({"type": "toast", "ok": False, "message": err_msg})
                 return False
         except Exception as exc:
-            await self.broadcast_ui({"type": "toast", "ok": False, "message": f"Insert failed: {exc}"})
+            err_msg = f"Insert failed: {exc}"
+            self._last_insert_result = {"ok": False, "refused": False, "reason": err_msg}
+            await self.broadcast_ui({"type": "toast", "ok": False, "message": err_msg})
             return False
 
+        self._last_insert_result = {"ok": True, "refused": False, "reason": ""}
         await self.broadcast_ui({"type": "toast", "ok": True, "message": "Inserted at cursor."})
         return True
 
@@ -2882,6 +3010,7 @@ class SimmyHost:
             model=self.settings["planner_model"],
             api_key=load_gemini_api_key(),
             negation_lock=self.negation_lock,
+            quota_tracker=self.quota_tracker,
         )
         res = await exec_obj.run(prompt, jpeg_bytes=self._last_frame_jpeg or None, negation_lock=self.negation_lock)
         if not getattr(res, "ok", False) or not getattr(res, "text", ""):
@@ -3118,13 +3247,41 @@ class SimmyHost:
                 except Exception:
                     selected_text = ""
 
+            if not selected_text and not focused_sensitive:
+                try:
+                    atomic_fn = self._selection_atomic_capture_fn
+                    if not callable(atomic_fn):
+                        if self.native is not None and callable(
+                            getattr(self.native, "capture_selected_text_atomic", None)
+                        ):
+                            atomic_fn = self.native.capture_selected_text_atomic
+                        elif sys.platform == "win32":
+                            from . import win_native as _wn
+
+                            atomic_fn = _wn.capture_selected_text_atomic
+                    if callable(atomic_fn):
+                        if inspect.iscoroutinefunction(atomic_fn):
+                            raw_atomic = await atomic_fn(target_hwnd)
+                        else:
+                            raw_atomic = await asyncio.to_thread(atomic_fn, target_hwnd)
+                        if isinstance(raw_atomic, str) and raw_atomic.strip():
+                            selected_text = raw_atomic
+                except Exception as exc:
+                    log.debug("capture_selected_text_atomic fallback failed: %s", exc)
+
+        use_deep_solve = bool(msg.get("deep_solve", self.settings.get("deep_solve", False)))
+
         async def _default_track_a(prompt: str) -> Any:
             exec_obj = TrackAExecutor(
                 model=self.settings["planner_model"],
                 api_key=load_gemini_api_key(),
                 negation_lock=self.negation_lock,
+                quota_tracker=self.quota_tracker,
+                deep_solve=use_deep_solve,
             )
-            return await exec_obj.run(prompt, negation_lock=self.negation_lock)
+            res_ta = await exec_obj.run(prompt, negation_lock=self.negation_lock)
+            await self.broadcast_ui({"type": "quota", "quota": self.quota_tracker.summary()})
+            return res_ta
 
         track_a_fn = self._selection_track_a_fn if callable(self._selection_track_a_fn) else _default_track_a
 
@@ -3162,6 +3319,215 @@ class SimmyHost:
                 }
             )
         return res
+
+    async def _handle_cancel_dictation(self) -> None:
+        self.dictation.cancel()
+        self._dictation_active = False
+        if self._dictation_started_mic:
+            self._dictation_started_mic = False
+            await asyncio.to_thread(self._stop_mic_device)
+        await self.broadcast_ui({"type": "dictation_state", "recording": False})
+        await self.emit_state("listening" if self.mic_on else "idle", action_status="")
+
+    async def _handle_toggle_dictation(self, msg: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Toggle Hold/Press-to-Dictate & Polish Anywhere (Ctrl+Alt+D)."""
+        payload = msg if isinstance(msg, dict) else {}
+        self._last_activity_at = time.monotonic()
+
+        async with self._dictation_lock:
+            if self._dictation_active and self.dictation.state == "recording":
+                self._dictation_active = False
+                finish_called = False
+                try:
+                    if self._dictation_started_mic:
+                        self._dictation_started_mic = False
+                        await asyncio.to_thread(self._stop_mic_device)
+                    await self.broadcast_ui({"type": "dictation_state", "recording": False, "polishing": True})
+                    await self.emit_state("thinking", action_status="Polishing dictation...")
+
+                    target_hwnd = int(self.dictation.target_hwnd or self._get_target_foreground_hwnd())
+                    uipi = check_uipi_access(target_hwnd) if target_hwnd else None
+                    is_elevated = bool(getattr(uipi, "blocked", False))
+
+                    if is_elevated and target_hwnd and await self._is_focused_control_sensitive(target_hwnd):
+                        self.dictation.cancel()
+                        refusal_msg = "Refused: focused field is a password or sensitive input."
+                        res_dict = DictationResult(ok=False, error=refusal_msg).to_dict()
+                        await self.broadcast_ui({"type": "dictation_state", "recording": False})
+                        await self.broadcast_ui({"type": "dictation_result", **res_dict})
+                        await self.broadcast_ui({"type": "toast", "ok": False, "message": refusal_msg})
+                        return res_dict
+
+                    async def _default_polish(pcm: bytes, rate: int) -> Any:
+                        polisher = GeminiDictationPolisher(
+                            api_key=load_gemini_api_key(),
+                            model=self.settings["planner_model"],
+                        )
+                        return await polisher.polish(pcm, rate)
+
+                    polish_fn = self._dictation_polish_fn if callable(self._dictation_polish_fn) else _default_polish
+
+                    async def _insert_fn(clean_text: str) -> Any:
+                        self._last_insert_result = None
+                        insert_msg: dict[str, Any] = {"text": clean_text}
+                        if target_hwnd:
+                            insert_msg["target_hwnd"] = target_hwnd
+                        res_ins = await self._handle_insert_at_cursor(insert_msg)
+                        if isinstance(res_ins, dict):
+                            return res_ins
+                        if res_ins:
+                            return True
+                        last = self._last_insert_result
+                        if isinstance(last, dict) and last.get("refused"):
+                            return {
+                                "ok": False,
+                                "refused": True,
+                                "error": str(last.get("reason") or "Insertion refused for security."),
+                            }
+                        return False
+
+                    async def _copy_fn(clean_text: str) -> bool:
+                        from .live.tools_win import clipboard_write, looks_like_secret
+
+                        if looks_like_secret(clean_text) is not None:
+                            return False
+                        if await asyncio.to_thread(self._is_clipboard_excluded):
+                            return False
+                        res_c = await asyncio.to_thread(clipboard_write, clean_text)
+                        return bool(isinstance(res_c, dict) and res_c.get("ok"))
+
+                    finish_called = True
+                    result = await self.dictation.finish(
+                        polish_fn=polish_fn,
+                        insert_fn=_insert_fn,
+                        copy_fn=_copy_fn,
+                        is_elevated=is_elevated,
+                        quota_record_fn=self.quota_tracker.record_call,
+                    )
+                    res_dict = result.to_dict()
+                    await self.broadcast_ui({"type": "dictation_state", "recording": False})
+                    await self.broadcast_ui({"type": "dictation_result", **res_dict})
+                    await self.broadcast_ui({"type": "quota", "quota": self.quota_tracker.summary()})
+
+                    if result.ok:
+                        if result.copied_fallback:
+                            toast_msg = (
+                                "Admin window detected: copied dictation to clipboard, press Ctrl+V."
+                                if is_elevated
+                                else "Could not type directly: copied dictation to clipboard, press Ctrl+V."
+                            )
+                            await self.broadcast_ui({"type": "toast", "ok": True, "message": toast_msg})
+                    else:
+                        if result.rate_limited:
+                            rl = detect_rate_limit_cooldown("rate_limit", result.error)
+                            if rl:
+                                await self.broadcast_ui({"type": "cooldown", "seconds": rl[0], "reason": rl[1]})
+                        await self.broadcast_ui(
+                            {"type": "toast", "ok": False, "message": str(result.error or "Dictation failed.")[:180]}
+                        )
+                    return res_dict
+                except Exception as exc:
+                    if not finish_called or self.dictation.state != "idle":
+                        self.dictation.cancel()
+                    err_msg = redact(f"Dictation failed: {exc}")
+                    res_dict = DictationResult(ok=False, error=err_msg).to_dict()
+                    with contextlib.suppress(Exception):
+                        await self.broadcast_ui({"type": "dictation_state", "recording": False})
+                        await self.broadcast_ui({"type": "dictation_result", **res_dict})
+                        await self.broadcast_ui({"type": "toast", "ok": False, "message": err_msg[:180]})
+                    return res_dict
+                finally:
+                    self._dictation_active = False
+                    if self._dictation_started_mic:
+                        self._dictation_started_mic = False
+                        with contextlib.suppress(Exception):
+                            await asyncio.to_thread(self._stop_mic_device)
+                    if self.dictation.state != "idle":
+                        self.dictation.cancel()
+                    next_state = "paused" if self.paused else ("listening" if self.mic_on else "idle")
+                    with contextlib.suppress(Exception):
+                        await self.emit_state(next_state, action_status="")
+
+            # Start recording (resync flag if prior state was already idle)
+            self._dictation_active = False
+            prev_fg = int(payload.get("prev_foreground") or 0)
+            if prev_fg:
+                self._capture_external_foreground(prev_fg)
+            target_hwnd = self._get_target_foreground_hwnd()
+            focused_sensitive = bool(payload.get("is_password", False)) or await self._is_focused_control_sensitive(
+                target_hwnd
+            )
+
+            target_proc = str(payload.get("target_process") or "")
+            if not target_proc and target_hwnd:
+                try:
+                    proc_fn = (
+                        getattr(self.native, "get_hwnd_process_name", None)
+                        if self.native is not None and callable(getattr(self.native, "get_hwnd_process_name", None))
+                        else None
+                    )
+                    if callable(proc_fn):
+                        target_proc = str(proc_fn(target_hwnd) or "")
+                    elif sys.platform == "win32":
+                        from . import win_native as _wn
+
+                        target_proc = str(_wn.get_hwnd_process_name(target_hwnd) or "")
+                except Exception:
+                    target_proc = ""
+
+            req_rate = payload.get("sample_rate")
+            start_rate = (
+                int(req_rate) if isinstance(req_rate, int) and not isinstance(req_rate, bool) and req_rate > 0 else None
+            )
+            start_res = self.dictation.start(
+                target_hwnd=target_hwnd,
+                target_process=target_proc,
+                is_password=focused_sensitive,
+                sample_rate=start_rate,
+            )
+            if not start_res.get("ok"):
+                await self.broadcast_ui(
+                    {
+                        "type": "toast",
+                        "ok": False,
+                        "message": str(start_res.get("error") or "Cannot start dictation."),
+                    }
+                )
+                return start_res
+
+            self._dictation_active = True
+            self._dictation_started_mic = False
+            try:
+                if not payload.get("skip_mic_start", False):
+                    if self.mic is None and self.full_duplex_audio is None:
+                        started_mic = await asyncio.to_thread(self._start_mic_device)
+                        if started_mic:
+                            self._dictation_started_mic = True
+                            self.dictation.set_sample_rate(self._mic_sample_rate)
+                        else:
+                            self.dictation.cancel()
+                            self._dictation_active = False
+                            err = {"ok": False, "error": "Microphone unavailable for dictation."}
+                            await self.broadcast_ui({"type": "toast", "ok": False, "message": err["error"]})
+                            return err
+                    else:
+                        self.dictation.set_sample_rate(self._mic_sample_rate)
+
+                await self.broadcast_ui({"type": "dictation_state", "recording": True})
+                await self.emit_state("listening", action_status="Dictating... press Ctrl+Alt+D to insert")
+                return start_res
+            except Exception as exc:
+                self.dictation.cancel()
+                self._dictation_active = False
+                if self._dictation_started_mic:
+                    self._dictation_started_mic = False
+                    with contextlib.suppress(Exception):
+                        await asyncio.to_thread(self._stop_mic_device)
+                err_msg = redact(f"Could not start dictation: {exc}")
+                with contextlib.suppress(Exception):
+                    await self.broadcast_ui({"type": "dictation_state", "recording": False})
+                    await self.broadcast_ui({"type": "toast", "ok": False, "message": err_msg[:180]})
+                return {"ok": False, "error": err_msg}
 
     async def _handle_open_external_url(self, msg: dict[str, Any]) -> bool:
         raw_url = str(msg.get("url") or "")
@@ -3240,8 +3606,13 @@ class SimmyHost:
         await self.emit_state("thinking" if self.task_active else "idle", mic_level=0.0)
 
     def _on_mic_chunk(self, chunk: bytes) -> None:
-        if chunk:
-            self._mic_queue.put(bytes(chunk))
+        if not chunk:
+            return
+        raw = bytes(chunk)
+        if self._dictation_active and self.dictation.state == "recording":
+            self.dictation.feed_pcm(raw)
+            return
+        self._mic_queue.put(raw)
 
     def _start_mic_device(self) -> bool:
         if self.mic is not None or self.full_duplex_audio is not None:
@@ -4867,6 +5238,12 @@ class SimmyHost:
                 self.loop.call_soon_threadsafe(
                     lambda act=action_name: asyncio.create_task(self._handle_selection_action({"action": act}))
                 )
+        elif kind == "toggle_dictation":
+            self._capture_external_foreground(prev_fg)
+            if self.loop is not None and not self.loop.is_closed():
+                self.loop.call_soon_threadsafe(
+                    lambda fg=prev_fg: asyncio.create_task(self._handle_toggle_dictation({"prev_foreground": fg}))
+                )
         elif kind == "hotkey_conflict":
             reason = str(payload.get("reason") or "hotkey conflict")
             if self.loop is not None:
@@ -4961,6 +5338,15 @@ class SimmyHost:
         if self.loop is not None and not self.loop.is_closed():
             self.loop.call_soon_threadsafe(lambda: asyncio.create_task(self._handle_stop(scope="escape")))
         else:
+            if getattr(self, "dictation", None) is not None and (
+                self._dictation_active or self.dictation.state != "idle"
+            ):
+                with contextlib.suppress(Exception):
+                    self.dictation.cancel()
+            self._dictation_active = False
+            if self._dictation_started_mic:
+                self._dictation_started_mic = False
+                self._stop_mic_device()
             self.paused = True
             self.task_active = False
 
@@ -5121,6 +5507,11 @@ class SimmyHost:
         return True
 
     def _cleanup_native(self) -> None:
+        if getattr(self, "dictation", None) is not None and (self._dictation_active or self.dictation.state != "idle"):
+            with contextlib.suppress(Exception):
+                self.dictation.cancel()
+            self._dictation_active = False
+            self._dictation_started_mic = False
         if getattr(self, "timer_manager", None) is not None and hasattr(self.timer_manager, "cancel_all"):
             with contextlib.suppress(Exception):
                 self.timer_manager.cancel_all()
@@ -5272,6 +5663,18 @@ class SimmyHost:
         try:
             await self.stop_event.wait()
         finally:
+            if getattr(self, "dictation", None) is not None and (
+                self._dictation_active or self.dictation.state != "idle"
+            ):
+                with contextlib.suppress(Exception):
+                    self.dictation.cancel()
+                self._dictation_active = False
+                if self._dictation_started_mic:
+                    self._dictation_started_mic = False
+                    with contextlib.suppress(Exception):
+                        await asyncio.to_thread(self._stop_mic_device)
+                with contextlib.suppress(Exception):
+                    await self.broadcast_ui({"type": "dictation_state", "recording": False})
             if server is not None:
                 server.should_exit = True
             for t in (pump_task, client_task, watch_task):

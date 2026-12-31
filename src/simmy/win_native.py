@@ -170,6 +170,7 @@ WM_APP = 0x8000
 HTCAPTION = 2
 
 WH_KEYBOARD_LL = 13
+VK_MENU = 0x12
 VK_ESCAPE = 0x1B
 
 MOD_ALT = 0x0001
@@ -210,6 +211,11 @@ MMSYSERR_NOERROR = 0
 TRAY_CLASS_NAME = "SimmyTrayHostWindow"
 OVERLAY_CLASS_NAME = "SimmyDesktopOverlayWindow"
 WAKE_MESSAGE_NAME = "SimmyGlassWakeMessage_v1"
+
+CF_UNICODETEXT = 13
+GMEM_MOVEABLE = 0x0002
+CLIP_FMT_EXCLUDE_MONITOR = "ExcludeClipboardContentFromMonitorProcessing"
+CLIP_FMT_CAN_INCLUDE_HISTORY = "CanIncludeInClipboardHistory"
 
 # ---------------------------------------------------------------------------
 # Win32 64-bit-safe ctypes structures & lazy DLL bindings
@@ -451,6 +457,8 @@ class _Win32API:
         u.SendInput.restype = wintypes.UINT
         u.MapVirtualKeyW.argtypes = [wintypes.UINT, wintypes.UINT]
         u.MapVirtualKeyW.restype = wintypes.UINT
+        u.GetAsyncKeyState.argtypes = [ctypes.c_int]
+        u.GetAsyncKeyState.restype = ctypes.c_short
         u.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
         u.GetCursorPos.restype = wintypes.BOOL
         u.ReleaseCapture.argtypes = []
@@ -621,6 +629,24 @@ class _Win32API:
         ]
         u.UpdateLayeredWindow.restype = wintypes.BOOL
 
+        # Clipboard
+        u.RegisterClipboardFormatW.argtypes = [wintypes.LPCWSTR]
+        u.RegisterClipboardFormatW.restype = wintypes.UINT
+        u.IsClipboardFormatAvailable.argtypes = [wintypes.UINT]
+        u.IsClipboardFormatAvailable.restype = wintypes.BOOL
+        u.GetClipboardSequenceNumber.argtypes = []
+        u.GetClipboardSequenceNumber.restype = wintypes.DWORD
+        u.OpenClipboard.argtypes = [wintypes.HWND]
+        u.OpenClipboard.restype = wintypes.BOOL
+        u.CloseClipboard.argtypes = []
+        u.CloseClipboard.restype = wintypes.BOOL
+        u.EmptyClipboard.argtypes = []
+        u.EmptyClipboard.restype = wintypes.BOOL
+        u.GetClipboardData.argtypes = [wintypes.UINT]
+        u.GetClipboardData.restype = wintypes.HANDLE
+        u.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+        u.SetClipboardData.restype = wintypes.HANDLE
+
         # GDI
         g.CreateCompatibleDC.argtypes = [wintypes.HDC]
         g.CreateCompatibleDC.restype = wintypes.HDC
@@ -658,6 +684,16 @@ class _Win32API:
         k.GetModuleHandleW.restype = wintypes.HMODULE
         k.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
         k.CreateMutexW.restype = wintypes.HANDLE
+        k.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+        k.GlobalAlloc.restype = wintypes.HGLOBAL
+        k.GlobalLock.argtypes = [wintypes.HGLOBAL]
+        k.GlobalLock.restype = ctypes.c_void_p
+        k.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+        k.GlobalUnlock.restype = wintypes.BOOL
+        k.GlobalSize.argtypes = [wintypes.HGLOBAL]
+        k.GlobalSize.restype = ctypes.c_size_t
+        k.GlobalFree.argtypes = [wintypes.HGLOBAL]
+        k.GlobalFree.restype = wintypes.HGLOBAL
 
         # Shell32
         sh.ShellExecuteW.argtypes = [
@@ -1161,6 +1197,33 @@ IGNORED_WINDOW_PROCS: frozenset[str] = frozenset(
 BROWSER_STEMS: frozenset[str] = frozenset({"chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc"})
 
 EXPLORER_FOLDER_CLASSES: frozenset[str] = frozenset({"cabinetwclass", "explorewclass"})
+
+TERMINAL_PROCESS_NAMES: frozenset[str] = frozenset(
+    {
+        "windowsterminal.exe",
+        "wt.exe",
+        "openconsole.exe",
+        "powershell.exe",
+        "pwsh.exe",
+        "cmd.exe",
+        "conhost.exe",
+        "mintty.exe",
+        "alacritty.exe",
+        "wezterm-gui.exe",
+        "wezterm.exe",
+        "kitty.exe",
+        "hyper.exe",
+        "tabby.exe",
+        "conemu.exe",
+        "conemu64.exe",
+        "cmder.exe",
+        "putty.exe",
+        "git-bash.exe",
+        "bash.exe",
+        "ubuntu.exe",
+        "wsl.exe",
+    }
+)
 
 
 def frame_to_screen(
@@ -1681,6 +1744,57 @@ def _effective_owner_pid(hwnd: int, own_cls: str, pid: int, stem: str) -> int:
     cb = WNDENUMPROC(_child_cb)
     u.EnumChildWindows(hwnd, cb, 0)
     return found_pid
+
+
+def get_window_pid(hwnd: int) -> int:
+    """Return the owning process ID for ``hwnd``, or ``0`` on non-Windows/failure."""
+    if not IS_WIN or not hwnd:
+        return 0
+    try:
+        pid_dw = wintypes.DWORD(0)
+        _api().user32.GetWindowThreadProcessId(int(hwnd), ctypes.byref(pid_dw))
+        return int(pid_dw.value)
+    except Exception:
+        return 0
+
+
+def get_hwnd_process_name(hwnd: int) -> str:
+    """Return the executable basename (e.g. ``'WindowsTerminal.exe'``) owning ``hwnd``, or ``''``."""
+    if not IS_WIN or not hwnd:
+        return ""
+    try:
+        raw_pid = get_window_pid(int(hwnd))
+        if raw_pid <= 0:
+            return ""
+        image_path = _pid_image_path(raw_pid)
+        raw_stem = _exe_stem_from_path(image_path)
+        if raw_stem == "applicationframehost":
+            cls = _window_class(int(hwnd))
+            eff_pid = _effective_owner_pid(int(hwnd), cls, raw_pid, raw_stem)
+            if eff_pid and eff_pid != raw_pid:
+                eff_path = _pid_image_path(eff_pid)
+                if eff_path:
+                    image_path = eff_path
+        if not image_path:
+            return ""
+        return image_path.replace("/", "\\").rsplit("\\", 1)[-1]
+    except Exception:
+        return ""
+
+
+def is_terminal_hwnd(hwnd: int, *, process_name_fn: Callable[[int], str] | None = None) -> bool:
+    """Return True if ``hwnd`` belongs to a known terminal emulator process."""
+    if not hwnd:
+        return False
+    resolver = process_name_fn or get_hwnd_process_name
+    try:
+        name = (resolver(int(hwnd)) or "").strip().lower()
+    except Exception:
+        return False
+    if not name:
+        return False
+    base = name.replace("/", "\\").rsplit("\\", 1)[-1]
+    return base in TERMINAL_PROCESS_NAMES or (not base.endswith(".exe") and f"{base}.exe" in TERMINAL_PROCESS_NAMES)
 
 
 def _collect_window_candidates() -> list[_WindowCandidate]:
@@ -2631,6 +2745,287 @@ class WinInputDriver:
             return False, {}, f"unsupported_verb: {verb}"
         except Exception as exc:
             return False, {}, str(exc)
+
+
+# ===========================================================================
+# 3b. Password-Manager Clipboard Exclusion & Atomic Selection Capture
+# ===========================================================================
+
+
+def get_clipboard_sequence_number() -> int:
+    """Return the Win32 clipboard sequence number, or ``0`` on non-Windows/failure."""
+    if not IS_WIN:
+        return 0
+    try:
+        return int(_api().user32.GetClipboardSequenceNumber() or 0)
+    except Exception:
+        return 0
+
+
+def is_clipboard_excluded_by_os() -> bool:
+    """Return True when the Windows clipboard carries native password-manager exclusion markers.
+
+    Checks ``ExcludeClipboardContentFromMonitorProcessing`` (presence excludes)
+    and ``CanIncludeInClipboardHistory`` (4-byte DWORD value ``0`` excludes).
+    Returns ``False`` on non-Windows and fails safe on unexpected exceptions.
+    """
+    if not IS_WIN:
+        return False
+    try:
+        api = _api()
+        u = api.user32
+        k = api.kernel32
+
+        cf_exclude = int(u.RegisterClipboardFormatW(CLIP_FMT_EXCLUDE_MONITOR) or 0)
+        if cf_exclude and bool(u.IsClipboardFormatAvailable(cf_exclude)):
+            return True
+
+        cf_history = int(u.RegisterClipboardFormatW(CLIP_FMT_CAN_INCLUDE_HISTORY) or 0)
+        if cf_history and bool(u.IsClipboardFormatAvailable(cf_history)):
+            opened = False
+            for _ in range(3):
+                if u.OpenClipboard(None):
+                    opened = True
+                    break
+                time.sleep(0.01)
+            if not opened:
+                return True
+            try:
+                handle = u.GetClipboardData(cf_history)
+                if not handle:
+                    return True
+                ptr = k.GlobalLock(handle)
+                if not ptr:
+                    return True
+                try:
+                    size = int(k.GlobalSize(handle) or 0)
+                    if size >= 4:
+                        return int(ctypes.c_uint32.from_address(ptr).value) == 0
+                    return True
+                finally:
+                    k.GlobalUnlock(handle)
+            finally:
+                u.CloseClipboard()
+        return False
+    except Exception:
+        return False
+
+
+def _win_read_clipboard_text() -> str:
+    """Best-effort Unicode text read from the Windows clipboard."""
+    if not IS_WIN:
+        return ""
+    try:
+        api = _api()
+        u = api.user32
+        k = api.kernel32
+        opened = False
+        for _ in range(4):
+            if u.OpenClipboard(None):
+                opened = True
+                break
+            time.sleep(0.01)
+        if not opened:
+            return ""
+        try:
+            if not u.IsClipboardFormatAvailable(CF_UNICODETEXT):
+                return ""
+            handle = u.GetClipboardData(CF_UNICODETEXT)
+            if not handle:
+                return ""
+            ptr = k.GlobalLock(handle)
+            if not ptr:
+                return ""
+            try:
+                max_chars = min(int(k.GlobalSize(handle) or 0) // 2, 1_000_000)
+                if max_chars <= 0:
+                    return ""
+                return ctypes.wstring_at(ptr, max_chars).split("\x00", 1)[0]
+            finally:
+                k.GlobalUnlock(handle)
+        finally:
+            u.CloseClipboard()
+    except Exception:
+        return ""
+
+
+def _win_write_clipboard_text(text: str) -> bool:
+    """Best-effort Unicode text write to the Windows clipboard."""
+    if not IS_WIN or not isinstance(text, str):
+        return False
+    try:
+        api = _api()
+        u = api.user32
+        k = api.kernel32
+        encoded = (text + "\x00").encode("utf-16-le")
+        hmem = k.GlobalAlloc(GMEM_MOVEABLE, len(encoded))
+        if not hmem:
+            return False
+        owned = True
+        try:
+            ptr = k.GlobalLock(hmem)
+            if not ptr:
+                return False
+            try:
+                ctypes.memmove(ptr, encoded, len(encoded))
+            finally:
+                k.GlobalUnlock(hmem)
+
+            opened = False
+            for _ in range(4):
+                if u.OpenClipboard(None):
+                    opened = True
+                    break
+                time.sleep(0.01)
+            if not opened:
+                return False
+            try:
+                if not u.EmptyClipboard():
+                    return False
+                if not u.SetClipboardData(CF_UNICODETEXT, hmem):
+                    return False
+                owned = False
+                return True
+            finally:
+                u.CloseClipboard()
+        finally:
+            if owned:
+                k.GlobalFree(hmem)
+    except Exception:
+        return False
+
+
+def _win_send_ctrl_c() -> None:
+    """Send tagged Ctrl+C via SendInput on Windows after waiting briefly for physical Alt release."""
+    if not IS_WIN:
+        return
+    try:
+        u = _api().user32
+        for _ in range(12):
+            if not (int(u.GetAsyncKeyState(VK_MENU)) & 0x8000):
+                break
+            time.sleep(0.01)
+    except Exception:
+        pass
+    WinInputDriver().press(["ctrl", "c"], speed="fast")
+
+
+def capture_selected_text_atomic(
+    target_hwnd: int = 0,
+    *,
+    timeout_s: float = 0.22,
+    poll_interval_s: float = 0.015,
+    restore_delay_s: float = 0.16,
+    get_seq: Callable[[], int] | None = None,
+    get_text: Callable[[], str] | None = None,
+    set_text: Callable[[str], Any] | None = None,
+    is_excluded: Callable[[], bool] | None = None,
+    is_terminal: Callable[[int], bool] | None = None,
+    send_copy: Callable[[], Any] | None = None,
+    get_fg: Callable[[], int] | None = None,
+    sleep_fn: Callable[[float], Any] | None = None,
+    clock_fn: Callable[[], float] | None = None,
+) -> str:
+    """Atomically capture selected text via clipboard sequence-number polling and restore prior clipboard.
+
+    All OS hooks are injectable so unit tests run 100% offline cross-platform.
+    """
+    _is_terminal = is_terminal or is_terminal_hwnd
+    if target_hwnd:
+        try:
+            if bool(_is_terminal(int(target_hwnd))):
+                return ""
+        except Exception:
+            return ""
+
+    if not IS_WIN and get_seq is None and send_copy is None:
+        return ""
+
+    _get_seq = get_seq or get_clipboard_sequence_number
+    _get_text = get_text or _win_read_clipboard_text
+    _set_text = set_text or _win_write_clipboard_text
+    _is_excluded = is_excluded or is_clipboard_excluded_by_os
+    _send_copy = send_copy or _win_send_ctrl_c
+    _get_fg = get_fg or foreground_hwnd
+    _sleep = sleep_fn or time.sleep
+    _clock = clock_fn or time.monotonic
+
+    try:
+        # 1. Never inspect or touch an OS-excluded (password-manager) clipboard.
+        if bool(_is_excluded()):
+            return ""
+
+        # 2. Verify target window (if nonzero) matches foreground before touching clipboard or sending Ctrl+C.
+        if target_hwnd and int(_get_fg() or 0) != int(target_hwnd):
+            return ""
+
+        # 3. Snapshot sequence number and non-excluded prior clipboard text.
+        seq_before = int(_get_seq() or 0)
+        prior_raw = _get_text()
+        prior_text = prior_raw if isinstance(prior_raw, str) else ""
+
+        # 4. Trigger Ctrl+C (or injected copy hook).
+        _send_copy()
+
+        # 5. Poll sequence number until clipboard updates or timeout_s elapses.
+        timeout = max(0.0, float(timeout_s))
+        poll = max(0.001, float(poll_interval_s))
+        start = float(_clock())
+        deadline = start + timeout
+        max_stalled = max(2, int(math.ceil(timeout / poll)) + 1)
+        stalled = 0
+        last_now = start
+        changed = False
+        seq_after_copy = seq_before
+
+        while True:
+            cur_seq = int(_get_seq() or 0)
+            if cur_seq != seq_before:
+                seq_after_copy = cur_seq
+                changed = True
+                break
+            now = float(_clock())
+            if now >= deadline:
+                break
+            remaining = deadline - now
+            _sleep(min(poll, remaining))
+            after = float(_clock())
+            if after <= last_now:
+                stalled += 1
+                if stalled >= max_stalled:
+                    cur_seq = int(_get_seq() or 0)
+                    if cur_seq != seq_before:
+                        seq_after_copy = cur_seq
+                        changed = True
+                    break
+            else:
+                stalled = 0
+                last_now = after
+
+        if not changed:
+            return ""
+
+        # 6. Re-check OS exclusion after copy so password-manager selections are never read.
+        if bool(_is_excluded()):
+            return ""
+
+        captured_raw = _get_text()
+        captured = captured_raw if isinstance(captured_raw, str) else ""
+
+        # 7. Restore prior clipboard text after a brief settle delay only if untouched and not excluded.
+        if captured != prior_text:
+            delay = max(0.0, float(restore_delay_s))
+            if delay > 0.0:
+                _sleep(delay)
+            try:
+                if int(_get_seq() or 0) == seq_after_copy and not bool(_is_excluded()):
+                    _set_text(prior_text)
+            except Exception:
+                pass
+
+        return captured
+    except Exception:
+        return ""
 
 
 # ===========================================================================
@@ -3824,6 +4219,7 @@ class WinTrayHost:
     _HOTKEY_ID = 1
     _HOTKEY_UNDO_ID = 2
     _HOTKEY_SELECTION_ID = 3
+    _HOTKEY_DICTATE_ID = 4
     _WM_TRAY_ICON = WM_APP + 1
     _WM_REBIND_HOTKEY = WM_APP + 2
     _MENU_TOGGLE = 1001
@@ -3848,6 +4244,7 @@ class WinTrayHost:
         on_hotkey: Callable[[], None] | None = None,
         on_undo: Callable[[], None] | None = None,
         on_selection_action: Callable[[], None] | None = None,
+        on_dictation: Callable[[], None] | None = None,
         auto_start: bool = True,
     ) -> None:
         self._hotkey_spec = hotkey or hotkey_spec
@@ -3864,6 +4261,7 @@ class WinTrayHost:
             "quit": on_quit,
             "undo_last": on_undo,
             "selection_action": on_selection_action,
+            "toggle_dictation": on_dictation,
         }
         self._hwnd = 0
         self._wake_msg = 0
@@ -3963,7 +4361,7 @@ class WinTrayHost:
             self._emit("hotkey_conflict", spec=norm, reason=f"Shortcut already in use (Win32 error {err})")
 
     def _bind_optional_hotkeys(self, hwnd: int) -> dict[int, bool]:
-        """Register optional global hotkeys (Ctrl+Alt+Z undo, Ctrl+Alt+A selection).
+        """Register optional global hotkeys (Ctrl+Alt+Z undo, Ctrl+Alt+A selection, Ctrl+Alt+D dictate).
 
         Silently tolerates RegisterHotKey returning False when another app owns them.
         """
@@ -3973,6 +4371,7 @@ class WinTrayHost:
         for hk_id, vk in (
             (self._HOTKEY_UNDO_ID, ord("Z")),
             (self._HOTKEY_SELECTION_ID, ord("A")),
+            (self._HOTKEY_DICTATE_ID, ord("D")),
         ):
             try:
                 u.UnregisterHotKey(hwnd, hk_id)
@@ -3984,7 +4383,12 @@ class WinTrayHost:
     def _unbind_all_hotkeys(self, hwnd: int) -> None:
         """Unregister primary and optional global hotkeys cleanly during teardown."""
         u = _api().user32
-        for hk_id in (self._HOTKEY_ID, self._HOTKEY_UNDO_ID, self._HOTKEY_SELECTION_ID):
+        for hk_id in (
+            self._HOTKEY_ID,
+            self._HOTKEY_UNDO_ID,
+            self._HOTKEY_SELECTION_ID,
+            self._HOTKEY_DICTATE_ID,
+        ):
             try:
                 u.UnregisterHotKey(hwnd, hk_id)
             except Exception:
@@ -4000,6 +4404,9 @@ class WinTrayHost:
             return True
         if hk_id == self._HOTKEY_SELECTION_ID:
             self._emit("selection_action", prev_foreground=foreground_hwnd())
+            return True
+        if hk_id == self._HOTKEY_DICTATE_ID:
+            self._emit("toggle_dictation", prev_foreground=foreground_hwnd())
             return True
         return False
 
@@ -5109,6 +5516,7 @@ __all__ = [
     "MicRecorder",
     "SingleInstanceGuard",
     "SpeakerPlayer",
+    "TERMINAL_PROCESS_NAMES",
     "VK_NAMES",
     "WinAudioEngine",
     "WinInputDriver",
@@ -5119,13 +5527,19 @@ __all__ = [
     "arrange_rect",
     "audio_device_counts",
     "begin_window_drag",
+    "capture_selected_text_atomic",
     "check_target_uipi",
     "foreground_hwnd",
     "frame_to_screen",
+    "get_clipboard_sequence_number",
+    "get_hwnd_process_name",
     "get_primary_display",
     "get_virtual_screen",
+    "get_window_pid",
     "hide_window",
     "init_dpi",
+    "is_clipboard_excluded_by_os",
+    "is_terminal_hwnd",
     "is_window_visible",
     "normalize_absolute",
     "parse_hotkey",

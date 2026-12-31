@@ -8,7 +8,9 @@ with proactive ~45k-token rollover at quiescence barriers.
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import copy
 import json
 from dataclasses import dataclass, field
 from typing import Any, Literal, Mapping, Sequence
@@ -23,13 +25,25 @@ from ..config import (
     ensure_gemini_base_url,
 )
 from ..providers.base import ToolSpec
-from ..providers.gemini import default_thinking
+from ..providers.gemini import (
+    build_model_tool_turn,
+    default_thinking,
+    extract_thought_signature,
+    inject_skip_thought_signature_validator,
+    preserve_thought_signatures,
+)
 from ..providers.gemini_live import ROLLOVER_TOKEN_THRESHOLD
+from ..quota_tracker import QuotaTracker
 from ..redact import redact
 from .guards import NegationLock, check_answer_contradiction
 
 DEFAULT_GEMINI_BASE_URL = DEFAULT_BASE_URLS["gemini"]
 DEFAULT_TRACK_A_MODEL = "gemini-3.8-flash"
+DEEP_SOLVE_TRACK_A_MODEL = "gemini-3.8-flash"
+FREE_TIER_CASCADE_FALLBACKS: tuple[str, ...] = (
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+)
 DEFAULT_TRACK_B_MODEL = "gemini-4-live"
 MAX_HANDOVER_SUMMARY_CHARS = 400
 
@@ -124,6 +138,17 @@ class TrackAResult:
     contradiction_fixed: bool = False
     usage: dict[str, int] = field(default_factory=dict)
     error: str = ""
+    model_parts: list[dict[str, Any]] = field(default_factory=list)
+
+
+def _validate_planner_model(raw: str) -> str:
+    resolved = _normalize_model_id(raw, DEFAULT_TRACK_A_MODEL)
+    if resolved not in PERMITTED_GEMINI_PLANNER_MODELS:
+        raise ValueError(
+            f"model {resolved!r} is not in PERMITTED_GEMINI_PLANNER_MODELS "
+            f"({', '.join(PERMITTED_GEMINI_PLANNER_MODELS)})"
+        )
+    return resolved
 
 
 def _tool_to_declaration(tool: ToolSpec | Mapping[str, Any]) -> dict[str, Any]:
@@ -155,6 +180,21 @@ def _extract_error_detail(resp: httpx.Response, secret: str) -> str:
     return redact(raw, (secret,))[:400]
 
 
+def _extract_model_parts(data: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Collect candidate parts while preserving raw `thoughtSignature` tokens verbatim."""
+    raw_parts: list[Mapping[str, Any]] = []
+    for cand in data.get("candidates") or ():
+        if not isinstance(cand, Mapping):
+            continue
+        content = cand.get("content")
+        if not isinstance(content, Mapping):
+            continue
+        for part in content.get("parts") or ():
+            if isinstance(part, Mapping):
+                raw_parts.append(part)
+    return preserve_thought_signatures(raw_parts)
+
+
 def _parse_generate_content(data: Mapping[str, Any]) -> tuple[str, list[dict[str, Any]], dict[str, int]]:
     texts: list[str] = []
     tool_calls: list[dict[str, Any]] = []
@@ -173,12 +213,14 @@ def _parse_generate_content(data: Mapping[str, Any]) -> tuple[str, list[dict[str
             fc = part.get("functionCall") or part.get("function_call")
             if isinstance(fc, Mapping) and fc.get("name"):
                 raw_args = fc.get("args")
-                tool_calls.append(
-                    {
-                        "name": str(fc["name"]),
-                        "args": dict(raw_args) if isinstance(raw_args, Mapping) else {},
-                    }
-                )
+                tc: dict[str, Any] = {
+                    "name": str(fc["name"]),
+                    "args": dict(raw_args) if isinstance(raw_args, Mapping) else {},
+                }
+                sig = extract_thought_signature(part)
+                if sig is not None:
+                    tc["thoughtSignature"] = sig
+                tool_calls.append(tc)
 
     usage: dict[str, int] = {}
     meta = data.get("usageMetadata") or data.get("usage_metadata")
@@ -195,6 +237,28 @@ def _parse_generate_content(data: Mapping[str, Any]) -> tuple[str, list[dict[str
     return "".join(texts).strip(), tool_calls, usage
 
 
+def _contents_have_model_calls_or_signatures(contents: Any) -> bool:
+    if not isinstance(contents, Sequence) or isinstance(contents, (str, bytes)):
+        return False
+    for turn in contents:
+        if not isinstance(turn, Mapping):
+            continue
+        if turn.get("role") not in ("model", "assistant"):
+            continue
+        parts = turn.get("parts")
+        if not isinstance(parts, Sequence) or isinstance(parts, (str, bytes)):
+            continue
+        for part in parts:
+            if isinstance(part, Mapping) and (
+                "functionCall" in part
+                or "function_call" in part
+                or "thoughtSignature" in part
+                or "thought_signature" in part
+            ):
+                return True
+    return False
+
+
 class TrackAExecutor:
     """Single-turn atomic `frame + UIA + text` executor for silent Gemini Track A."""
 
@@ -209,6 +273,9 @@ class TrackAExecutor:
         negation_lock: NegationLock | None = None,
         timeout_s: float = 30.0,
         max_tokens: int = 800,
+        quota_tracker: QuotaTracker | None = None,
+        deep_solve: bool = False,
+        enable_cascade: bool | None = None,
     ) -> None:
         if config is not None and not getattr(config, "gemini_only", True):
             raise ValueError("Simmy TrackAExecutor requires Config.gemini_only=True")
@@ -219,12 +286,9 @@ class TrackAExecutor:
         resolved_base = resolved_base.rstrip("/")
         ensure_gemini_base_url(resolved_base)
 
-        resolved_model = _normalize_model_id(model, DEFAULT_TRACK_A_MODEL)
-        if resolved_model not in PERMITTED_GEMINI_PLANNER_MODELS:
-            raise ValueError(
-                f"model {resolved_model!r} is not in PERMITTED_GEMINI_PLANNER_MODELS "
-                f"({', '.join(PERMITTED_GEMINI_PLANNER_MODELS)})"
-            )
+        resolved_model = _validate_planner_model(model)
+        if deep_solve:
+            _validate_planner_model(DEEP_SOLVE_TRACK_A_MODEL)
 
         resolved_key = api_key if api_key is not None else (config.api_key("gemini") if config is not None else None)
         self.base_url: str = resolved_base
@@ -234,6 +298,26 @@ class TrackAExecutor:
         self.negation_lock: NegationLock | None = negation_lock
         self.timeout_s: float = float(timeout_s)
         self.max_tokens: int = int(max_tokens)
+        self.quota_tracker: QuotaTracker | None = quota_tracker
+        self.deep_solve: bool = bool(deep_solve)
+        self._enable_cascade_override: bool | None = None if enable_cascade is None else bool(enable_cascade)
+
+    @property
+    def enable_cascade(self) -> bool:
+        """Whether Free Tier cascade failover on HTTP 429/503/504 is enabled."""
+        if self._enable_cascade_override is not None:
+            return self._enable_cascade_override
+        return self._http_client is None
+
+    @enable_cascade.setter
+    def enable_cascade(self, value: bool | None) -> None:
+        self._enable_cascade_override = None if value is None else bool(value)
+
+    def _resolve_turn_model(self, *, deep_solve: bool | None = None) -> str:
+        use_deep = self.deep_solve if deep_solve is None else bool(deep_solve)
+        if use_deep:
+            return _validate_planner_model(DEEP_SOLVE_TRACK_A_MODEL)
+        return _validate_planner_model(self.model)
 
     def build_payload(
         self,
@@ -245,8 +329,11 @@ class TrackAExecutor:
         tools: Sequence[ToolSpec | Mapping[str, Any]] = (),
         max_tokens: int | None = None,
         extra_contents: Sequence[Mapping[str, Any]] = (),
+        model: str | None = None,
+        skip_thought_signature_validator: bool = False,
     ) -> dict[str, Any]:
         """Construct one atomic `contents[0].parts` payload binding JPEG + UIA + prompt."""
+        effective_model = _validate_planner_model(model) if model is not None else self._resolve_turn_model()
         parts: list[dict[str, Any]] = []
         if jpeg_bytes:
             parts.append(
@@ -263,13 +350,33 @@ class TrackAExecutor:
 
         contents: list[dict[str, Any]] = [{"role": "user", "parts": parts}]
         for turn in extra_contents:
-            contents.append(dict(turn))
+            if not isinstance(turn, Mapping):
+                continue
+            turn_copy = copy.deepcopy(dict(turn))
+            role_raw = str(turn_copy.get("role") or "")
+            if role_raw in ("model", "assistant"):
+                turn_copy["role"] = "model"
+                raw_parts = turn_copy.get("parts")
+                if isinstance(raw_parts, Sequence) and not isinstance(raw_parts, (str, bytes)):
+                    turn_copy["parts"] = preserve_thought_signatures(
+                        raw_parts,
+                        skip_missing=skip_thought_signature_validator,
+                    )
+                elif isinstance(turn_copy.get("tool_calls"), Sequence) and not isinstance(
+                    turn_copy["tool_calls"], (str, bytes)
+                ):
+                    tool_turn = build_model_tool_turn(
+                        turn_copy.pop("tool_calls"),
+                        skip_missing=skip_thought_signature_validator,
+                    )
+                    turn_copy["parts"] = tool_turn["parts"]
+            contents.append(turn_copy)
 
         gen_cfg: dict[str, Any] = {
             "maxOutputTokens": int(max_tokens or self.max_tokens),
             "temperature": 0.2,
         }
-        thinking = default_thinking(self.model)
+        thinking = default_thinking(effective_model)
         if thinking:
             gen_cfg["thinkingConfig"] = dict(thinking)
 
@@ -280,41 +387,97 @@ class TrackAExecutor:
             payload["tools"] = [{"functionDeclarations": [_tool_to_declaration(t) for t in tools]}]
         return payload
 
-    async def _post_generate_content(self, payload: dict[str, Any]) -> tuple[httpx.Response | None, str]:
+    @staticmethod
+    def _adapt_payload_for_fallback(payload: dict[str, Any], fallback_model: str) -> dict[str, Any]:
+        """Adjust thinkingConfig and cross-model thought signatures when cascading models."""
+        adapted = dict(payload)
+        gen_cfg = payload.get("generationConfig")
+        if isinstance(gen_cfg, Mapping):
+            new_gen = copy.deepcopy(dict(gen_cfg))
+            fb_thinking = default_thinking(fallback_model)
+            if fb_thinking:
+                new_gen["thinkingConfig"] = dict(fb_thinking)
+            else:
+                new_gen.pop("thinkingConfig", None)
+            adapted["generationConfig"] = new_gen
+        contents = payload.get("contents")
+        if (
+            isinstance(contents, Sequence)
+            and not isinstance(contents, (str, bytes))
+            and _contents_have_model_calls_or_signatures(contents)
+        ):
+            adapted["contents"] = inject_skip_thought_signature_validator(contents, force=True)
+        return adapted
+
+    async def _post_generate_content_with_model(
+        self,
+        payload: dict[str, Any],
+        *,
+        model: str | None = None,
+        enable_cascade: bool | None = None,
+    ) -> tuple[httpx.Response | None, str, str]:
         ensure_gemini_base_url(self.base_url)
+        primary_model = _validate_planner_model(model) if model is not None else self._resolve_turn_model()
         headers = {
             "x-goog-api-key": self._api_key or "",
             "content-type": "application/json",
         }
-        candidates = [self.model]
-        if self._http_client is None and self.model != "gemini-3.5-flash-lite":
-            candidates.append("gemini-3.5-flash-lite")
+        candidates: list[str] = [primary_model]
+        cascade_active = self.enable_cascade if enable_cascade is None else bool(enable_cascade)
+        if cascade_active:
+            for fb in FREE_TIER_CASCADE_FALLBACKS:
+                if fb in PERMITTED_GEMINI_PLANNER_MODELS and fb not in candidates:
+                    candidates.append(fb)
 
         last_resp: httpx.Response | None = None
         last_err = ""
+        used_model = primary_model
         for idx, model_name in enumerate(candidates):
+            used_model = model_name
             url = f"{self.base_url}/models/{model_name}:generateContent"
+            req_payload = (
+                payload if model_name == primary_model else self._adapt_payload_for_fallback(payload, model_name)
+            )
             try:
                 if self._http_client is not None:
-                    resp = await self._http_client.post(url, headers=headers, json=payload, timeout=self.timeout_s)
-                    return resp, ""
-                async with httpx.AsyncClient(timeout=self.timeout_s) as client:
-                    resp = await client.post(url, headers=headers, json=payload)
+                    resp = await self._http_client.post(url, headers=headers, json=req_payload, timeout=self.timeout_s)
+                else:
+                    async with httpx.AsyncClient(timeout=self.timeout_s) as client:
+                        resp = await client.post(url, headers=headers, json=req_payload)
             except httpx.HTTPError as exc:
                 last_err = redact(f"HTTP transport error: {exc}", (self._api_key or "",))
                 if idx + 1 < len(candidates):
                     continue
-                return None, last_err
+                return None, last_err, used_model
 
-            if resp.status_code in (503, 504) and idx + 1 < len(candidates):
+            if self.quota_tracker is not None:
+                if resp.status_code == 429:
+                    await asyncio.to_thread(self.quota_tracker.record_call, model_name, rate_limited=True)
+                elif 200 <= resp.status_code < 300:
+                    await asyncio.to_thread(self.quota_tracker.record_call, model_name, rate_limited=False)
+
+            if resp.status_code in (429, 503, 504) and idx + 1 < len(candidates):
                 last_resp = resp
                 continue
-            if resp.status_code == 200 and model_name != self.model:
-                self.model = model_name
-            return resp, ""
-        return last_resp, last_err
+            return resp, "", used_model
+        return last_resp, last_err, used_model
 
-    def _error_result_from_response(self, resp: httpx.Response) -> TrackAResult:
+    async def _post_generate_content(
+        self,
+        payload: dict[str, Any],
+        *,
+        model: str | None = None,
+        enable_cascade: bool | None = None,
+    ) -> tuple[httpx.Response | None, str]:
+        resp, err, _used_model = await self._post_generate_content_with_model(
+            payload,
+            model=model,
+            enable_cascade=enable_cascade,
+        )
+        return resp, err
+
+    def _error_result_from_response(self, resp: httpx.Response, *, model: str | None = None) -> TrackAResult:
+        active_model = model or self.model
         detail = _extract_error_detail(resp, self._api_key or "")
         if resp.status_code == 429:
             retry_after = (resp.headers.get("retry-after") or "").strip()
@@ -323,7 +486,7 @@ class TrackAExecutor:
                 ok=False,
                 text="",
                 tool_calls=[],
-                model=self.model,
+                model=active_model,
                 speak=False,
                 error=(
                     f"rate_limited: Google Gemini Free Tier HTTP 429{suffix}. "
@@ -334,7 +497,7 @@ class TrackAExecutor:
             ok=False,
             text="",
             tool_calls=[],
-            model=self.model,
+            model=active_model,
             speak=False,
             error=f"HTTP {resp.status_code}: {detail}",
         )
@@ -398,15 +561,19 @@ class TrackAExecutor:
         negation_lock: NegationLock | None = None,
         target_elements: Mapping[str, Mapping[str, Any]] | None = None,
         max_tokens: int | None = None,
+        deep_solve: bool | None = None,
+        extra_contents: Sequence[Mapping[str, Any]] = (),
+        skip_thought_signature_validator: bool = False,
     ) -> TrackAResult:
         """Execute one silent Track-A turn with NegationLock and 1-shot contradiction retry."""
         ensure_gemini_base_url(self.base_url)
+        turn_model = self._resolve_turn_model(deep_solve=deep_solve)
         if not self._api_key:
             return TrackAResult(
                 ok=False,
                 text="",
                 tool_calls=[],
-                model=self.model,
+                model=turn_model,
                 speak=False,
                 error="no Gemini API key (set GEMINI_API_KEY)",
             )
@@ -418,12 +585,22 @@ class TrackAExecutor:
             system_instruction=system_instruction,
             tools=tools,
             max_tokens=max_tokens,
+            extra_contents=extra_contents,
+            model=turn_model,
+            skip_thought_signature_validator=skip_thought_signature_validator,
         )
-        resp, transport_err = await self._post_generate_content(payload)
+        resp, transport_err, active_model = await self._post_generate_content_with_model(payload, model=turn_model)
         if resp is None:
-            return TrackAResult(ok=False, text="", tool_calls=[], model=self.model, speak=False, error=transport_err)
+            return TrackAResult(
+                ok=False,
+                text="",
+                tool_calls=[],
+                model=active_model,
+                speak=False,
+                error=transport_err,
+            )
         if resp.status_code >= 400:
-            return self._error_result_from_response(resp)
+            return self._error_result_from_response(resp, model=active_model)
 
         try:
             body = resp.json()
@@ -432,12 +609,14 @@ class TrackAExecutor:
                 ok=False,
                 text="",
                 tool_calls=[],
-                model=self.model,
+                model=active_model,
                 speak=False,
                 error="invalid JSON response from Gemini generateContent",
             )
 
-        text, tool_calls, usage = _parse_generate_content(body if isinstance(body, Mapping) else {})
+        body_map = body if isinstance(body, Mapping) else {}
+        text, tool_calls, usage = _parse_generate_content(body_map)
+        model_parts = _extract_model_parts(body_map)
 
         active_lock = negation_lock if negation_lock is not None else self.negation_lock
         blocked = self._check_negation_lock(tool_calls, active_lock, target_elements)
@@ -446,11 +625,12 @@ class TrackAExecutor:
                 ok=False,
                 text="",
                 tool_calls=[],
-                model=self.model,
+                model=active_model,
                 speak=False,
                 blocked_reason=blocked,
                 usage=usage,
                 error=blocked,
+                model_parts=model_parts,
             )
 
         # Deterministic self-contradiction check (covering both text replies and `done(answer=...)`
@@ -458,6 +638,7 @@ class TrackAExecutor:
         contradiction_fixed = False
         correction_prompt, offending_answer = self._find_answer_contradiction(text, tool_calls)
         if correction_prompt is not None:
+            switched_model = active_model != turn_model
             retry_payload = self.build_payload(
                 prompt,
                 jpeg_bytes=jpeg_bytes,
@@ -466,23 +647,34 @@ class TrackAExecutor:
                 tools=tools,
                 max_tokens=max_tokens,
                 extra_contents=(
+                    *extra_contents,
                     {"role": "model", "parts": [{"text": offending_answer}]},
                     {"role": "user", "parts": [{"text": correction_prompt}]},
                 ),
+                model=active_model,
+                skip_thought_signature_validator=skip_thought_signature_validator or switched_model,
             )
-            retry_resp, retry_err = await self._post_generate_content(retry_payload)
+            if switched_model:
+                retry_payload["contents"] = inject_skip_thought_signature_validator(
+                    retry_payload["contents"],
+                    force=True,
+                )
+            retry_resp, retry_err, active_model = await self._post_generate_content_with_model(
+                retry_payload,
+                model=active_model,
+            )
             if retry_resp is None:
                 return TrackAResult(
                     ok=False,
                     text="",
                     tool_calls=[],
-                    model=self.model,
+                    model=active_model,
                     speak=False,
                     usage=usage,
                     error=retry_err,
                 )
             if retry_resp.status_code >= 400:
-                return self._error_result_from_response(retry_resp)
+                return self._error_result_from_response(retry_resp, model=active_model)
             try:
                 retry_body = retry_resp.json()
             except ValueError:
@@ -490,14 +682,14 @@ class TrackAExecutor:
                     ok=False,
                     text="",
                     tool_calls=[],
-                    model=self.model,
+                    model=active_model,
                     speak=False,
                     usage=usage,
                     error="invalid JSON response from Gemini contradiction retry",
                 )
-            retry_text, retry_tools, retry_usage = _parse_generate_content(
-                retry_body if isinstance(retry_body, Mapping) else {}
-            )
+            retry_map = retry_body if isinstance(retry_body, Mapping) else {}
+            retry_text, retry_tools, retry_usage = _parse_generate_content(retry_map)
+            retry_parts = _extract_model_parts(retry_map)
             if retry_usage:
                 usage = retry_usage
             retry_blocked = self._check_negation_lock(retry_tools, active_lock, target_elements)
@@ -506,15 +698,17 @@ class TrackAExecutor:
                     ok=False,
                     text="",
                     tool_calls=[],
-                    model=self.model,
+                    model=active_model,
                     speak=False,
                     blocked_reason=retry_blocked,
                     usage=usage,
                     error=retry_blocked,
+                    model_parts=retry_parts,
                 )
             if retry_text or retry_tools:
                 text = retry_text
                 tool_calls = retry_tools
+                model_parts = retry_parts
                 post_corr, _ = self._find_answer_contradiction(retry_text, retry_tools)
                 contradiction_fixed = post_corr is None
 
@@ -522,10 +716,11 @@ class TrackAExecutor:
             ok=True,
             text=text,
             tool_calls=tool_calls,
-            model=self.model,
+            model=active_model,
             speak=False,
             contradiction_fixed=contradiction_fixed,
             usage=usage,
+            model_parts=model_parts,
         )
 
 

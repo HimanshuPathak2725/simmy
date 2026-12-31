@@ -3057,6 +3057,15 @@
         <div class="bar-divider" aria-hidden="true"></div>
 
         <div class="bar-tools">
+          <button id="dictateBtn" class="icon-btn" type="button" title="Dictate &amp; Polish Anywhere (Ctrl+Alt+D)" aria-label="Dictate at cursor">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"></path>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+              <path d="M17 19h4"></path>
+              <path d="M19 17v4"></path>
+            </svg>
+          </button>
+
           <button id="snipBtn" class="icon-btn" type="button" title="Region-Snip Ask" aria-label="Region-Snip Ask">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M6 2v4H2"></path>
@@ -3389,6 +3398,23 @@
                 <div class="setting-sub">Visual grounding &amp; resilient fallback planner</div>
               </div>
               <div id="plannerModelPills" class="model-pills"></div>
+            </div>
+
+            <div class="setting-row">
+              <div class="setting-meta">
+                <div class="setting-title">Deep Solve (Gemini 3.8 Flash)</div>
+                <div class="setting-sub">Use stronger reasoning on Track A turns (uses stricter Free Tier daily budget)</div>
+              </div>
+              <div class="setting-control">
+                <button id="toggleDeepSolve" class="toggle-switch" type="button" role="switch" aria-label="Deep Solve"></button>
+              </div>
+            </div>
+
+            <div class="setting-row stacked">
+              <div class="setting-meta">
+                <div class="setting-title">Free-Tier Usage Today (Local)</div>
+                <div id="quotaSummaryText" class="setting-sub">No Gemini requests recorded today (resets midnight Pacific).</div>
+              </div>
             </div>
           </div>
         </div>
@@ -3875,6 +3901,8 @@
     state: 'idle',
     mic_on: false,
     live_on: false,
+    dictating: false,
+    quota: null,
     action_status: '',
     mic_level: 0,
     overlay_count: 0,
@@ -3909,6 +3937,7 @@
       speaker_device_id: '',
       echo_guard: true,
       live_primary: true,
+      deep_solve: false,
       live_model: 'gemini-3.8-live',
       planner_model: 'gemini-3.5-flash-lite',
       custom_instructions: '',
@@ -3961,6 +3990,7 @@
     stopBtn: $('stopBtn'),
     sendBtn: $('sendBtn'),
     moreMenuBtn: $('moreMenuBtn'),
+    dictateBtn: $('dictateBtn'),
     snipBtn: $('snipBtn'),
     chatBtn: $('chatBtn'),
     settingsBtn: $('settingsBtn'),
@@ -4006,6 +4036,8 @@
     audioLiveText: $('audioLiveText'),
     voiceQuickToggleBtn: $('voiceQuickToggleBtn'),
     toggleLivePrimary: $('toggleLivePrimary'),
+    toggleDeepSolve: $('toggleDeepSolve'),
+    quotaSummaryText: $('quotaSummaryText'),
     liveModelPills: $('liveModelPills'),
     plannerModelPills: $('plannerModelPills'),
     settingsKeyHintSub: $('settingsKeyHintSub'),
@@ -4232,6 +4264,13 @@
         }
         if (typeof msg.brain_ready === 'boolean') app.brain_ready = msg.brain_ready;
 
+        if (msg.quota && typeof msg.quota === 'object') {
+          app.quota = msg.quota;
+        }
+        app.dictating = Boolean(msg.dictating);
+        if (els.dictateBtn) {
+          els.dictateBtn.classList.toggle('active', app.dictating);
+        }
         if (msg.models && typeof msg.models === 'object') {
           if (Array.isArray(msg.models.live) && msg.models.live.length) {
             app.models.live = msg.models.live;
@@ -4406,6 +4445,22 @@
         break;
       }
 
+      case 'quota': {
+        if (msg.quota && typeof msg.quota === 'object') {
+          app.quota = msg.quota;
+          renderQuotaSummary();
+        }
+        break;
+      }
+
+      case 'dictation_state': {
+        app.dictating = Boolean(msg.recording);
+        if (els.dictateBtn) {
+          els.dictateBtn.classList.toggle('active', app.dictating);
+        }
+        break;
+      }
+
       case 'toast': {
         if (typeof msg.message === 'string' && msg.message.trim()) {
           showToast(msg.message.trim(), msg.ok === false);
@@ -4553,6 +4608,7 @@
   function requestSettingsDynamicData() {
     sendUI({ type: 'list_audio_devices' });
     sendUI({ type: 'list_skills' });
+    sendUI({ type: 'quota_status' });
     if (els.vfsFileSelect) {
       sendUI({ type: 'vfs_read', filename: els.vfsFileSelect.value || 'notes.md' });
     }
@@ -5468,6 +5524,24 @@
     return 'balanced';
   }
 
+  function renderQuotaSummary() {
+    if (!els.quotaSummaryText) return;
+    const q = app.quota;
+    if (!q || !q.models || typeof q.models !== 'object') {
+      els.quotaSummaryText.textContent = 'No Gemini requests recorded today (resets midnight Pacific).';
+      return;
+    }
+    const parts = Object.entries(q.models)
+      .filter(([, info]) => info && Number(info.used || 0) > 0)
+      .map(([name, info]) => {
+        const hint = info.limit_hint ? `/${info.limit_hint}` : '';
+        return `${name}: ${info.used}${hint}`;
+      });
+    els.quotaSummaryText.textContent = parts.length
+      ? `${parts.join(' · ')} (resets midnight PT)`
+      : 'No Gemini requests recorded today (resets midnight Pacific).';
+  }
+
   function renderSettings() {
     updateSegmented(els.settingsTabSeg, app.settingsTab, 'data-tab');
     updateSegmented(els.segTheme, app.settings.theme === 'light' ? 'light' : 'dark');
@@ -5479,6 +5553,8 @@
     setToggle(els.toggleMuteReplies, Boolean(app.settings.mute_replies));
     setToggle(els.toggleEchoGuard, app.settings.echo_guard !== false);
     setToggle(els.toggleLivePrimary, app.settings.live_primary !== false);
+    if (els.toggleDeepSolve) setToggle(els.toggleDeepSolve, Boolean(app.settings.deep_solve));
+    renderQuotaSummary();
 
     els.voiceAudioSub.textContent = app.audio_info || 'Ready for real-time voice';
     els.audioStatusDetail.textContent = app.audio_info || 'Default Windows audio device';
@@ -5855,6 +5931,12 @@
       });
     }
 
+    if (els.dictateBtn) {
+      els.dictateBtn.addEventListener('click', () => {
+        sendUI({ type: 'toggle_dictation' });
+      });
+    }
+
     // True 120 FPS native Win32 GetCursorPos window dragging + double-click to maximize/restore!
     document.addEventListener('mousedown', (e) => {
       if (e.button !== 0) return;
@@ -6122,6 +6204,8 @@
       });
       if (app.settingsTab === 'voice') {
         sendUI({ type: 'list_audio_devices' });
+      } else if (app.settingsTab === 'models') {
+        sendUI({ type: 'quota_status' });
       } else if (app.settingsTab === 'memory') {
         sendUI({ type: 'list_skills' });
         if (els.vfsFileSelect) {
@@ -6190,6 +6274,14 @@
       setToggle(els.toggleEchoGuard, next);
       patchSettings({ echo_guard: next });
     });
+
+    if (els.toggleDeepSolve) {
+      els.toggleDeepSolve.addEventListener('click', () => {
+        const next = !Boolean(app.settings.deep_solve);
+        setToggle(els.toggleDeepSolve, next);
+        patchSettings({ deep_solve: next });
+      });
+    }
 
     if (els.micDeviceSelect) {
       els.micDeviceSelect.addEventListener('change', () => {

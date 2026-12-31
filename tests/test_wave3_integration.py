@@ -308,28 +308,34 @@ def test_win_tray_host_registers_optional_hotkeys_tolerates_conflicts_and_dispat
     assert tray._HOTKEY_UNDO_ID == 2
     assert tray._HOTKEY_SELECTION_ID == 3
 
-    # Optional hotkeys register Ctrl+Alt+Z (id=2) and Ctrl+Alt+A (id=3) and silently tolerate conflict on id=3
+    # Optional hotkeys register Ctrl+Alt+Z (id=2), Ctrl+Alt+A (id=3), and Ctrl+Alt+D (id=4)
     res = tray._bind_optional_hotkeys(0x9001)
-    assert res == {2: True, 3: False}
+    assert res == {2: True, 3: False, 4: True}
     undo_reg = next(item for item in registered if item[1] == 2)
     sel_reg = next(item for item in registered if item[1] == 3)
+    dict_reg = next(item for item in registered if item[1] == 4)
     assert (undo_reg[2] & (win_native.MOD_CONTROL | win_native.MOD_ALT)) == (
         win_native.MOD_CONTROL | win_native.MOD_ALT
     )
     assert undo_reg[3] == ord("Z")
     assert (sel_reg[2] & (win_native.MOD_CONTROL | win_native.MOD_ALT)) == (win_native.MOD_CONTROL | win_native.MOD_ALT)
     assert sel_reg[3] == ord("A")
+    assert (dict_reg[2] & (win_native.MOD_CONTROL | win_native.MOD_ALT)) == (
+        win_native.MOD_CONTROL | win_native.MOD_ALT
+    )
+    assert dict_reg[3] == ord("D")
 
-    # Dispatching hotkey 2 and hotkey 3 fires "undo_last" and "selection_action"
+    # Dispatching hotkey 2, 3, and 4 fires "undo_last", "selection_action", and "toggle_dictation"
     assert tray._dispatch_hotkey(2) is True
     assert tray._dispatch_hotkey(3) is True
-    assert [e[0] for e in emitted] == ["undo_last", "selection_action"]
+    assert tray._dispatch_hotkey(4) is True
+    assert [e[0] for e in emitted] == ["undo_last", "selection_action", "toggle_dictation"]
     assert emitted[0][1]["prev_foreground"] == 0x3333
 
-    # Teardown unregisters all 3 hotkey IDs cleanly
+    # Teardown unregisters all 4 hotkey IDs cleanly
     unregistered.clear()
     tray._unbind_all_hotkeys(0x9001)
-    assert [hk_id for _, hk_id in unregistered] == [1, 2, 3]
+    assert [hk_id for _, hk_id in unregistered] == [1, 2, 3, 4]
 
 
 def test_undo_last_restores_clipboard_and_window_geometry_at_zero_tokens(tmp_path: Path, monkeypatch):

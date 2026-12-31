@@ -584,6 +584,19 @@ def clipboard_read(max_chars: int = 4000) -> dict[str, Any]:
     if sys.platform != "win32":
         return {"ok": False, "error": "Clipboard access is only available on Windows"}
     try:
+        from .. import win_native as _wn
+
+        excluded_fn = getattr(_wn, "is_clipboard_excluded_by_os", None)
+        if callable(excluded_fn) and bool(excluded_fn()):
+            return {
+                "ok": False,
+                "blocked": True,
+                "text": "",
+                "error": "Clipboard content is marked private by a password manager.",
+            }
+    except Exception:
+        pass
+    try:
         raw = _win_get_clipboard_text()
     except Exception as exc:
         return {"ok": False, "error": f"Could not read clipboard: {exc}"}
