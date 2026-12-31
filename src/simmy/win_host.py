@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from . import __version__ as SIMMY_VERSION
 from . import redact as redact_mod
 from . import win_audio, win_capture, win_uia
 from .brain.dual_track import TrackAExecutor, TrackRouter
@@ -90,6 +91,17 @@ from .slash_commands import (
     SlashCommandRouter,
     SmartClipboardHistory,
     TimerManager,
+)
+from .update_checker import (
+    UpdateChecker,
+    UpdateCheckError,
+    UpdateStateStore,
+    cleanup_stale_updates,
+    detect_install_channel,
+    download_verified_msi,
+    parse_stable_semver,
+    spawn_msi_upgrade_handoff,
+    validate_update_url,
 )
 from .vfs_memory import VFSMemoryError, VFSMemoryStore, VFSSecretError
 from .win_audio import (
@@ -322,6 +334,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "target_app": "",
     "auto_resume_on_idle": False,
     "autostart_on_login": False,
+    "check_updates": True,
     "window_pos": None,
 }
 
@@ -419,6 +432,7 @@ def sanitize_settings(raw: dict[str, Any] | None) -> dict[str, Any]:
         "private_scope",
         "auto_resume_on_idle",
         "autostart_on_login",
+        "check_updates",
     ):
         out[bkey] = _as_bool(out.get(bkey), bool(DEFAULT_SETTINGS[bkey]))
 
@@ -1099,6 +1113,21 @@ class SimmyHost:
         self._dictation_polish_fn: Any = None
         self._last_insert_result: dict[str, Any] | None = None
         self._selection_atomic_capture_fn: Any = None
+        self.install_channel = detect_install_channel()
+        self.update_state = UpdateStateStore(
+            path=(settings_file.parent / "update_state.json") if settings_file is not None else None
+        )
+        self.update_checker = UpdateChecker(
+            current_version=SIMMY_VERSION,
+            channel_info=self.install_channel,
+            state_store=self.update_state,
+        )
+        self._update_lock: asyncio.Lock = asyncio.Lock()
+        self._update_http_client: Any = None
+        self._update_download_fn: Any = None
+        self._update_handoff_fn: Any = None
+        self._update_handoff_launched: bool = False
+        self._last_update_info: dict[str, Any] = self._initial_update_payload()
         self.slash_router = SlashCommandRouter(
             clipboard_history=self.clipboard_history,
             undo_stack=self.undo_stack,
@@ -1222,11 +1251,38 @@ class SimmyHost:
         self.full_duplex_audio = value
 
     # ----------------------------------------------------------- init / state
+    def _initial_update_payload(self) -> dict[str, Any]:
+        ch = self.install_channel
+        if ch.store_managed or ch.channel == "msix":
+            return {
+                "status": "store_managed",
+                "current_version": SIMMY_VERSION,
+                "channel": ch.channel,
+                "channel_info": ch.to_dict(),
+                "message": "Updates are managed automatically by Microsoft Store.",
+            }
+        if ch.channel == "source":
+            return {
+                "status": "dev_source",
+                "current_version": SIMMY_VERSION,
+                "channel": ch.channel,
+                "channel_info": ch.to_dict(),
+                "message": "Running from a local source checkout.",
+            }
+        return {
+            "status": "up_to_date",
+            "current_version": SIMMY_VERSION,
+            "channel": ch.channel,
+            "channel_info": ch.to_dict(),
+            "message": f"Simmy v{SIMMY_VERSION} installed.",
+        }
+
     def init_payload(self) -> dict[str, Any]:
         has_key = has_gemini_api_key()
         key_hint = mask_api_key(load_gemini_api_key()) if has_key else ""
         return {
             "type": "init",
+            "version": SIMMY_VERSION,
             "settings": copy.deepcopy(self.settings),
             "has_key": has_key,
             "key_hint": key_hint,
@@ -1241,6 +1297,7 @@ class SimmyHost:
             },
             "quota": self.quota_tracker.summary(),
             "dictating": bool(self.dictation.is_recording),
+            "update": copy.deepcopy(self._last_update_info),
         }
 
     def append_chat_history(self, role: str, text: str) -> dict[str, Any] | None:
@@ -1464,6 +1521,12 @@ class SimmyHost:
             await self._handle_cancel_dictation()
         elif kind == "quota_status":
             await self.broadcast_ui({"type": "quota", "quota": self.quota_tracker.summary()})
+        elif kind == "check_updates":
+            await self._handle_check_updates(manual=True)
+        elif kind == "skip_update_version":
+            await self._handle_skip_update_version(msg)
+        elif kind == "install_update":
+            await self._handle_install_update()
 
     async def _wait_for_brain(self, timeout_s: float = 5.0) -> bool:
         deadline = time.monotonic() + timeout_s
@@ -3541,6 +3604,198 @@ class SimmyHost:
         if not opened and sys.platform == "win32":
             await self.emit_log("Could not open external link in browser.")
         return opened
+
+    async def _handle_check_updates(self, *, manual: bool = False) -> dict[str, Any]:
+        """Check for newer Simmy releases; strictly disabled on Microsoft Store MSIX builds."""
+        async with self._update_lock:
+            if self.install_channel.store_managed or self.install_channel.channel == "msix":
+                info = self._initial_update_payload()
+                self._last_update_info = info
+                await self.broadcast_ui({"type": "update_status", "update": info})
+                return info
+
+            try:
+                result = await self.update_checker.check(
+                    manual=manual,
+                    http_client=self._update_http_client,
+                )
+                info = result.to_dict()
+            except Exception as exc:
+                info = {
+                    **self._initial_update_payload(),
+                    "status": "error",
+                    "error": str(exc)[:180],
+                    "message": "Could not check for updates right now.",
+                }
+
+            was_throttled = info.get("status") == "throttled"
+            if was_throttled and self._last_update_info.get("status") == "available":
+                broadcast_info = self._last_update_info
+            else:
+                self._last_update_info = info
+                broadcast_info = info
+
+            await self.broadcast_ui({"type": "update_status", "update": broadcast_info})
+            if manual:
+                if was_throttled:
+                    await self.broadcast_ui(
+                        {
+                            "type": "toast",
+                            "ok": True,
+                            "message": "Please wait 30 seconds before checking for updates again.",
+                        }
+                    )
+                elif broadcast_info.get("status") == "available":
+                    ver = str(broadcast_info.get("latest_version") or "")
+                    await self.broadcast_ui({"type": "toast", "ok": True, "message": f"Simmy v{ver} is available."})
+                elif broadcast_info.get("status") == "up_to_date":
+                    await self.broadcast_ui(
+                        {"type": "toast", "ok": True, "message": f"Simmy v{SIMMY_VERSION} is up to date."}
+                    )
+                elif broadcast_info.get("status") == "error":
+                    await self.broadcast_ui(
+                        {
+                            "type": "toast",
+                            "ok": False,
+                            "message": str(broadcast_info.get("message") or "Update check failed."),
+                        }
+                    )
+            return broadcast_info
+
+    async def _handle_skip_update_version(self, msg: dict[str, Any]) -> dict[str, Any]:
+        async with self._update_lock:
+            if self.install_channel.store_managed or self.install_channel.channel == "msix":
+                return self._last_update_info
+            ver = str(msg.get("version") or self._last_update_info.get("latest_version") or "").strip()
+            parsed = parse_stable_semver(ver)
+            if parsed is None:
+                return self._last_update_info
+            clean_ver = f"{parsed[0]}.{parsed[1]}.{parsed[2]}"
+            await asyncio.to_thread(self.update_checker.dismiss_version, clean_ver)
+            self._last_update_info = {**self._last_update_info, "dismissed": True}
+            await self.broadcast_ui({"type": "update_status", "update": self._last_update_info})
+            await self.broadcast_ui({"type": "toast", "ok": True, "message": f"Skipped update v{clean_ver}."})
+            return self._last_update_info
+
+    async def _handle_install_update(self) -> dict[str, Any]:
+        """Download, SHA-256 verify, and hand off an MSI upgrade (strictly refused on MSIX)."""
+        if self.install_channel.store_managed or self.install_channel.channel == "msix":
+            err = {"ok": False, "error": "Updates are managed automatically by Microsoft Store."}
+            await self.broadcast_ui({"type": "update_status", "update": self._last_update_info})
+            await self.broadcast_ui({"type": "toast", "ok": False, "message": err["error"]})
+            return err
+
+        if self.stop_event.is_set() or self._update_handoff_launched or bool(self._last_update_info.get("installing")):
+            return {"ok": False, "error": "Update is already in progress."}
+
+        async with self._update_lock:
+            if self.install_channel.store_managed or self.install_channel.channel == "msix":
+                err = {"ok": False, "error": "Updates are managed automatically by Microsoft Store."}
+                await self.broadcast_ui({"type": "update_status", "update": self._last_update_info})
+                await self.broadcast_ui({"type": "toast", "ok": False, "message": err["error"]})
+                return err
+
+            if self.stop_event.is_set() or self._update_handoff_launched:
+                return {"ok": False, "error": "Update is already in progress."}
+
+            info = dict(self._last_update_info)
+            latest_ver = str(info.get("latest_version") or "").strip()
+            if info.get("status") != "available" or not latest_ver:
+                err = {"ok": False, "error": "No verified update is currently available."}
+                await self.broadcast_ui({"type": "update_status", "update": self._last_update_info})
+                await self.broadcast_ui({"type": "toast", "ok": False, "message": err["error"]})
+                return err
+
+            if not self.install_channel.can_auto_install:
+                cmd = str(self.install_channel.upgrade_command or "").strip()
+                rel_url = str(info.get("release_url") or "").strip()
+                if rel_url:
+                    with contextlib.suppress(Exception):
+                        validate_update_url(rel_url)
+                        await asyncio.to_thread(open_external_https_url, rel_url)
+                toast = (
+                    f"Run `{cmd}` or download v{latest_ver} from the release page."
+                    if cmd
+                    else f"Opened Simmy v{latest_ver} release page."
+                )
+                await self.broadcast_ui({"type": "update_status", "update": self._last_update_info})
+                await self.broadcast_ui({"type": "toast", "ok": True, "message": toast})
+                return {"ok": True, "mode": "external", "version": latest_ver}
+
+            msi_url = str(info.get("msi_url") or "").strip()
+            checksums_url = str(info.get("checksums_url") or "").strip()
+            if not msi_url or not checksums_url:
+                err = {"ok": False, "error": "Release metadata is missing verified MSI download URLs."}
+                await self.broadcast_ui({"type": "update_status", "update": self._last_update_info})
+                await self.broadcast_ui({"type": "toast", "ok": False, "message": err["error"]})
+                return err
+
+            installing_info = {**info, "installing": True, "message": f"Downloading Simmy v{latest_ver}..."}
+            self._last_update_info = installing_info
+            await self.broadcast_ui({"type": "update_status", "update": installing_info})
+            try:
+                dl_fn = self._update_download_fn if callable(self._update_download_fn) else download_verified_msi
+                dl_kwargs = _filter_supported_kwargs(
+                    dl_fn,
+                    {
+                        "http_client": self._update_http_client,
+                        "channel_info": self.install_channel,
+                        "expected_sha256": str(info.get("msi_sha256") or ""),
+                    },
+                )
+                msi_path = await dl_fn(
+                    msi_url,
+                    checksums_url,
+                    latest_ver,
+                    **dl_kwargs,
+                )
+                handoff_fn = self._update_handoff_fn if callable(self._update_handoff_fn) else spawn_msi_upgrade_handoff
+                launched = await asyncio.to_thread(
+                    handoff_fn,
+                    msi_path,
+                    channel_info=self.install_channel,
+                )
+            except (UpdateCheckError, Exception) as exc:
+                err_msg = str(exc)[:180] or "Update download failed."
+                reset_info = {**info, "installing": False}
+                self._last_update_info = reset_info
+                await self.broadcast_ui({"type": "update_status", "update": reset_info})
+                await self.broadcast_ui({"type": "toast", "ok": False, "message": err_msg})
+                return {"ok": False, "error": err_msg}
+
+            if not launched:
+                reset_info = {**info, "installing": False}
+                self._last_update_info = reset_info
+                await self.broadcast_ui({"type": "update_status", "update": reset_info})
+                await self.broadcast_ui(
+                    {"type": "toast", "ok": False, "message": "Could not launch Windows Installer handoff."}
+                )
+                return {"ok": False, "error": "Could not launch Windows Installer handoff."}
+
+            self._update_handoff_launched = True
+            await self.broadcast_ui(
+                {"type": "toast", "ok": True, "message": f"Restarting Simmy to install v{latest_ver}..."}
+            )
+            self.request_shutdown()
+            return {"ok": True, "mode": "msi_handoff", "version": latest_ver, "msi_path": str(msi_path)}
+
+    async def _background_update_check_loop(self) -> None:
+        """Clean up stale downloads and run one quiet 24h-throttled update check 25s after boot."""
+        if self.install_channel.store_managed or self.install_channel.channel == "msix":
+            return
+        with contextlib.suppress(Exception):
+            await asyncio.to_thread(cleanup_stale_updates)
+        if not self.install_channel.can_self_check or not self.settings.get("check_updates", True):
+            return
+        try:
+            await asyncio.wait_for(self.stop_event.wait(), timeout=25.0)
+            return
+        except asyncio.TimeoutError:
+            pass
+        if self.stop_event.is_set():
+            return
+        with contextlib.suppress(Exception):
+            await self._handle_check_updates(manual=False)
 
     def _sync_volume_ducker_pids(self) -> None:
         ducker = self.volume_ducker
@@ -5651,6 +5906,7 @@ class SimmyHost:
 
         client_task = asyncio.create_task(self._brain_client_loop())
         pump_task = asyncio.create_task(self._media_pump_loop())
+        update_task = asyncio.create_task(self._background_update_check_loop())
         watch_task: asyncio.Task[Any] | None = None
 
         if sys.platform == "win32":
@@ -5677,11 +5933,11 @@ class SimmyHost:
                     await self.broadcast_ui({"type": "dictation_state", "recording": False})
             if server is not None:
                 server.should_exit = True
-            for t in (pump_task, client_task, watch_task):
+            for t in (pump_task, client_task, update_task, watch_task):
                 if t is not None and not t.done():
                     t.cancel()
             await asyncio.gather(
-                *[t for t in (pump_task, client_task, watch_task, server_task) if t is not None],
+                *[t for t in (pump_task, client_task, update_task, watch_task, server_task) if t is not None],
                 return_exceptions=True,
             )
             if control_cm is not None:

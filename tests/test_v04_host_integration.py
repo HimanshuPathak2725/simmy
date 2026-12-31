@@ -592,3 +592,501 @@ def test_simmy_glass_html_tracks_quota_and_dictating_state_and_passes_node_check
             assert res.returncode == 0, f"JS syntax error: {res.stderr}"
         finally:
             tmp_js.unlink(missing_ok=True)
+
+
+def test_host_update_checker_blocks_msix_and_handles_msi_upgrade_handoff(tmp_path: Path):
+    import json
+
+    import httpx
+
+    from simmy.update_checker import InstallChannelInfo, UpdateChecker
+
+    async def run() -> None:
+        # 1. Microsoft Store MSIX build MUST make zero network requests and refuse install_update
+        msix_host = SimmyHost(
+            settings=dict(DEFAULT_SETTINGS),
+            settings_file=tmp_path / "msix" / "settings.json",
+            chat_history_file=tmp_path / "msix" / "chat_history.json",
+        )
+        msix_ch = InstallChannelInfo(channel="msix", store_managed=True, can_self_check=False, can_auto_install=False)
+        msix_host.install_channel = msix_ch
+        msix_host.update_checker = UpdateChecker(
+            current_version="0.3.3",
+            channel_info=msix_ch,
+            state_store=msix_host.update_state,
+        )
+        msix_broadcasts: list[dict[str, Any]] = []
+
+        async def msix_spy(m: dict[str, Any]) -> None:
+            msix_broadcasts.append(m)
+
+        msix_host.broadcast_ui = msix_spy  # type: ignore[method-assign]
+        network_hits = 0
+
+        def fail_transport(_req: httpx.Request) -> httpx.Response:
+            nonlocal network_hits
+            network_hits += 1
+            return httpx.Response(500)
+
+        msix_host._update_http_client = httpx.AsyncClient(transport=httpx.MockTransport(fail_transport))
+        try:
+            res_chk = await msix_host._handle_check_updates(manual=True)
+            assert res_chk["status"] == "store_managed"
+            assert network_hits == 0
+
+            res_inst = await msix_host._handle_install_update()
+            assert res_inst["ok"] is False
+            assert "Microsoft Store" in res_inst["error"]
+            assert network_hits == 0
+        finally:
+            await msix_host._update_http_client.aclose()
+
+        # 2. Direct MSI build: check -> available -> skip -> install handoff triggers clean shutdown
+        msi_host = SimmyHost(
+            settings=dict(DEFAULT_SETTINGS),
+            settings_file=tmp_path / "msi" / "settings.json",
+            chat_history_file=tmp_path / "msi" / "chat_history.json",
+        )
+        msi_ch = InstallChannelInfo(channel="msi", store_managed=False, can_self_check=True, can_auto_install=True)
+        msi_host.install_channel = msi_ch
+        msi_host.update_checker = UpdateChecker(
+            current_version="0.3.3",
+            channel_info=msi_ch,
+            state_store=msi_host.update_state,
+        )
+        msi_broadcasts: list[dict[str, Any]] = []
+
+        async def msi_spy(m: dict[str, Any]) -> None:
+            msi_broadcasts.append(m)
+
+        msi_host.broadcast_ui = msi_spy  # type: ignore[method-assign]
+        feed_body = json.dumps(
+            {
+                "tag_name": "v0.4.0",
+                "html_url": "https://github.com/HimanshuPathak2725/simmy/releases/tag/v0.4.0",
+                "published_at": "2027-01-02T00:00:00Z",
+                "msi": {
+                    "name": "Simmy-0.4.0-x64.msi",
+                    "size": 14000000,
+                    "browser_download_url": "https://github.com/HimanshuPathak2725/simmy/releases/download/v0.4.0/Simmy-0.4.0-x64.msi",
+                    "sha256": "a" * 64,
+                },
+                "checksums": {
+                    "name": "SHA256SUMS.txt",
+                    "browser_download_url": "https://github.com/HimanshuPathak2725/simmy/releases/download/v0.4.0/SHA256SUMS.txt",
+                },
+            }
+        )
+        msi_host._update_http_client = httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda _req: httpx.Response(200, text=feed_body, headers={"content-type": "application/json"})
+            )
+        )
+        try:
+            avail = await msi_host._handle_check_updates(manual=True)
+            assert avail["status"] == "available"
+            assert avail["latest_version"] == "0.4.0"
+            assert avail["dismissed"] is False
+
+            # Skip version persists dismissal
+            skipped = await msi_host._handle_skip_update_version({"version": "0.4.0"})
+            assert skipped["dismissed"] is True
+
+            # Install update downloads verified MSI, launches handoff, and triggers clean shutdown
+            fake_msi = tmp_path / "Simmy-0.4.0-x64.msi"
+            fake_msi.write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 64)
+            handoff_calls: list[Path] = []
+
+            async def fake_dl(*_a: Any, **_kw: Any) -> Path:
+                return fake_msi
+
+            def fake_handoff(path: Path, **_kw: Any) -> bool:
+                handoff_calls.append(path)
+                return True
+
+            msi_host._update_download_fn = fake_dl
+            msi_host._update_handoff_fn = fake_handoff
+            res_up = await msi_host._handle_install_update()
+            assert res_up["ok"] is True
+            assert res_up["mode"] == "msi_handoff"
+            assert handoff_calls == [fake_msi]
+            assert msi_host.stop_event.is_set() is True
+        finally:
+            await msi_host._update_http_client.aclose()
+
+    asyncio.run(run())
+
+
+def test_msix_background_loop_and_skip_make_zero_http_and_zero_state_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import httpx
+
+    import simmy.win_host as win_host_mod
+    from simmy.update_checker import InstallChannelInfo, UpdateChecker
+
+    async def run() -> None:
+        msix_host = SimmyHost(
+            settings=dict(DEFAULT_SETTINGS),
+            settings_file=tmp_path / "msix" / "settings.json",
+            chat_history_file=tmp_path / "msix" / "chat_history.json",
+        )
+        msix_ch = InstallChannelInfo(channel="msix", store_managed=True, can_self_check=False, can_auto_install=False)
+        msix_host.install_channel = msix_ch
+        msix_host.update_checker = UpdateChecker(
+            current_version="0.3.3",
+            channel_info=msix_ch,
+            state_store=msix_host.update_state,
+        )
+        msix_host._last_update_info = msix_host._initial_update_payload()
+
+        broadcasts: list[dict[str, Any]] = []
+
+        async def spy(m: dict[str, Any]) -> None:
+            broadcasts.append(m)
+
+        msix_host.broadcast_ui = spy  # type: ignore[method-assign]
+        network_hits = 0
+        cleanup_hits = 0
+
+        def fail_transport(_req: httpx.Request) -> httpx.Response:
+            nonlocal network_hits
+            network_hits += 1
+            return httpx.Response(500)
+
+        def fail_cleanup(*_a: Any, **_kw: Any) -> list[Path]:
+            nonlocal cleanup_hits
+            cleanup_hits += 1
+            return []
+
+        monkeypatch.setattr(win_host_mod, "cleanup_stale_updates", fail_cleanup)
+        msix_host._update_http_client = httpx.AsyncClient(transport=httpx.MockTransport(fail_transport))
+        try:
+            await msix_host._background_update_check_loop()
+            assert network_hits == 0
+            assert cleanup_hits == 0
+            assert not msix_host.update_state.path.exists()
+
+            res_skip = await msix_host._handle_skip_update_version({"version": "0.4.0"})
+            assert res_skip["status"] == "store_managed"
+            assert network_hits == 0
+            assert not msix_host.update_state.path.exists()
+            assert broadcasts == []
+        finally:
+            await msix_host._update_http_client.aclose()
+
+        # Non-MSIX channel must still reject invalid SemVer strings without writing disk state
+        msi_host = SimmyHost(
+            settings=dict(DEFAULT_SETTINGS),
+            settings_file=tmp_path / "msi_invalid_skip" / "settings.json",
+            chat_history_file=tmp_path / "msi_invalid_skip" / "chat_history.json",
+        )
+        msi_ch = InstallChannelInfo(channel="msi", store_managed=False, can_self_check=True, can_auto_install=True)
+        msi_host.install_channel = msi_ch
+        msi_host.update_checker = UpdateChecker(
+            current_version="0.3.3",
+            channel_info=msi_ch,
+            state_store=msi_host.update_state,
+        )
+        msi_broadcasts: list[dict[str, Any]] = []
+
+        async def msi_spy(m: dict[str, Any]) -> None:
+            msi_broadcasts.append(m)
+
+        msi_host.broadcast_ui = msi_spy  # type: ignore[method-assign]
+        for bad_ver in ("not-a-version", "0.4.0-rc1", "../0.4.0", "0.4.0\n1.0.0"):
+            out = await msi_host._handle_skip_update_version({"version": bad_ver})
+            assert out.get("dismissed") is not True
+        assert not msi_host.update_state.path.exists()
+        assert msi_broadcasts == []
+
+    asyncio.run(run())
+
+
+def test_throttled_update_check_preserves_available_and_toasts_manual_cooldown(tmp_path: Path):
+    import json
+
+    import httpx
+
+    from simmy.update_checker import InstallChannelInfo, UpdateChecker
+
+    async def run() -> None:
+        host = SimmyHost(
+            settings=dict(DEFAULT_SETTINGS),
+            settings_file=tmp_path / "throttle" / "settings.json",
+            chat_history_file=tmp_path / "throttle" / "chat_history.json",
+        )
+        msi_ch = InstallChannelInfo(channel="msi", store_managed=False, can_self_check=True, can_auto_install=True)
+        host.install_channel = msi_ch
+        host.update_checker = UpdateChecker(
+            current_version="0.3.3",
+            channel_info=msi_ch,
+            state_store=host.update_state,
+        )
+        broadcasts: list[dict[str, Any]] = []
+
+        async def spy(m: dict[str, Any]) -> None:
+            broadcasts.append(m)
+
+        host.broadcast_ui = spy  # type: ignore[method-assign]
+        feed_body = json.dumps(
+            {
+                "tag_name": "v0.4.0",
+                "html_url": "https://github.com/HimanshuPathak2725/simmy/releases/tag/v0.4.0",
+                "published_at": "2027-01-02T00:00:00Z",
+                "msi": {
+                    "name": "Simmy-0.4.0-x64.msi",
+                    "size": 14000000,
+                    "browser_download_url": "https://github.com/HimanshuPathak2725/simmy/releases/download/v0.4.0/Simmy-0.4.0-x64.msi",
+                    "sha256": "b" * 64,
+                },
+                "checksums": {
+                    "name": "SHA256SUMS.txt",
+                    "browser_download_url": "https://github.com/HimanshuPathak2725/simmy/releases/download/v0.4.0/SHA256SUMS.txt",
+                },
+            }
+        )
+        host._update_http_client = httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda _req: httpx.Response(200, text=feed_body, headers={"content-type": "application/json"})
+            )
+        )
+        try:
+            first = await host._handle_check_updates(manual=True)
+            assert first["status"] == "available"
+            assert first["latest_version"] == "0.4.0"
+
+            broadcasts.clear()
+            second = await host._handle_check_updates(manual=True)
+            assert second["status"] == "available"
+            assert host._last_update_info["status"] == "available"
+            assert host._last_update_info["latest_version"] == "0.4.0"
+            assert host._last_update_info["msi_url"].endswith("Simmy-0.4.0-x64.msi")
+            assert host._last_update_info["checksums_url"].endswith("SHA256SUMS.txt")
+
+            status_msgs = [m for m in broadcasts if m.get("type") == "update_status"]
+            toast_msgs = [m for m in broadcasts if m.get("type") == "toast"]
+            assert len(status_msgs) == 1
+            assert status_msgs[0]["update"]["status"] == "available"
+            assert len(toast_msgs) == 1
+            assert "Please wait 30 seconds before checking for updates again." in toast_msgs[0]["message"]
+
+            broadcasts.clear()
+            auto_throttled = await host._handle_check_updates(manual=False)
+            assert auto_throttled["status"] == "available"
+            assert host._last_update_info["status"] == "available"
+            assert [m for m in broadcasts if m.get("type") == "toast"] == []
+        finally:
+            await host._update_http_client.aclose()
+
+    asyncio.run(run())
+
+
+def test_install_update_persists_installing_state_and_rejects_duplicate_handoff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import threading
+
+    import simmy.win_host as win_host_mod
+    from simmy.update_checker import InstallChannelInfo, UpdateCheckError
+
+    async def run() -> None:
+        host = SimmyHost(
+            settings=dict(DEFAULT_SETTINGS),
+            settings_file=tmp_path / "install_race" / "settings.json",
+            chat_history_file=tmp_path / "install_race" / "chat_history.json",
+        )
+        msi_ch = InstallChannelInfo(channel="msi", store_managed=False, can_self_check=True, can_auto_install=True)
+        host.install_channel = msi_ch
+        host._last_update_info = {
+            "status": "available",
+            "current_version": "0.3.3",
+            "latest_version": "0.4.0",
+            "channel": "msi",
+            "channel_info": msi_ch.to_dict(),
+            "release_url": "https://github.com/HimanshuPathak2725/simmy/releases/tag/v0.4.0",
+            "msi_url": "https://github.com/HimanshuPathak2725/simmy/releases/download/v0.4.0/Simmy-0.4.0-x64.msi",
+            "msi_sha256": "c" * 64,
+            "checksums_url": "https://github.com/HimanshuPathak2725/simmy/releases/download/v0.4.0/SHA256SUMS.txt",
+            "dismissed": False,
+            "message": "Simmy 0.4.0 is available.",
+        }
+        broadcasts: list[dict[str, Any]] = []
+
+        async def spy(m: dict[str, Any]) -> None:
+            broadcasts.append(m)
+
+        host.broadcast_ui = spy  # type: ignore[method-assign]
+
+        # 1. Failed download resets installing=False on _last_update_info and init_payload()
+        async def fail_dl(*_a: Any, **_kw: Any) -> Path:
+            raise UpdateCheckError("Simulated download failure")
+
+        host._update_download_fn = fail_dl
+        res_err = await host._handle_install_update()
+        assert res_err["ok"] is False
+        assert host._last_update_info["installing"] is False
+        assert host.init_payload()["update"]["installing"] is False
+        assert host._update_handoff_launched is False
+
+        # 1b. Handoff returning False also resets installing=False, and stubs without expected_sha256 work
+        fake_msi = tmp_path / "Simmy-0.4.0-x64.msi"
+        fake_msi.write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 64)
+
+        async def legacy_stub_dl(
+            _msi_url: str,
+            _checksums_url: str,
+            _ver: str,
+            *,
+            http_client: Any = None,
+            channel_info: Any = None,
+        ) -> Path:
+            _ = (http_client, channel_info)
+            return fake_msi
+
+        host._update_download_fn = legacy_stub_dl
+        host._update_handoff_fn = lambda _path, **_kw: False
+        res_not_launched = await host._handle_install_update()
+        assert res_not_launched["ok"] is False
+        assert host._last_update_info["installing"] is False
+        assert host.init_payload()["update"]["installing"] is False
+        assert host._update_handoff_launched is False
+
+        # 2. In-flight download persists installing=True for init_payload(), passes expected_sha256,
+        # and rejects concurrent and post-handoff duplicate calls cleanly
+        dl_started = asyncio.Event()
+        release_dl = asyncio.Event()
+        seen_sha256: list[str] = []
+        handoff_calls: list[Path] = []
+
+        async def controlled_dl(
+            _msi_url: str,
+            _checksums_url: str,
+            _ver: str,
+            *,
+            http_client: Any = None,
+            channel_info: Any = None,
+            expected_sha256: str = "",
+        ) -> Path:
+            _ = (http_client, channel_info)
+            seen_sha256.append(expected_sha256)
+            dl_started.set()
+            await release_dl.wait()
+            return fake_msi
+
+        def fake_handoff(path: Path, **_kw: Any) -> bool:
+            handoff_calls.append(path)
+            return True
+
+        host._update_download_fn = controlled_dl
+        host._update_handoff_fn = fake_handoff
+
+        first_task = asyncio.create_task(host._handle_install_update())
+        await dl_started.wait()
+
+        # init_payload() reflects installing=True while download is active
+        mid_init = host.init_payload()["update"]
+        assert mid_init["installing"] is True
+        assert "Downloading Simmy v0.4.0" in mid_init["message"]
+
+        # Concurrent second call during download is rejected without launching a second handoff
+        concurrent_res = await host._handle_install_update()
+        assert concurrent_res == {"ok": False, "error": "Update is already in progress."}
+
+        release_dl.set()
+        first_res = await first_task
+        assert first_res["ok"] is True
+        assert first_res["mode"] == "msi_handoff"
+        assert seen_sha256 == ["c" * 64]
+        assert handoff_calls == [fake_msi]
+        assert host._update_handoff_launched is True
+        assert host.stop_event.is_set() is True
+
+        # Repeated call after handoff launched is also rejected without spawning a second handoff
+        repeated_res = await host._handle_install_update()
+        assert repeated_res == {"ok": False, "error": "Update is already in progress."}
+        assert handoff_calls == [fake_msi]
+
+        # 3. Portable channel offloads open_external_https_url to a worker thread and broadcasts update_status
+        port_host = SimmyHost(
+            settings=dict(DEFAULT_SETTINGS),
+            settings_file=tmp_path / "portable" / "settings.json",
+            chat_history_file=tmp_path / "portable" / "chat_history.json",
+        )
+        port_ch = InstallChannelInfo(
+            channel="portable", store_managed=False, can_self_check=True, can_auto_install=False
+        )
+        port_host.install_channel = port_ch
+        port_host._last_update_info = {
+            "status": "available",
+            "current_version": "0.3.3",
+            "latest_version": "0.4.0",
+            "channel": "portable",
+            "channel_info": port_ch.to_dict(),
+            "release_url": "https://github.com/HimanshuPathak2725/simmy/releases/tag/v0.4.0",
+            "dismissed": False,
+            "message": "Simmy 0.4.0 is available.",
+        }
+        port_broadcasts: list[dict[str, Any]] = []
+
+        async def port_spy(m: dict[str, Any]) -> None:
+            port_broadcasts.append(m)
+
+        port_host.broadcast_ui = port_spy  # type: ignore[method-assign]
+        loop_tid = threading.get_ident()
+        opened_calls: list[tuple[str, int]] = []
+
+        def fake_open_url(url: str) -> bool:
+            opened_calls.append((url, threading.get_ident()))
+            return True
+
+        monkeypatch.setattr(win_host_mod, "open_external_https_url", fake_open_url)
+        ext_res = await port_host._handle_install_update()
+        assert ext_res == {"ok": True, "mode": "external", "version": "0.4.0"}
+        assert len(opened_calls) == 1
+        assert opened_calls[0][0] == "https://github.com/HimanshuPathak2725/simmy/releases/tag/v0.4.0"
+        assert opened_calls[0][1] != loop_tid
+        assert any(m.get("type") == "update_status" for m in port_broadcasts)
+
+    asyncio.run(run())
+
+
+def test_simmy_glass_html_update_controls_fail_closed_have_badge_css_and_pass_node_check():
+    import re
+    import shutil
+    import subprocess
+    import tempfile
+
+    from simmy.server import UI_HTML_PATH
+
+    html = UI_HTML_PATH.read_text(encoding="utf-8")
+
+    # Static markup fails closed before init arrives (zero flash of external update UI on MSIX)
+    assert '<div class="setting-row hidden" id="updateCheckToggleRow">' in html
+    assert '<div id="updateActionsWrap" class="hidden"' in html
+
+    # Settings button carries update badge dot and matching CSS rules + disabled pill button CSS
+    assert '<span class="update-dot" aria-hidden="true"></span>' in html
+    assert ".icon-btn .update-dot" in html
+    assert ".icon-btn.has-update .update-dot" in html
+    assert ".pill-btn:disabled" in html
+
+    # renderUpdateStatus handles missing update payload, msix channel, and source toggle hiding
+    assert "u.channel === 'msix'" in html
+    assert "const hideExternal = !u || isStore;" in html
+    assert "u.channel === 'source'" in html
+    assert "app.updateChecking = true;" in html
+    assert "app.updateInstallPending = true;" in html
+
+    script_match = re.search(r"<script>([\s\S]*?)</script>", html)
+    assert script_match is not None
+    node_bin = shutil.which("node")
+    if node_bin is not None:
+        with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
+            tf.write(script_match.group(1))
+            tmp_js = Path(tf.name)
+        try:
+            res = subprocess.run([node_bin, "--check", str(tmp_js)], capture_output=True, text=True, check=False)
+            assert res.returncode == 0, f"JS syntax error: {res.stderr}"
+        finally:
+            tmp_js.unlink(missing_ok=True)

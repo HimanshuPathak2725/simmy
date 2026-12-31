@@ -1330,6 +1330,26 @@
     transform: scale(1);
   }
 
+  .icon-btn .update-dot {
+    position: absolute;
+    top: 4.5px;
+    right: 4.5px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, var(--mood-accent) 0%, var(--mood-secondary) 100%);
+    box-shadow: 0 0 7px var(--mood-glow);
+    opacity: 0;
+    transform: scale(0);
+    pointer-events: none;
+    transition: opacity 180ms var(--spring), transform 180ms var(--spring);
+  }
+
+  .icon-btn.has-update .update-dot {
+    opacity: 1;
+    transform: scale(1);
+  }
+
   /* ==========================================================================
      Conditional Compact Subtitle Strip (32px)
      ========================================================================== */
@@ -2326,6 +2346,12 @@
     font-size: 11.5px;
   }
 
+  .pill-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+    pointer-events: none;
+  }
+
   /* Model Selector Pills */
   .model-pills {
     display: flex;
@@ -3090,6 +3116,7 @@
               <circle cx="15" cy="12" r="2" fill="currentColor"></circle>
               <circle cx="10" cy="18" r="2" fill="currentColor"></circle>
             </svg>
+            <span class="update-dot" aria-hidden="true"></span>
           </button>
 
           <button id="dotModeBtn" class="icon-btn dot-toggle-btn" type="button" title="Collapse to floating Dot" aria-label="Collapse to floating Dot">
@@ -3248,6 +3275,30 @@
               </div>
               <div class="setting-control">
                 <button id="toggleAutostart" class="toggle-switch" type="button" role="switch" aria-label="Autostart on Login"></button>
+              </div>
+            </div>
+
+            <div class="setting-row hidden" id="updateCheckToggleRow">
+              <div class="setting-meta">
+                <div class="setting-title">Check for Updates Automatically</div>
+                <div class="setting-sub">Quiet daily check against getsimmy.pages.dev (zero tracking)</div>
+              </div>
+              <div class="setting-control">
+                <button id="toggleCheckUpdates" class="toggle-switch" type="button" role="switch" aria-label="Check for Updates Automatically"></button>
+              </div>
+            </div>
+
+            <div class="setting-row stacked" id="updateStatusRow">
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+                <div class="setting-meta">
+                  <div class="setting-title" id="updateTitleText">Simmy Updates</div>
+                  <div class="setting-sub" id="updateStatusText">Up to date</div>
+                </div>
+                <div id="updateActionsWrap" class="hidden" style="display:flex; gap:8px; flex-wrap:wrap;">
+                  <button id="checkUpdatesBtn" class="pill-btn sm" type="button">Check now</button>
+                  <button id="skipUpdateBtn" class="pill-btn sm hidden" type="button">Skip</button>
+                  <button id="installUpdateBtn" class="pill-btn primary sm hidden" type="button">Update &amp; Restart</button>
+                </div>
               </div>
             </div>
           </div>
@@ -3942,6 +3993,7 @@
       planner_model: 'gemini-3.5-flash-lite',
       custom_instructions: '',
       autostart_on_login: false,
+      check_updates: true,
       hotkey: 'Ctrl+Shift+Space',
       window_pos: null
     },
@@ -3950,6 +4002,9 @@
       reason: '',
       timer: null
     },
+    update: null,
+    updateChecking: false,
+    updateInstallPending: false,
     messages: [], // { role: 'user'|'assistant', text: string, final: boolean }
     snippet: '',
     unreadChat: false,
@@ -4024,6 +4079,14 @@
     toggleOverlays: $('toggleOverlays'),
     testOverlayBtn: $('testOverlayBtn'),
     toggleAutostart: $('toggleAutostart'),
+    toggleCheckUpdates: $('toggleCheckUpdates'),
+    updateCheckToggleRow: $('updateCheckToggleRow'),
+    updateTitleText: $('updateTitleText'),
+    updateStatusText: $('updateStatusText'),
+    updateActionsWrap: $('updateActionsWrap'),
+    checkUpdatesBtn: $('checkUpdatesBtn'),
+    skipUpdateBtn: $('skipUpdateBtn'),
+    installUpdateBtn: $('installUpdateBtn'),
     toggleVoiceEnabled: $('toggleVoiceEnabled'),
     toggleMuteReplies: $('toggleMuteReplies'),
     toggleEchoGuard: $('toggleEchoGuard'),
@@ -4267,6 +4330,11 @@
         if (msg.quota && typeof msg.quota === 'object') {
           app.quota = msg.quota;
         }
+        if (msg.update && typeof msg.update === 'object') {
+          app.update = msg.update;
+          app.updateChecking = false;
+          app.updateInstallPending = false;
+        }
         app.dictating = Boolean(msg.dictating);
         if (els.dictateBtn) {
           els.dictateBtn.classList.toggle('active', app.dictating);
@@ -4457,6 +4525,16 @@
         app.dictating = Boolean(msg.recording);
         if (els.dictateBtn) {
           els.dictateBtn.classList.toggle('active', app.dictating);
+        }
+        break;
+      }
+
+      case 'update_status': {
+        app.updateChecking = false;
+        app.updateInstallPending = false;
+        if (msg.update && typeof msg.update === 'object') {
+          app.update = msg.update;
+          renderUpdateStatus();
         }
         break;
       }
@@ -5524,6 +5602,61 @@
     return 'balanced';
   }
 
+  function renderUpdateStatus() {
+    const u = app.update;
+    const isStore = Boolean(
+      u && (u.status === 'store_managed' || u.channel === 'msix' || (u.channel_info && u.channel_info.store_managed))
+    );
+    const hideExternal = !u || isStore;
+    const isSource = Boolean(u && u.channel === 'source');
+    if (els.updateCheckToggleRow) {
+      els.updateCheckToggleRow.classList.toggle('hidden', hideExternal || isSource);
+    }
+    if (els.updateActionsWrap) {
+      els.updateActionsWrap.classList.toggle('hidden', hideExternal);
+    }
+    if (els.toggleCheckUpdates) {
+      setToggle(els.toggleCheckUpdates, app.settings.check_updates !== false);
+    }
+    const curVer = (u && u.current_version) ? `v${u.current_version}` : '';
+    if (els.updateTitleText) {
+      els.updateTitleText.textContent = curVer ? `Simmy Updates (${curVer})` : 'Simmy Updates';
+    }
+    const hasAvail = Boolean(!hideExternal && u.status === 'available' && u.latest_version && !u.dismissed);
+    if (els.updateStatusText) {
+      if (isStore) {
+        els.updateStatusText.textContent = 'Updates are managed automatically by Microsoft Store.';
+      } else if (u && u.installing) {
+        els.updateStatusText.textContent = u.message || `Downloading v${u.latest_version}...`;
+      } else if (hasAvail) {
+        els.updateStatusText.textContent = `Simmy v${u.latest_version} is available.`;
+      } else if (u && u.message) {
+        els.updateStatusText.textContent = u.message;
+      } else {
+        els.updateStatusText.textContent = 'Up to date';
+      }
+    }
+    const canInstall = Boolean(u && u.channel_info && u.channel_info.can_auto_install);
+    const isInstalling = Boolean(u && u.installing);
+    if (els.installUpdateBtn) {
+      els.installUpdateBtn.classList.toggle('hidden', hideExternal || !hasAvail);
+      els.installUpdateBtn.disabled = isInstalling || Boolean(app.updateInstallPending);
+      els.installUpdateBtn.textContent = isInstalling
+        ? 'Downloading...'
+        : (canInstall ? 'Update & Restart' : 'Download');
+    }
+    if (els.skipUpdateBtn) {
+      els.skipUpdateBtn.classList.toggle('hidden', hideExternal || !hasAvail || isInstalling);
+    }
+    if (els.checkUpdatesBtn) {
+      els.checkUpdatesBtn.disabled = isInstalling || Boolean(app.updateChecking);
+      els.checkUpdatesBtn.textContent = app.updateChecking ? 'Checking...' : 'Check now';
+    }
+    if (els.settingsBtn) {
+      els.settingsBtn.classList.toggle('has-update', !hideExternal && hasAvail);
+    }
+  }
+
   function renderQuotaSummary() {
     if (!els.quotaSummaryText) return;
     const q = app.quota;
@@ -5555,6 +5688,7 @@
     setToggle(els.toggleLivePrimary, app.settings.live_primary !== false);
     if (els.toggleDeepSolve) setToggle(els.toggleDeepSolve, Boolean(app.settings.deep_solve));
     renderQuotaSummary();
+    renderUpdateStatus();
 
     els.voiceAudioSub.textContent = app.audio_info || 'Ready for real-time voice';
     els.audioStatusDetail.textContent = app.audio_info || 'Default Windows audio device';
@@ -6280,6 +6414,40 @@
         const next = !Boolean(app.settings.deep_solve);
         setToggle(els.toggleDeepSolve, next);
         patchSettings({ deep_solve: next });
+      });
+    }
+
+    if (els.toggleCheckUpdates) {
+      els.toggleCheckUpdates.addEventListener('click', () => {
+        const next = !(app.settings.check_updates !== false);
+        setToggle(els.toggleCheckUpdates, next);
+        patchSettings({ check_updates: next });
+      });
+    }
+
+    if (els.checkUpdatesBtn) {
+      els.checkUpdatesBtn.addEventListener('click', () => {
+        if (els.checkUpdatesBtn.disabled) return;
+        app.updateChecking = true;
+        els.checkUpdatesBtn.disabled = true;
+        els.checkUpdatesBtn.textContent = 'Checking...';
+        sendUI({ type: 'check_updates' });
+      });
+    }
+
+    if (els.skipUpdateBtn) {
+      els.skipUpdateBtn.addEventListener('click', () => {
+        const ver = (app.update && app.update.latest_version) || '';
+        sendUI({ type: 'skip_update_version', version: ver });
+      });
+    }
+
+    if (els.installUpdateBtn) {
+      els.installUpdateBtn.addEventListener('click', () => {
+        if (els.installUpdateBtn.disabled) return;
+        app.updateInstallPending = true;
+        els.installUpdateBtn.disabled = true;
+        sendUI({ type: 'install_update' });
       });
     }
 
