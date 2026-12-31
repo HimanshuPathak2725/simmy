@@ -26,7 +26,6 @@ Installers:
   AppsAndFeaturesEntries:
   - DisplayName: Simmy
     Publisher: Himanshu Pathak
-    DisplayVersion: __VERSION__
     ProductCode: '__PRODUCT_CODE__'
     UpgradeCode: '__UPGRADE_CODE__'
     InstallerType: wix
