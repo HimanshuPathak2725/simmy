@@ -23,13 +23,17 @@ uv pip install --python .venv/bin/python -e ".[dev,server,mcp]"
 ### Native Windows (PowerShell)
 
 ```powershell
-# 1. Create .venv, verify Python 3.11+, check zero local AI bloat, and run `simmy doctor`
-powershell -ExecutionPolicy Bypass -File .\scripts\setup-simmy-windows.ps1
+# 1. Clone the repository
+git clone https://github.com/HimanshuPathak2725/simmy.git
+cd simmy
 
-# 2. Add contributor test/server/mcp extras
-.\.venv\Scripts\python.exe -m pip install -e ".[dev,server,mcp]"
+# 2. Create .venv with contributor extras ([dev,server,mcp]), verify Python 3.11+, check zero local AI bloat, and run `simmy doctor`
+powershell -ExecutionPolicy Bypass -File .\scripts\setup-simmy-windows.ps1 -Dev
 
-# 3. Run the offline test suite
+# 3. Launch Simmy from source
+powershell -ExecutionPolicy Bypass -File .\scripts\launch-simmy.ps1
+
+# 4. Run the offline test suite (no API key needed)
 .\.venv\Scripts\python.exe -m pytest -p no:cacheprovider --tb=short -ra
 ```
 

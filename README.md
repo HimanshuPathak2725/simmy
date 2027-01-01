@@ -1,109 +1,176 @@
-<p align="center">
-  <img src="site/og-card.png" alt="Simmy: open-source voice and desktop assistant for Windows" width="820">
-</p>
+<div align="center">
+  <a href="https://getsimmy.pages.dev/">
+    <img src="packaging/windows/msix-assets/Square44x44Logo.targetsize-256_altform-unplated.png" alt="Simmy" width="72" />
+  </a>
 
-<p align="center">
-  <strong>Open-source voice and desktop assistant for Windows 10 and 11, free with Google Gemini.</strong>
-</p>
+  <h1>Simmy</h1>
 
-<p align="center">
-  <a href="https://apps.microsoft.com/detail/9N2W2K0GC3L6">Microsoft Store</a>
-  &nbsp;&middot;&nbsp;
-  <a href="https://getsimmy.pages.dev/">Website</a>
-  &nbsp;&middot;&nbsp;
-  <a href="https://github.com/HimanshuPathak2725/simmy/releases/latest">Releases</a>
-  &nbsp;&middot;&nbsp;
-  <a href="docs/ARCHITECTURE.md">Architecture</a>
-  &nbsp;&middot;&nbsp;
-  <a href="CONTRIBUTING.md">Contributing</a>
-  &nbsp;&middot;&nbsp;
-  <a href="CHANGELOG.md">Changelog</a>
-  &nbsp;&middot;&nbsp;
-  <a href="SECURITY.md">Security</a>
-</p>
+  <p><strong>A quiet voice and desktop AI assistant for Windows.</strong></p>
 
-## Install
+  <p>Talk naturally, let Simmy see what's on your screen, dictate in any app, and handle everyday desktop work faster &mdash; free with Google Gemini.</p>
 
-Windows 10 or 11 (64-bit), no admin rights required.
+  <p>
+    <a href="https://apps.microsoft.com/detail/9N2W2K0GC3L6">
+      <img src="https://img.shields.io/badge/Download_on_Microsoft_Store-6D28D9?style=for-the-badge" alt="Download on Microsoft Store" height="34" />
+    </a>
+    &nbsp;
+    <a href="https://github.com/HimanshuPathak2725/simmy/releases/latest/download/Simmy-x64.msi">
+      <img src="https://img.shields.io/badge/Direct_Download-2A3446?style=for-the-badge" alt="Direct Download" height="34" />
+    </a>
+  </p>
 
-**Microsoft Store** (recommended, signed by Microsoft, automatic updates):
+  <p>
+    <a href="https://getsimmy.pages.dev/">Website</a>
+    &nbsp;&middot;&nbsp;
+    <a href="https://github.com/HimanshuPathak2725/simmy">GitHub</a>
+    &nbsp;&middot;&nbsp;
+    <a href="https://github.com/HimanshuPathak2725/simmy/releases/latest">Releases</a>
+    &nbsp;&middot;&nbsp;
+    <a href="https://getsimmy.pages.dev/privacy.html">Privacy</a>
+  </p>
 
-[Get Simmy Desktop on Microsoft Store](https://apps.microsoft.com/detail/9N2W2K0GC3L6)
+  <p><sub>Windows 10 &amp; 11 (64-bit) &nbsp;&middot;&nbsp; ~13 MB &nbsp;&middot;&nbsp; No admin required &nbsp;&middot;&nbsp; MIT License</sub></p>
 
-**WinGet** (Windows Package Manager):
+  <br />
 
-```powershell
-winget install HimanshuPathak2725.Simmy
-```
+  <a href="https://getsimmy.pages.dev/">
+    <img src="site/og-card.png" alt="Simmy floating glass command bar on Windows" width="840" />
+  </a>
 
-*(Or `winget install 9N2W2K0GC3L6` to install the Microsoft Store edition from the terminal.)*
+  <p><sub>Stays out of the way as a small floating orb until you call it. <a href="https://getsimmy.pages.dev/">Try the interactive preview &rarr;</a></sub></p>
+</div>
 
-**PowerShell:**
+---
 
-```powershell
-irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex
-```
+## How it fits into your day
 
-**Command Prompt (`cmd`)** or **`Win + R`**:
+Simmy stays tucked away on your desktop until you call it &mdash; by shortcut, click, or voice.
 
-```cmd
-powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex"
-```
+| Shortcut | Everyday moment |
+| :--- | :--- |
+| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Space</kbd> | Open the floating glass bar over any app to talk out loud or type quietly. |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>D</kbd> | Dictate straight into emails, chats, notes, or forms at your cursor. |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>A</kbd> | Improve highlighted text right where you're writing. |
+| Type `/` in Simmy | Trigger instant Windows commands like `/tile`, `/media`, `/clip`, `/timer`, or `/undo`. |
+| <kbd>F12</kbd> or <kbd>Esc</kbd> &times;2 | Stop voice, vision, and actions immediately &mdash; or just move your mouse. |
 
-Other options:
+---
 
-- **Direct download:** [Simmy-x64.msi](https://github.com/HimanshuPathak2725/simmy/releases/latest/download/Simmy-x64.msi) · [Portable ZIP](https://github.com/HimanshuPathak2725/simmy/releases/latest/download/Simmy-x64-portable.zip) · [Checksums](https://github.com/HimanshuPathak2725/simmy/releases/latest/download/SHA256SUMS.txt)
-- **Scoop:** `scoop install https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/bucket/simmy.json`
-- **Uninstall:** `irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/uninstall.ps1 | iex` (or Windows Installed Apps)
+## What Simmy can do
 
-*Direct `.msi` downloads are unsigned, so Microsoft Edge or SmartScreen may warn: install from the **Microsoft Store** above for zero warnings, or choose **Keep > Show more > Keep anyway**.*
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Talk to your computer &mdash; or type quietly</strong><br /><br />
+      Have a real back-and-forth voice conversation with Google Gemini while Simmy sees your screen. Speak anytime to interrupt &mdash; Simmy pauses the moment you talk &mdash; or type when you want quiet replies without audio.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Understand what's on your screen</strong><br /><br />
+      Ask about a webpage, spreadsheet, error message, or open app, or snip a specific area of your screen to focus on one detail. Simmy hides its own bar from screenshots and skips password fields automatically.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Dictate and polish text anywhere</strong><br /><br />
+      Press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>D</kbd> in any app and speak naturally in English or Hinglish. Simmy trims "um"s and false starts, fixes capitalization and punctuation, and inserts clean text at your cursor.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Rewrite, summarize, and translate text</strong><br /><br />
+      Highlight text in any window and press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>A</kbd> to polish, shorten, summarize, explain, translate, fix grammar, or draft a reply &mdash; without switching tabs or copy-pasting.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Control Windows in an instant</strong><br /><br />
+      Snap windows side by side, switch open apps, control music, search recent copies, set timers, or toggle Dark Mode and Do Not Disturb. Works locally with <code>/</code> commands or everyday phrases like <em>"pause music"</em>.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Safe documents, files, and workflows</strong><br /><br />
+      Read PDFs and preview edits to Word, Excel, and PowerPoint files before saving. Organize folders safely (deletes go to the Recycle Bin), fill forms, sketch diagrams, replay saved <code>/skills</code>, and undo with <code>/undo</code> or <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Z</kbd>.
+    </td>
+  </tr>
+</table>
 
-## Setup
+---
 
-1. Create a free API key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) (no credit card needed).
-2. Open **Simmy** from the Start Menu and paste your key. It stays encrypted in Windows Credential Manager.
-3. Press `Ctrl + Shift + Space` to open, `Ctrl + Alt + D` to dictate anywhere, `Ctrl + Alt + A` for selected text, and `F12` or `Esc` twice to stop.
+## Get started
 
-## What it does
+Setup takes about two minutes &mdash; no coding tools, no administrator password, and no large downloads.
 
-- **Live voice and screen help:** Talk with Google Gemini while Simmy sees your screen and helps across Windows apps, or type instead. Speak anytime to interrupt, or move your mouse to take back control.
-- **Dictate and polish anywhere:** Press `Ctrl + Alt + D` in any app to speak, clean up your wording, and insert text at the cursor. Password fields are skipped automatically.
-- **Act on selected text:** Highlight text in any window and press `Ctrl + Alt + A` to rewrite, summarize, explain, or translate it in place.
-- **Instant `/` commands:** Type `/tile`, `/focus`, `/media`, `/clip`, `/timer`, `/darkmode`, `/dnd`, `/health`, `/undo`, or `/skills` to run common Windows actions locally, without waiting on the AI.
-- **Safe documents and files:** Read PDFs and preview edits to Word, Excel, and PowerPoint files before anything is saved. Deleted files always go to the Recycle Bin, and sensitive actions ask first.
-- **Lightweight and self-updating:** About 13 MB with no local AI downloads and no subscription. Non-Store builds (MSI, Portable ZIP, and Scoop) check for updates automatically and notify you when a new version is ready.
+1. **Download Simmy**
+   - **Recommended:** [Get Simmy on the Microsoft Store](https://apps.microsoft.com/detail/9N2W2K0GC3L6) &mdash; signed by Microsoft, zero security pop-ups, and automatic updates through Windows.
+   - **Direct download:** [Download Windows Installer (12.8 MB)](https://github.com/HimanshuPathak2725/simmy/releases/latest/download/Simmy-x64.msi) or browse [GitHub Releases](https://github.com/HimanshuPathak2725/simmy/releases/latest).
+   - *Why Microsoft Store is easiest:* Windows may show a security warning for direct open-source downloads from GitHub. The **Microsoft Store** version has zero warnings &mdash; or if you prefer the direct installer, choose **Keep &rarr; Show more &rarr; Keep anyway**.
 
-For technical details, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+2. **Install Simmy**
+   Click **Install** in the Store, or double-click the downloaded installer. Simmy installs for your Windows account in seconds.
 
-## Privacy
+3. **Get a free Gemini key**
+   Simmy connects directly from your PC to Google's AI using your own free key &mdash; think of it as a personal pass so there's no subscription, no middleman, and no credit card needed.
+   Visit **[aistudio.google.com/apikey](https://aistudio.google.com/apikey)**, sign in with a Google account, and click **Create API key**.
 
-Simmy collects no analytics or tracking data, and only sends what you share while using it (your prompt, optional voice audio, and screen context excluding password fields) directly to Google's Gemini API. Because Google's free tier may use inputs to improve its services, avoid using Simmy on banking or confidential windows.
+4. **Open Simmy and paste your key**
+   Open **Simmy** from the Start Menu and paste your key on the welcome screen. Simmy saves it encrypted in Windows Credential Manager (never in plain text), and you're ready &mdash; press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Space</kbd> anytime to summon it.
 
-## Contribute
+<details>
+<summary><strong>Other install &amp; uninstall options</strong> (Portable ZIP, WinGet, PowerShell, Scoop)</summary>
 
-Run from source on Windows:
+<br />
 
-```powershell
-git clone https://github.com/HimanshuPathak2725/simmy.git
-cd simmy
-powershell -ExecutionPolicy Bypass -File .\scripts\setup-simmy-windows.ps1 -Dev
-powershell -ExecutionPolicy Bypass -File .\scripts\launch-simmy.ps1
-```
+- **Portable ZIP** (no installer &mdash; unzip anywhere and open `Simmy.cmd`): [Simmy-x64-portable.zip](https://github.com/HimanshuPathak2725/simmy/releases/latest/download/Simmy-x64-portable.zip) &middot; [SHA-256 Checksums](https://github.com/HimanshuPathak2725/simmy/releases/latest/download/SHA256SUMS.txt)
 
-Run the offline test suite (no API key needed):
+- **WinGet:**
+  ```powershell
+  winget install HimanshuPathak2725.Simmy
+  ```
+  *(Or `winget install 9N2W2K0GC3L6` for the Microsoft Store edition.)*
 
-```powershell
-# Windows (after setup-simmy-windows.ps1 -Dev)
-.\.venv\Scripts\python.exe -m pytest
-```
+- **PowerShell:**
+  ```powershell
+  irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex
+  ```
 
-```bash
-# Linux / macOS
-python3 -m venv .venv
-.venv/bin/python -m pip install -e ".[dev,server,mcp]"
-.venv/bin/python -m pytest
-```
+- **Command Prompt (`cmd`) or `Win + R`:**
+  ```cmd
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex"
+  ```
 
-Comment `/claim` on any open, unassigned issue to self-assign (first-come, first-served, up to 5 open issues at a time), or `/unclaim` to release it.
+- **Scoop:**
+  ```powershell
+  scoop install https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/bucket/simmy.json
+  ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for contributor guidelines, along with [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [SECURITY.md](SECURITY.md), and [LICENSE](LICENSE) (MIT).
+- **Uninstall:** Remove Simmy anytime from **Windows Settings &rarr; Apps &rarr; Installed apps**, or run `irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/uninstall.ps1 | iex` in PowerShell.
+
+</details>
+
+---
+
+## A few things worth knowing
+
+**Supported systems**
+Windows 10 (version 2004 or newer) and Windows 11 on 64-bit PCs. About 13 MB to install, no administrator rights, and no special graphics card needed. Windows only for now.
+
+**Free to use (with Google's daily limits)**
+Simmy has no subscription, no paid plan, and no ads. It uses Google Gemini's free tier with your own key (no credit card required). Google sets daily request limits on its free tier &mdash; you can check today's local usage in **Settings &rarr; Models**, and built-in `/` commands run locally without counting toward your limit.
+
+**Privacy &amp; your data**
+Simmy has no developer servers and collects zero analytics, crash reports, or tracking data. Only what you actively share &mdash; your message, optional voice audio, and visible screen context (never password fields or Simmy's own bar) &mdash; goes directly over an encrypted connection to Google's Gemini API. Your key stays encrypted in Windows Credential Manager, and your settings, chat history, notes, and saved routines stay locally on your PC.
+
+> **Note on Google's free tier:** Under [Google's Gemini API Terms](https://ai.google.dev/gemini-api/terms) and [Privacy Policy](https://policies.google.com/privacy), Google may use free-tier inputs to improve its products. Avoid using Simmy while viewing banking, medical, or other confidential windows. Read Simmy's full [Privacy Policy](https://getsimmy.pages.dev/privacy.html) and [Security Policy](SECURITY.md).
+
+**Staying in control &amp; limitations**
+- **You're always in charge:** Sensitive actions ask for approval first, moving your mouse or typing immediately gives control back to you, and pressing <kbd>F12</kbd> or <kbd>Esc</kbd> twice stops Simmy on the spot.
+- **Administrator windows:** Windows blocks standard apps from typing into or catching shortcuts inside elevated Administrator windows. When dictating into one, Simmy copies the polished text to your clipboard instead; click a normal window first if you need to use <kbd>F12</kbd> or <kbd>Esc</kbd> &times;2.
+- **Internet &amp; updates:** AI features (voice, dictation, screen help, and text actions) require an internet connection to reach Google Gemini, while built-in `/` commands work locally offline. Microsoft Store installs update automatically through Windows; direct installer, Portable ZIP, and Scoop builds check once a day and let you know when a new version is ready.
+
+---
+
+## Built for everyone, open source
+
+Simmy is free, open-source software released under the [MIT License](LICENSE). Everything is developed in the open &mdash; you can inspect every line of code, report issues, or help shape what comes next.
+
+- **[Source code](https://github.com/HimanshuPathak2725/simmy)** &amp; **[Architecture guide](docs/ARCHITECTURE.md)** &mdash; explore how Simmy works under the hood.
+- **[Contributing guide](CONTRIBUTING.md)** &mdash; developer setup, running from source, offline tests, and claiming open issues with `/claim`.
+- **[Issues &amp; bug reports](https://github.com/HimanshuPathak2725/simmy/issues)** &mdash; report a bug or request a feature.
+- **[Changelog](CHANGELOG.md)** &middot; **[Security policy](SECURITY.md)** &middot; **[Code of Conduct](CODE_OF_CONDUCT.md)** &middot; **[MIT License](LICENSE)**
