@@ -7,9 +7,11 @@
 </p>
 
 <p align="center">
+  <a href="https://apps.microsoft.com/detail/9N2W2K0GC3L6">Microsoft Store</a>
+  &nbsp;&middot;&nbsp;
   <a href="https://getsimmy.pages.dev/">Website</a>
   &nbsp;&middot;&nbsp;
-  <a href="https://github.com/HimanshuPathak2725/simmy/releases/latest">Download</a>
+  <a href="https://github.com/HimanshuPathak2725/simmy/releases/latest">Releases</a>
   &nbsp;&middot;&nbsp;
   <a href="docs/ARCHITECTURE.md">Architecture</a>
   &nbsp;&middot;&nbsp;
@@ -24,7 +26,19 @@
 
 Windows 10 or 11 (64-bit), no admin rights required.
 
-**PowerShell** (recommended):
+**Microsoft Store** (recommended, signed by Microsoft, automatic updates):
+
+[Get Simmy Desktop on Microsoft Store](https://apps.microsoft.com/detail/9N2W2K0GC3L6)
+
+**WinGet** (Windows Package Manager):
+
+```powershell
+winget install HimanshuPathak2725.Simmy
+```
+
+*(Or `winget install 9N2W2K0GC3L6` to install the Microsoft Store edition from the terminal.)*
+
+**PowerShell:**
 
 ```powershell
 irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/install.ps1 | iex
@@ -42,7 +56,7 @@ Other options:
 - **Scoop:** `scoop install https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/bucket/simmy.json`
 - **Uninstall:** `irm https://raw.githubusercontent.com/HimanshuPathak2725/simmy/main/uninstall.ps1 | iex` (or Windows Installed Apps)
 
-*The `.msi` is unsigned, so Microsoft Edge or Windows SmartScreen may warn on direct downloads: choose **Keep > Show more > Keep anyway** and **More info > Run anyway**, or use the PowerShell command above.*
+*Direct `.msi` downloads are unsigned, so Microsoft Edge or SmartScreen may warn: install from the **Microsoft Store** above for zero warnings, or choose **Keep > Show more > Keep anyway**.*
 
 ## Setup
 
